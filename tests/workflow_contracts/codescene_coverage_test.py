@@ -124,7 +124,7 @@ def test_setup_and_generator_match_proven_libsql_coverage() -> None:
     assert identities == [
         "Free disk space",
         "actions/checkout@v6",
-        "Start resource sampler",
+        "Start CI telemetry",
         "Install clang",
         "Setup Rust",
         "Install build tools",
@@ -136,7 +136,7 @@ def test_setup_and_generator_match_proven_libsql_coverage() -> None:
         "Build WASM channels (for integration tests)",
         "Generate coverage",
         "Report sccache statistics",
-        "Report resource peaks",
+        "Report CI telemetry",
     ], "coverage-check setup and report steps must stay ordered"
 
     # The toolchain, its llvm-tools component and the WASM target come from
