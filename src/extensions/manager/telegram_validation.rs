@@ -19,7 +19,7 @@ pub(super) async fn validate_telegram_token_if_submitted(
 }
 
 /// Check a Telegram bot token against the API; an empty token is accepted unchecked.
-async fn validate_telegram_bot_token(token: &str) -> Result<(), ExtensionError> {
+pub(super) async fn validate_telegram_bot_token(token: &str) -> Result<(), ExtensionError> {
     if token.is_empty() {
         return Ok(());
     }
