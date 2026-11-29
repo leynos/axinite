@@ -838,6 +838,16 @@ explicit operations; never imply that an error proves no commit occurred.
   `/tmp/{check-fmt,lint,typecheck,markdownlint,nixie,test,verus,verus-endpoint_setup,test-matrix,frontend-check,frontend-test,frontend-verify,frontend-full}-2-1-1-m5.out`.
   The matrix remains the one gate without a local green verdict; hosted CI or
   a less contended host must produce it, and the repository bound is unchanged.
+- [x] 2026-11-29: Hosted CodeScene rejected `0ce21625` for two functions in
+  `src/extensions/setup/bridge_differential_tests.rs`: a Complex Method in
+  `reference_plan` and Deep, Nested Complexity in
+  `the_production_planner_agrees_with_the_reference` (file 9.10). The local
+  `cs delta origin/main` had not surfaced either, so the hosted rule set is
+  stricter. Decomposed both without changing behaviour: operation keys,
+  declaration lookup, field-kind matching, and per-operation effect
+  classification are now separate helpers, and the differential precomputes
+  its declaration sets and operation sequences so it nests two loops instead
+  of four. `cs check` on the file reports 10.00 and the six bridge tests pass.
 
 ## Surprises & discoveries
 

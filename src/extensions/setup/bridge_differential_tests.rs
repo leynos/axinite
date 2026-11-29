@@ -10,7 +10,7 @@ use super::bridge_tests::{
 };
 use super::error::SetupError;
 use super::model::{EndpointKind, EndpointName, MAX_SETUP_FIELDS, SetupField, SetupOperation};
-use super::policy::plan_setup;
+use super::policy::{SetupPlan, plan_setup};
 
 /// An independently written reference planner.
 ///
@@ -27,58 +27,119 @@ fn reference_plan(
     let mut seen: Vec<String> = Vec::new();
     let mut effects = Vec::new();
     for operation in operations {
-        let key = match operation {
-            SetupOperation::Secret { name, .. } => format!("secret:{}", name.as_str()),
-            SetupOperation::EndpointSet { name, .. } | SetupOperation::EndpointClear { name } => {
-                format!("endpoint:{}", name.as_str())
-            }
-        };
+        let key = operation_key(operation);
         if seen.contains(&key) {
             return Err("duplicate_operation");
         }
         seen.push(key);
 
-        let declared = declarations.iter().find(|field| match (field, operation) {
-            (SetupField::Secret(field), SetupOperation::Secret { name, .. }) => field.name == *name,
-            (SetupField::Endpoint(field), SetupOperation::EndpointSet { name, .. })
-            | (SetupField::Endpoint(field), SetupOperation::EndpointClear { name }) => {
-                field.name == *name
-            }
-            _ => false,
-        });
-        let effect = match (declared, operation) {
-            (Some(SetupField::Secret(_)), SetupOperation::Secret { value, .. }) => {
-                if value.trim().is_empty() {
-                    "secret-keep"
-                } else {
-                    "secret-set"
-                }
-            }
-            (Some(SetupField::Endpoint(_)), SetupOperation::EndpointSet { url, .. }) => {
-                if url.trim().is_empty() {
-                    return Err("endpoint_empty");
-                }
-                if !url.starts_with("https://") {
-                    return Err("endpoint_insecure_scheme");
-                }
-                "endpoint-set"
-            }
-            (Some(SetupField::Endpoint(_)), SetupOperation::EndpointClear { .. }) => {
-                "endpoint-clear"
-            }
-            (None, _) => return Err("undeclared_field"),
-            (Some(_), _) => return Err("wrong_field_kind"),
-        };
-        effects.push(effect);
+        let declared = declared_for(declarations, operation);
+        effects.push(reference_effect(declared, operation)?);
     }
     Ok(effects)
 }
 
-/// Every sequence of up to two operations from a three-operation alphabet,
-/// against four declaration sets.
-#[test]
-fn the_production_planner_agrees_with_the_reference() {
-    let declarations: Vec<Vec<SetupField>> = vec![
+/// The identity a duplicate check compares: the field kind and its name.
+fn operation_key(operation: &SetupOperation) -> String {
+    let (kind, name) = match operation {
+        SetupOperation::Secret { name, .. } => ("secret", name.as_str()),
+        SetupOperation::EndpointSet { name, .. } | SetupOperation::EndpointClear { name } => {
+            ("endpoint", name.as_str())
+        }
+    };
+    format!("{kind}:{name}")
+}
+
+/// The declaration an operation names, if the manifest declares that key as
+/// the same kind of field.
+fn declared_for<'a>(
+    declarations: &'a [SetupField],
+    operation: &SetupOperation,
+) -> Option<&'a SetupField> {
+    declarations
+        .iter()
+        .find(|field| refers_to(field, operation))
+}
+
+fn refers_to(field: &SetupField, operation: &SetupOperation) -> bool {
+    match (field, operation) {
+        (SetupField::Secret(field), SetupOperation::Secret { name, .. }) => field.name == *name,
+        (SetupField::Endpoint(field), SetupOperation::EndpointSet { name, .. })
+        | (SetupField::Endpoint(field), SetupOperation::EndpointClear { name }) => {
+            field.name == *name
+        }
+        _ => false,
+    }
+}
+
+/// The effect one operation produces for its declaration, or the category
+/// rejecting it.
+fn reference_effect(
+    declared: Option<&SetupField>,
+    operation: &SetupOperation,
+) -> Result<&'static str, &'static str> {
+    match (declared, operation) {
+        (Some(SetupField::Secret(_)), SetupOperation::Secret { value, .. }) => {
+            Ok(secret_effect(value))
+        }
+        (Some(SetupField::Endpoint(_)), SetupOperation::EndpointSet { url, .. }) => {
+            endpoint_effect(url)
+        }
+        (Some(SetupField::Endpoint(_)), SetupOperation::EndpointClear { .. }) => {
+            Ok("endpoint-clear")
+        }
+        (None, _) => Err("undeclared_field"),
+        (Some(_), _) => Err("wrong_field_kind"),
+    }
+}
+
+fn secret_effect(value: &str) -> &'static str {
+    if value.trim().is_empty() {
+        "secret-keep"
+    } else {
+        "secret-set"
+    }
+}
+
+fn endpoint_effect(url: &str) -> Result<&'static str, &'static str> {
+    if url.trim().is_empty() {
+        return Err("endpoint_empty");
+    }
+    if !url.starts_with("https://") {
+        return Err("endpoint_insecure_scheme");
+    }
+    Ok("endpoint-set")
+}
+
+/// The fixed operation alphabet, re-buildable because `SetupOperation`
+/// deliberately does not implement `Clone` (it carries submitted values).
+#[derive(Clone, Copy)]
+enum OpSpec {
+    SecretToken,
+    EndpointSet,
+    EndpointClear,
+}
+
+impl OpSpec {
+    fn build(self) -> SetupOperation {
+        match self {
+            Self::SecretToken => secret_op("token"),
+            Self::EndpointSet => endpoint_set("calendar", "https://mail.example.com/"),
+            Self::EndpointClear => endpoint_clear("calendar"),
+        }
+    }
+}
+
+const ALPHABET: [OpSpec; 3] = [
+    OpSpec::SecretToken,
+    OpSpec::EndpointSet,
+    OpSpec::EndpointClear,
+];
+
+/// The declaration sets the differential runs against: one field of each kind,
+/// both, and neither.
+fn declaration_sets() -> Vec<Vec<SetupField>> {
+    vec![
         vec![secret_field("token", false)],
         vec![endpoint_field("calendar", "caldav", false)],
         vec![
@@ -86,65 +147,70 @@ fn the_production_planner_agrees_with_the_reference() {
             endpoint_field("calendar", "caldav", false),
         ],
         vec![],
-    ];
-    /// The fixed operation alphabet, re-buildable because `SetupOperation`
-    /// deliberately does not implement `Clone` (it carries submitted values).
-    #[derive(Clone, Copy)]
-    enum OpSpec {
-        SecretToken,
-        EndpointSet,
-        EndpointClear,
-    }
+    ]
+}
 
-    impl OpSpec {
-        fn build(self) -> SetupOperation {
-            match self {
-                Self::SecretToken => secret_op("token"),
-                Self::EndpointSet => endpoint_set("calendar", "https://mail.example.com/"),
-                Self::EndpointClear => endpoint_clear("calendar"),
-            }
+/// Every sequence of up to two operations from the alphabet.
+fn operation_sequences() -> Vec<Vec<OpSpec>> {
+    let mut sequences = vec![Vec::new()];
+    sequences.extend(ALPHABET.iter().map(|spec| vec![*spec]));
+    for first in ALPHABET {
+        for second in ALPHABET {
+            sequences.push(vec![first, second]);
         }
     }
+    sequences
+}
 
-    let alphabet = [
-        OpSpec::SecretToken,
-        OpSpec::EndpointSet,
-        OpSpec::EndpointClear,
-    ];
+fn operations_of(specs: &[OpSpec]) -> Vec<SetupOperation> {
+    specs.iter().map(|spec| spec.build()).collect()
+}
 
-    for decls in &declarations {
-        for first in alphabet {
-            for second in alphabet
-                .iter()
-                .copied()
-                .map(Some)
-                .chain(std::iter::once(None))
-            {
-                let mut operations = vec![first.build()];
-                if let Some(second) = second {
-                    operations.push(second.build());
-                }
-                let described = format!("{operations:?}");
-                let reference = reference_plan(decls, &operations);
-                let production = plan_setup(decls, operations);
-                match (production, reference) {
-                    (Ok(plan), Ok(expected)) => {
-                        let actual: Vec<&str> = plan.effects().iter().map(effect_kind).collect();
-                        assert_eq!(actual, expected, "decls {decls:?} ops {described}");
-                    }
-                    (Err(error), Err(category)) => assert_eq!(
-                        error.category(),
-                        category,
-                        "decls {decls:?} ops {described}"
-                    ),
-                    (Ok(_), Err(category)) => {
-                        panic!("production accepted but reference rejects {category}: {described}")
-                    }
-                    (Err(error), Ok(_)) => {
-                        panic!("production rejects ({:?}) but reference accepts", error)
-                    }
-                }
-            }
+/// Compare production and the reference over one declaration set and one
+/// operation sequence.
+fn assert_agrees(declarations: &[SetupField], specs: &[OpSpec]) {
+    let described_operations = operations_of(specs);
+    let described = format!("{described_operations:?}");
+    let reference = reference_plan(declarations, &described_operations);
+    let production = plan_setup(declarations, operations_of(specs));
+    check_agreement(declarations, &described, production, reference);
+}
+
+/// Assert that production and the reference agree about one attempted plan.
+fn check_agreement(
+    declarations: &[SetupField],
+    described: &str,
+    production: Result<SetupPlan, SetupError>,
+    reference: Result<Vec<&'static str>, &'static str>,
+) {
+    match (production, reference) {
+        (Ok(plan), Ok(expected)) => {
+            let actual: Vec<&str> = plan.effects().iter().map(effect_kind).collect();
+            assert_eq!(actual, expected, "decls {declarations:?} ops {described}");
+        }
+        (Err(error), Err(category)) => assert_eq!(
+            error.category(),
+            category,
+            "decls {declarations:?} ops {described}"
+        ),
+        (Ok(_), Err(category)) => {
+            panic!("production accepted but reference rejects {category}: {described}")
+        }
+        (Err(error), Ok(_)) => {
+            panic!("production rejects ({error:?}) but reference accepts: {described}")
+        }
+    }
+}
+
+/// Every sequence of up to two operations from a three-operation alphabet,
+/// against four declaration sets.
+#[test]
+fn the_production_planner_agrees_with_the_reference() {
+    let declaration_sets = declaration_sets();
+    let sequences = operation_sequences();
+    for declarations in &declaration_sets {
+        for specs in &sequences {
+            assert_agrees(declarations, specs);
         }
     }
 }
