@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 use tokio::fs;
 
+use crate::extensions::setup::{EndpointField, SecretField, SetupField, normalize_tool_setup};
 use crate::secrets::CreateSecretParams;
 use crate::tools::wasm::CapabilitiesFile;
 
@@ -166,8 +167,13 @@ pub(super) async fn setup_tool(
         )
     })?;
 
-    if setup.required_secrets.is_empty() {
-        println!("Tool '{}' has no required secrets.", name);
+    // Route the legacy and typed declarations through the same normalization the
+    // runtime uses; reading `required_secrets` directly silently ignored typed
+    // `fields` and misreported typed-only manifests as having no setup.
+    let (secrets, endpoints) = classify_setup_fields(&setup)
+        .map_err(|error| anyhow::anyhow!("Invalid setup schema for '{}': {error}", name))?;
+    if secrets.is_empty() && endpoints.is_empty() {
+        println!("Tool '{}' has no setup fields.", name);
         return Ok(());
     }
 
@@ -177,28 +183,110 @@ pub(super) async fn setup_tool(
         .and_then(|auth| auth.display_name.as_deref())
         .unwrap_or(&name);
 
-    print_setup_banner(display_name);
-
-    let secrets_store = init_secrets_store().await?;
     let mut any_saved = false;
-
-    for secret in &setup.required_secrets {
-        let request = SecretRequest {
-            name: &secret.name,
-            prompt: &secret.prompt,
-            optional: secret.optional,
-        };
-        any_saved |=
-            prompt_and_save_secret(secrets_store.as_ref(), &user_id, &name, request).await?;
+    if !secrets.is_empty() {
+        print_setup_banner(display_name);
+        let secrets_store = init_secrets_store().await?;
+        for secret in &secrets {
+            let request = SecretRequest {
+                name: secret.name.as_str(),
+                prompt: &secret.prompt,
+                optional: secret.optional,
+            };
+            any_saved |=
+                prompt_and_save_secret(secrets_store.as_ref(), &user_id, &name, request).await?;
+        }
+        println!();
+        if any_saved {
+            println!("  ✓ {} credential setup complete!", display_name);
+        } else {
+            println!("  No changes made.");
+        }
     }
 
-    println!();
-    if any_saved {
-        println!("  ✓ {} setup complete!", display_name);
-    } else {
-        println!("  No changes made.");
+    if !endpoints.is_empty() {
+        // Endpoint bindings are sealed and stored by the host, which the CLI
+        // does not configure. Say so explicitly rather than returning a
+        // success that hides unfinished setup.
+        let names: Vec<&str> = endpoints.iter().map(|field| field.name.as_str()).collect();
+        println!();
+        println!(
+            "  Tool '{}' also declares confidential endpoint(s): {}.",
+            name,
+            names.join(", ")
+        );
+        println!("  Configure them in the Axinite web UI; setup is not complete yet.");
     }
     println!();
 
     Ok(())
+}
+
+/// Split a normalized tool schema into its secret and endpoint declarations.
+///
+/// Both declaration forms go through `normalize_tool_setup`, so a typed-only
+/// manifest is classified exactly like one using legacy `required_secrets`.
+fn classify_setup_fields(
+    setup: &crate::tools::wasm::ToolSetupSchema,
+) -> anyhow::Result<(Vec<SecretField>, Vec<EndpointField>)> {
+    let declarations = normalize_tool_setup(&setup.required_secrets, &setup.fields)
+        .map_err(|error| anyhow::anyhow!("{error}"))?;
+    let mut secrets = Vec::new();
+    let mut endpoints = Vec::new();
+    for field in declarations {
+        match field {
+            SetupField::Secret(secret) => secrets.push(secret),
+            SetupField::Endpoint(endpoint) => endpoints.push(endpoint),
+        }
+    }
+    Ok((secrets, endpoints))
+}
+
+#[cfg(test)]
+mod tests {
+    //! Setup-schema classification tests.
+
+    use super::classify_setup_fields;
+    use crate::tools::wasm::CapabilitiesFile;
+
+    #[test]
+    fn a_typed_only_manifest_is_not_mistaken_for_no_setup() {
+        let caps = CapabilitiesFile::from_json(
+            r#"{
+              "setup": {
+                "fields": [
+                  {"type": "secret", "name": "token", "prompt": "API token"},
+                  {"type": "endpoint", "name": "calendar", "kind": "caldav", "prompt": "Calendar URL"}
+                ]
+              }
+            }"#,
+        )
+        .expect("valid capabilities");
+
+        let setup = caps.setup.as_ref().expect("setup section");
+        let (secrets, endpoints) = classify_setup_fields(setup).expect("classifies");
+
+        assert_eq!(secrets.len(), 1, "the typed secret is declared");
+        assert_eq!(endpoints.len(), 1, "the typed endpoint is declared");
+    }
+
+    #[test]
+    fn a_legacy_manifest_is_classified_as_secrets_only() {
+        let caps = CapabilitiesFile::from_json(
+            r#"{
+              "setup": {
+                "required_secrets": [
+                  {"name": "token", "prompt": "API token"}
+                ]
+              }
+            }"#,
+        )
+        .expect("valid capabilities");
+
+        let setup = caps.setup.as_ref().expect("setup section");
+        let (secrets, endpoints) = classify_setup_fields(setup).expect("classifies");
+
+        assert_eq!(secrets.len(), 1);
+        assert!(endpoints.is_empty());
+    }
 }

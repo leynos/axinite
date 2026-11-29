@@ -173,8 +173,11 @@ impl ExtensionManager {
     pub async fn apply_setup(
         &self,
         name: &str,
-        operations: Vec<SetupOperation>,
+        mut operations: Vec<SetupOperation>,
     ) -> Result<SetupApplication, ExtensionError> {
+        // Normalize provider tokens once, before validation and planning, so
+        // the value that is validated is exactly the value that is stored.
+        super::setup_provider::normalize_submitted_token(name, &mut operations);
         let snapshot = self.setup_snapshot(name).await?;
         let plan = plan_setup(snapshot.declarations(), operations).map_err(setup_rejection)?;
         self.validate_provider_credentials(name, plan.effects())

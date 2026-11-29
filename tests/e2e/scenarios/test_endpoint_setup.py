@@ -167,12 +167,16 @@ async def test_no_sse_frame_carries_the_endpoint(endpoint_server_factory):
     """The auth-completed frame reports status without the submitted URL."""
     server = await endpoint_server_factory()
     frames = []
+    subscribed = asyncio.Event()
 
     async def listen():
         """Collect auth_completed frames until the setup event arrives."""
         url = f"{server.base_url}/api/chat/events?token={AUTH_TOKEN}"
         async with aiohttp.ClientSession() as session:
             async with session.get(url) as response:
+                # The stream is open and the server has registered this
+                # listener; do not rely on a fixed sleep before submitting.
+                subscribed.set()
                 async for raw in response.content:
                     line = raw.decode("utf-8", errors="replace")
                     if line.startswith("data:"):
@@ -181,7 +185,7 @@ async def test_no_sse_frame_carries_the_endpoint(endpoint_server_factory):
                         return
 
     listener = asyncio.create_task(listen())
-    await asyncio.sleep(0.5)
+    await asyncio.wait_for(subscribed.wait(), timeout=10)
     await _save_mixed(server.base_url)
     await asyncio.wait_for(listener, timeout=10)
 

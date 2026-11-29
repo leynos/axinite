@@ -87,6 +87,11 @@ async fn scenario_changed_kind<F>(
     })
     .await;
     let stale = status_of(reloaded, owner, "calendar").await;
+    assert_eq!(
+        stale,
+        EndpointState::Stale,
+        "a changed kind is stale, not corrupt"
+    );
     assert!(stale.needs_attention());
     assert!(!stale.is_configured());
 

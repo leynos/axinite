@@ -2755,8 +2755,15 @@ function clearConfigureInputs() {
  * decide whether to replace or clear a value before retrying.
  */
 function reloadConfigureStatus(name) {
+  // Remember which panel this reload belongs to. If the user closed it or
+  // opened another extension while the request was in flight, re-rendering
+  // would discard the newer panel's entered values.
+  const overlay = document.querySelector('.configure-overlay');
   apiFetch('/api/extensions/' + encodeURIComponent(name) + '/setup')
     .then(function(setup) {
+      if (document.querySelector('.configure-overlay') !== overlay) {
+        return;
+      }
       const secrets = setup.secrets || [];
       const endpoints = setup.endpoints || [];
       if (secrets.length > 0 || endpoints.length > 0) {

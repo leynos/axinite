@@ -1,0 +1,143 @@
+//! Readiness tests for token-authoritative auth and activation gating.
+//!
+//! Separate from `setup_readiness_tests` so each module stays inside the
+//! repository's module-length budget.
+
+use super::setup_failing_store::FailingSecretsStore;
+use super::setup_fixture::{build_fixture, build_fixture_with, fixture};
+use crate::extensions::{ExtensionError, ToolAuthState};
+use crate::secrets::CreateSecretParams;
+use std::sync::Arc;
+
+/// A tool with a token-authoritative auth section plus an intermediate
+/// client credential that the auth contract does not require.
+const AUTH_TOOL_MANIFEST: &str = r#"{
+  "auth": {
+    "secret_name": "api_token",
+    "display_name": "Example"
+  },
+  "setup": {
+    "fields": [
+      {"type": "secret", "name": "client_id", "prompt": "Client id"}
+    ]
+  }
+}"#;
+
+/// A tool whose only declared credential is optional.
+const OPTIONAL_SECRET_MANIFEST: &str = r#"{
+  "setup": {
+    "fields": [
+      {"type": "secret", "name": "optional_key", "prompt": "Optional key", "optional": true}
+    ]
+  }
+}"#;
+
+/// A tool with an auth section and a required endpoint.
+const AUTH_ENDPOINT_MANIFEST: &str = r#"{
+  "auth": {
+    "secret_name": "api_token",
+    "display_name": "Example"
+  },
+  "setup": {
+    "fields": [
+      {"type": "endpoint", "name": "calendar", "kind": "caldav", "prompt": "Calendar URL"}
+    ]
+  }
+}"#;
+
+#[tokio::test]
+async fn a_valid_token_keeps_intermediate_credentials_optional() {
+    let fixture = build_fixture("jmap", AUTH_TOOL_MANIFEST);
+    fixture
+        .secrets
+        .create("test", CreateSecretParams::new("api_token", "token-value"))
+        .await
+        .expect("store the token");
+
+    assert_eq!(
+        fixture.manager.check_tool_auth_status("jmap").await,
+        ToolAuthState::Ready,
+        "the token is authoritative; client_id must not newly block it"
+    );
+    assert!(
+        fixture
+            .manager
+            .setup_readiness("jmap")
+            .await
+            .expect("readiness"),
+        "a token-authenticated tool with no endpoint requirement is ready"
+    );
+}
+
+#[tokio::test]
+async fn a_valid_token_cannot_bypass_a_missing_required_endpoint() {
+    let fixture = build_fixture("jmap", AUTH_ENDPOINT_MANIFEST);
+    fixture
+        .secrets
+        .create("test", CreateSecretParams::new("api_token", "token-value"))
+        .await
+        .expect("store the token");
+
+    assert_eq!(
+        fixture.manager.check_tool_auth_status("jmap").await,
+        ToolAuthState::NeedsSetup,
+        "endpoint declarations are always checked"
+    );
+    assert!(
+        !fixture
+            .manager
+            .setup_readiness("jmap")
+            .await
+            .expect("readiness")
+    );
+}
+
+#[tokio::test]
+async fn an_unreadable_optional_secret_blocks_readiness() {
+    let fixture = build_fixture_with(
+        "jmap",
+        OPTIONAL_SECRET_MANIFEST,
+        Some(Arc::new(FailingSecretsStore::new())),
+    );
+
+    assert_eq!(
+        fixture.manager.check_tool_auth_status("jmap").await,
+        ToolAuthState::NeedsSetup,
+        "a failed optional-secret read must not look ready"
+    );
+    assert!(
+        fixture.manager.setup_readiness("jmap").await.is_err(),
+        "an unreadable store is an error, not a readiness verdict"
+    );
+}
+
+#[tokio::test]
+async fn activation_is_refused_while_a_required_endpoint_is_missing() {
+    let fixture = fixture();
+    let error = fixture
+        .manager
+        .activate("jmap")
+        .await
+        .expect_err("activation must be gated on setup");
+
+    assert!(
+        matches!(&error, ExtensionError::ActivationFailed(message)
+            if message.contains("endpoint:calendar (missing)")),
+        "the refusal names the blocker by declaration: {error}"
+    );
+}
+
+#[tokio::test]
+async fn an_unparsable_capabilities_file_is_not_ready() {
+    let fixture = build_fixture("jmap", "{ this is not valid json");
+
+    let error = fixture
+        .manager
+        .setup_snapshot("jmap")
+        .await
+        .expect_err("an unreadable installed manifest is not an absence");
+    assert!(
+        matches!(&error, ExtensionError::Other(message) if message.contains("cannot be parsed")),
+        "the failure names the manifest: {error}"
+    );
+}

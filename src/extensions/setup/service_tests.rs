@@ -12,7 +12,7 @@ use super::binding_test_support::{
     status_of, test_crypto, url,
 };
 use super::model::{ENDPOINT_ENVELOPE_VERSION, EndpointKind, EndpointName};
-use super::service::{BindingServiceError, EndpointBindingService, EndpointState};
+use super::service::{BindingIdentity, BindingServiceError, EndpointBindingService, EndpointState};
 
 #[tokio::test]
 async fn replace_then_status_is_configured() {
@@ -37,7 +37,8 @@ async fn replace_then_status_is_configured() {
 #[tokio::test]
 async fn replacement_overwrites_the_previous_value() {
     let repository = Arc::new(MemoryRepository::default());
-    let service = EndpointBindingService::new(repository.clone(), test_crypto());
+    let crypto = test_crypto();
+    let service = EndpointBindingService::new(repository.clone(), Arc::clone(&crypto));
     let scope = scope("user", "ext");
 
     configure(&service, &scope, "calendar", "https://one.example.com/").await;
@@ -47,6 +48,29 @@ async fn replacement_overwrites_the_previous_value() {
     assert_eq!(
         status_of(&service, &scope, "calendar").await,
         EndpointState::Configured
+    );
+
+    // Decrypt the retained row so a repository that ignored the second write
+    // cannot pass on status and row count alone.
+    let stored = repository.stored().await;
+    let (row_scope, record) = &stored[0];
+    let identity = BindingIdentity {
+        name: record.endpoint_name.clone(),
+        kind: record.endpoint_kind.clone(),
+        envelope_version: record.envelope_version,
+        policy_version: record.validation_policy_version,
+    };
+    let opened = crypto
+        .decrypt_endpoint_binding(
+            &record.encrypted_value,
+            &record.key_salt,
+            &identity.associated_data(row_scope),
+        )
+        .expect("the retained row opens");
+    assert_eq!(
+        opened.expose(),
+        "https://two.example.com/",
+        "the second replacement is the retained plaintext"
     );
 }
 

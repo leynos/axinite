@@ -143,7 +143,6 @@ impl NativeEndpointBindingRepository for MemoryRepository {
         let mut stored: Vec<StoredBinding> = rows
             .iter()
             .filter(|(stored_scope, _)| stored_scope == scope)
-            .take(limit)
             .map(|(_, record)| StoredBinding {
                 endpoint_name: record.endpoint_name.as_str().to_string(),
                 endpoint_kind: record.endpoint_kind.as_str().to_string(),
@@ -153,7 +152,9 @@ impl NativeEndpointBindingRepository for MemoryRepository {
                 key_salt: record.key_salt.clone(),
             })
             .collect();
+        // The port promises name order before the bound is applied.
         stored.sort_by(|left, right| left.endpoint_name.cmp(&right.endpoint_name));
+        stored.truncate(limit);
         Ok(stored)
     }
 
@@ -176,7 +177,6 @@ impl NativeEndpointBindingRepository for MemoryRepository {
                     .iter()
                     .any(|name| name == record.endpoint_name.as_str())
             })
-            .take(limit)
             .map(|(_, record)| StoredBinding {
                 endpoint_name: record.endpoint_name.as_str().to_string(),
                 endpoint_kind: record.endpoint_kind.as_str().to_string(),
@@ -187,6 +187,7 @@ impl NativeEndpointBindingRepository for MemoryRepository {
             })
             .collect();
         stored.sort_by(|left, right| left.endpoint_name.cmp(&right.endpoint_name));
+        stored.truncate(limit);
         Ok(stored)
     }
 

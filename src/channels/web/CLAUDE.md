@@ -111,8 +111,11 @@ The setup contract is typed and live in `src/channels/web/types/setup.rs`;
 
 Nothing in this module may serialize an endpoint value. A rejected or failed
 submission reports a stable category and is answered with HTTP 200 and
-`success: false`, matching the rest of the extension actions; a malformed body
-is rejected by extraction.
+`success: false`, matching the rest of the extension actions. The submit
+handler reads the body as bytes and deserializes it itself, so a malformed or
+unknown-member body also returns HTTP 200 with `success: false` and
+`category: "malformed_request"` rather than Axum's extraction rejection text,
+which could quote the submitted value.
 
 ### Routines
 

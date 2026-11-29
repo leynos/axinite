@@ -354,4 +354,6 @@ mod setup_readiness_tests;
 #[cfg(test)]
 mod setup_tests;
 #[cfg(test)]
+mod setup_token_readiness_tests;
+#[cfg(test)]
 mod tests;

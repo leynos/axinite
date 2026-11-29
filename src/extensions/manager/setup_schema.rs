@@ -291,7 +291,19 @@ impl ExtensionManager {
     /// Declarations for a tool, excluding OAuth client fields the host
     /// resolves automatically.
     async fn tool_declarations(&self, name: &str) -> Result<Vec<SetupField>, ExtensionError> {
+        let cap_path = self
+            .wasm_tools_dir
+            .join(format!("{name}.capabilities.json"));
         let Some(cap_file) = self.load_tool_capabilities(name).await else {
+            // `load_tool_capabilities` collapses a missing file and an
+            // unparsable one into `None`. Only the missing file has empty
+            // declarations; an unreadable installed manifest must not be
+            // reported as ready.
+            if cap_path.exists() {
+                return Err(ExtensionError::Other(format!(
+                    "Capabilities file for '{name}' cannot be parsed"
+                )));
+            }
             return Ok(Vec::new());
         };
         let Some(setup) = &cap_file.setup else {

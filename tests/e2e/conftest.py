@@ -11,7 +11,7 @@ import socket
 import subprocess
 import sys
 import tempfile
-from collections.abc import Generator
+from collections.abc import AsyncIterator, Awaitable, Callable, Generator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -213,15 +213,15 @@ def _server_env(mock_llm_url: str, settings: ServerSettings) -> dict[str, str]:
 class AxiniteHandle:
     """A restartable axinite server process bound to one database."""
 
-    def __init__(self, binary, env, log_path):
+    def __init__(self, binary: str, env: dict[str, str], log_path: Path) -> None:
         """Remember the binary, the base environment, and the log path."""
         self._binary = binary
         self._env = dict(env)
         self._log_path = log_path
-        self.proc = None
-        self.base_url = None
+        self.proc: asyncio.subprocess.Process | None = None
+        self.base_url: str | None = None
 
-    async def start(self):
+    async def start(self) -> None:
         """Start the server on a free port and wait for its health probe."""
         port = _find_free_port()
         self._env["GATEWAY_PORT"] = str(port)
@@ -245,7 +245,7 @@ class AxiniteHandle:
                 f"server log tail:\n{tail}"
             ) from None
 
-    async def stop(self):
+    async def stop(self) -> None:
         """Stop the server gracefully so libSQL releases the database file."""
         if self.proc is None or self.proc.returncode is not None:
             return
@@ -254,19 +254,26 @@ class AxiniteHandle:
             await asyncio.wait_for(self.proc.wait(), timeout=10)
         except asyncio.TimeoutError:
             self.proc.kill()
+            # Reap the process before a restart can contend for the database
+            # and home directory.
+            await self.proc.wait()
 
-    async def restart(self):
+    async def restart(self) -> None:
         """Stop and start again against the same database and directories."""
         await self.stop()
         await self.start()
 
-    def log_text(self):
+    def log_text(self) -> str:
         """Return everything the server has written to its log so far."""
         return self._log_path.read_text(encoding="utf-8", errors="replace")
 
 
 @pytest.fixture
-async def endpoint_server_factory(axinite_binary, mock_llm_server, tmp_path_factory):
+async def endpoint_server_factory(
+    axinite_binary: str,
+    mock_llm_server: str,
+    tmp_path_factory: pytest.TempPathFactory,
+) -> AsyncIterator[Callable[..., Awaitable[AxiniteHandle]]]:
     """Yield a builder for restartable servers that share one synthetic tool.
 
     The synthetic tool's manifest declares one credential and two endpoints,
@@ -282,7 +289,11 @@ async def endpoint_server_factory(axinite_binary, mock_llm_server, tmp_path_fact
     )
     handles = []
 
-    async def build(user_id="e2e-tester", auth_token=AUTH_TOKEN, ui_variant=None):
+    async def build(
+        user_id: str = "e2e-tester",
+        auth_token: str = AUTH_TOKEN,
+        ui_variant: str | None = None,
+    ) -> AxiniteHandle:
         """Start one isolated server and return its handle.
 
         Every handle gets a private database and home directory, so several

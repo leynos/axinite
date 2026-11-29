@@ -127,7 +127,7 @@
 - [ExecPlans directory](execplans/) collects approval-gated execution plans
   written in the Codex ExecPlan format for roadmap-scoped work.
   - [Typed setup fields and endpoint binding persistence](execplans/2-1-1-typed-setup-fields-and-endpoint-binding-persistence.md)
-    plans roadmap 2.1.1; implementation awaits explicit approval.
+    implements roadmap 2.1.1; the plan was approved on 2026-11-18.
   - [Import Kani and Verus support from Netsuke](execplans/import-prover-tools.md)
     records the completed import of pinned Kani and Verus Make targets,
     integration tests, the read-only formal-verification workflow, and their
@@ -282,4 +282,5 @@
   WebAssembly component crates confine generated bindings to one audited
   module, and how the allow-list contract and Miri enforce and verify that.
 - [ADR 0016: Confidential endpoint setup](adrs/adr-0016-confidential-endpoint-setup.md)
-  proposes the scope, encryption, and failure semantics for roadmap 2.1.1.
+  records the accepted scope, encryption, and failure semantics for roadmap
+  2.1.1.

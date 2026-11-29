@@ -35,8 +35,10 @@ export function applySecretSubmission(
 }
 
 /**
- * Apply submitted endpoint operations, recording one outcome per declared
- * endpoint. Clearing wins over a replacement for the same name.
+ * Apply submitted endpoint operations, recording one outcome per submitted
+ * operation. An endpoint with no operation is unchanged and records no
+ * outcome, matching the production planner, which emits effects only for
+ * submitted operations. Clearing wins over a replacement for the same name.
  */
 export function applyEndpointSubmission(
   fields: EndpointFieldInfo[],

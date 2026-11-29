@@ -5,6 +5,7 @@ use rstest::rstest;
 
 use super::endpoint::validate_endpoint_url;
 use super::error::EndpointRejection;
+use super::model::MAX_ENDPOINT_URL_BYTES;
 
 #[rstest]
 #[case("https://mail.example.com/jmap/", "https://mail.example.com/jmap/")]
@@ -59,6 +60,10 @@ fn accepts_and_canonicalizes_public_https(#[case] raw: &str, #[case] canonical: 
 #[case("https://[::1]/jmap", EndpointRejection::NonPublicAddress)]
 #[case("https://[fe80::1]/jmap", EndpointRejection::NonPublicAddress)]
 #[case("https://[fd00::1]/jmap", EndpointRejection::NonPublicAddress)]
+#[case("https://[fec0::1]/jmap", EndpointRejection::NonPublicAddress)]
+#[case("https://[4000::1]/jmap", EndpointRejection::NonPublicAddress)]
+#[case("https://home.arpa/jmap", EndpointRejection::LocalHostname)]
+#[case("https://home.arpa./jmap", EndpointRejection::LocalHostname)]
 #[case("https://example.com\\@evil.com", EndpointRejection::InvalidCharacter)]
 fn rejects_unsafe_endpoints(#[case] raw: &str, #[case] expected: EndpointRejection) {
     assert_eq!(validate_endpoint_url(raw), Err(expected));
@@ -111,4 +116,17 @@ proptest! {
         let outcome = std::panic::catch_unwind(|| validate_endpoint_url(&raw));
         prop_assert!(outcome.is_ok());
     }
+}
+
+#[test]
+fn canonicalization_cannot_exceed_the_stored_bound() {
+    // 3,000 two-byte characters stay under the raw bound but serialize to
+    // roughly 18,000 percent-encoded bytes.
+    let raw = format!("https://example.com/{}", "é".repeat(3_000));
+    assert!(
+        raw.len() < MAX_ENDPOINT_URL_BYTES,
+        "input is under the bound"
+    );
+
+    assert_eq!(validate_endpoint_url(&raw), Err(EndpointRejection::TooLong));
 }

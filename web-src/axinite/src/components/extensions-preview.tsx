@@ -836,13 +836,19 @@ export const ExtensionsPreview = () => {
     placeholderData: keepPreviousData,
   }));
 
-  // Clear the previous outcome only when a different extension is opened. A
-  // status refetch after a submission must not erase the result the user is
-  // reading.
+  // Opening a different extension starts a fresh draft. With
+  // `keepPreviousData` the previous extension's schema can still be in
+  // `setup.data`, so the drafts and clear selections must be reset here
+  // rather than only when the data changes; otherwise a clear chosen for A
+  // would be submitted with B's save. The outcome message is cleared here too,
+  // while a status refetch after a submission leaves it in place.
   createEffect(
     on(
       configuringName,
       () => {
+        setSetupValues({});
+        setEndpointValues({});
+        setEndpointClears({});
         setSetupMessage(undefined);
       },
       { defer: true }
@@ -850,12 +856,18 @@ export const ExtensionsPreview = () => {
   );
 
   createEffect(() => {
+    const data = setup.data;
+    // Ignore placeholder data belonging to the previously configured
+    // extension; only the selected extension's schema initializes drafts.
+    if (!data || data.name !== configuringName()) {
+      return;
+    }
     const nextValues = Object.fromEntries(
-      (setup.data?.secrets ?? []).map((field) => [field.name, ""])
+      data.secrets.map((field) => [field.name, ""])
     );
     setSetupValues(nextValues);
     const nextEndpoints = Object.fromEntries(
-      (setup.data?.endpoints ?? []).map((field) => [field.name, ""])
+      data.endpoints.map((field) => [field.name, ""])
     );
     setEndpointValues(nextEndpoints);
     setEndpointClears({});
@@ -887,7 +899,7 @@ export const ExtensionsPreview = () => {
   }));
 
   const setupMutation = createMutation(() => ({
-    mutationFn: () => {
+    mutationFn: (name: string) => {
       const request: ExtensionSetupRequest = {
         secrets: setupValues(),
         endpoints: {
@@ -895,9 +907,14 @@ export const ExtensionsPreview = () => {
           clear: clearedEndpointNames(endpointClears()),
         },
       };
-      return submitExtensionSetup(configuringName() ?? "", request);
+      return submitExtensionSetup(name, request);
     },
-    onSuccess: (result) => {
+    onSuccess: (result, name) => {
+      // The panel may have moved to another extension while the request was
+      // in flight; its draft and message belong to that panel now.
+      if (configuringName() !== name) {
+        return;
+      }
       setSetupMessage(outcomeSummary(result));
       // The server re-read the stores, so re-render from its answer rather
       // than trusting the values in the form.
@@ -906,7 +923,10 @@ export const ExtensionsPreview = () => {
       setEndpointClears({});
       refresh();
     },
-    onError: (error) => {
+    onError: (error, name) => {
+      if (configuringName() !== name) {
+        return;
+      }
       // A transport error leaves the stored state unknown: clear the inputs
       // and refetch so a retry starts from the authoritative schema.
       setSetupValues({});
@@ -914,8 +934,10 @@ export const ExtensionsPreview = () => {
       setEndpointClears({});
       setSetupMessage(
         error instanceof Error
-          ? `Outcome unknown: ${error.message}. Reloaded the stored state; check it before retrying.`
-          : "Outcome unknown. Reloaded the stored state; check it before retrying."
+          ? t("extensions-setup-outcome-unknown-detail", {
+              detail: error.message,
+            })
+          : t("extensions-setup-outcome-unknown")
       );
       refresh();
     },
@@ -1074,7 +1096,7 @@ export const ExtensionsPreview = () => {
                     [fieldName]: checked,
                   }))
                 }
-                onSave={() => setupMutation.mutate()}
+                onSave={() => setupMutation.mutate(extension().name)}
                 onSecretChange={(fieldName, value) =>
                   setSetupValues((current) => ({
                     ...current,

@@ -13,6 +13,7 @@ import { DEFAULT_LOCALE } from "@/lib/i18n/supported-locales";
 import {
   createFirecrawlGateway,
   createSetupGateway,
+  createTwoSetupGateway,
 } from "./support/extension-api-fixtures";
 import { setupI18nTestHarness } from "./support/i18n-test-runtime";
 import { TestProviders } from "./support/test-providers";
@@ -166,5 +167,49 @@ describe("extensions preview behaviour", () => {
       expect(screen.getByText("Extension setup saved.")).toBeTruthy();
     });
     expect(screen.getByLabelText("API token")).toHaveValue("");
+  });
+
+  it("does not carry a clear selection to another extension", async () => {
+    const user = userEvent.setup();
+    const setup = createTwoSetupGateway();
+    gateway = setup.gateway;
+
+    render(() => (
+      <TestProviders>
+        <ExtensionsPreview />
+      </TestProviders>
+    ));
+
+    const configure = await screen.findAllByRole("button", {
+      name: "Configure",
+    });
+    const jmapConfigure = configure[0];
+    if (!jmapConfigure) {
+      throw new Error("JMAP Configure button is missing");
+    }
+    await user.click(jmapConfigure);
+
+    await screen.findByLabelText("Calendar endpoint URL");
+    await user.click(
+      screen.getByRole("checkbox", { name: "Clear stored value" })
+    );
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+
+    const reopened = await screen.findAllByRole("button", {
+      name: "Configure",
+    });
+    const otherConfigure = reopened[1];
+    if (!otherConfigure) {
+      throw new Error("Other Tool Configure button is missing");
+    }
+    await user.click(otherConfigure);
+    await screen.findByLabelText("Calendar endpoint URL");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => {
+      expect(setup.submissions.other).toHaveLength(1);
+    });
+    expect(setup.submissions.other[0]?.endpoints?.clear ?? []).toEqual([]);
+    expect(setup.submissions.other[0]?.endpoints?.set ?? {}).toEqual({});
   });
 });

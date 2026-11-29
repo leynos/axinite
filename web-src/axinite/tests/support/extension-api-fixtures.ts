@@ -97,10 +97,9 @@ export type SetupGatewayFixture = {
  * Create a gateway whose setup route serves one credential and two endpoints,
  * and captures the submission bodies it receives.
  */
-export function createSetupGateway(): SetupGatewayFixture {
-  const submissions: CapturedSetupSubmission[] = [];
-  const setupResponse = {
-    name: "jmap",
+function setupSchemaFor(name: string) {
+  return {
+    name,
     kind: "wasm_tool",
     secrets: [
       {
@@ -117,19 +116,37 @@ export function createSetupGateway(): SetupGatewayFixture {
         kind: "caldav",
         prompt: "Calendar endpoint URL",
         optional: false,
-        state: "configured",
+        state: "configured" as const,
       },
       {
         name: "contacts",
         kind: "carddav",
         prompt: "Contacts endpoint URL",
         optional: true,
-        state: "missing",
+        state: "missing" as const,
       },
     ],
     ready: true,
     blockers: [],
   };
+}
+
+/** A successful setup response for one schema. */
+function savedSetupResponse(schema: ReturnType<typeof setupSchemaFor>) {
+  return {
+    success: true,
+    message: "Extension setup saved.",
+    activated: true,
+    ready: true,
+    outcomes: [],
+    endpoints: schema.endpoints,
+    blockers: [],
+  };
+}
+
+export function createSetupGateway(): SetupGatewayFixture {
+  const submissions: CapturedSetupSubmission[] = [];
+  const setupResponse = setupSchemaFor("jmap");
   const gateway = new GatewayTestServer()
     .route({
       method: "GET",
@@ -160,15 +177,87 @@ export function createSetupGateway(): SetupGatewayFixture {
         // component under test builds the body from the typed contract.
         const body = (await request.json()) as CapturedSetupSubmission;
         submissions.push(body);
-        return Response.json({
-          success: true,
-          message: "Extension setup saved.",
-          activated: true,
-          ready: true,
-          outcomes: [],
-          endpoints: setupResponse.endpoints,
-          blockers: [],
-        });
+        return Response.json(savedSetupResponse(setupResponse));
+      },
+    });
+  return { gateway, submissions };
+}
+
+/** Two setup-capable extensions and the submissions each receives. */
+export type TwoSetupGatewayFixture = {
+  gateway: GatewayTestServer;
+  submissions: {
+    jmap: CapturedSetupSubmission[];
+    other: CapturedSetupSubmission[];
+  };
+};
+
+/**
+ * Create a gateway with two setup-capable extensions, each with its own
+ * schema and submission capture. Used to prove per-extension draft isolation.
+ */
+export function createTwoSetupGateway(): TwoSetupGatewayFixture {
+  const submissions: TwoSetupGatewayFixture["submissions"] = {
+    jmap: [],
+    other: [],
+  };
+  const schemas = {
+    jmap: setupSchemaFor("jmap"),
+    other: setupSchemaFor("other"),
+  };
+  const otherExtension: MockExtension = {
+    ...jmapExtension,
+    description: "Second setup tool.",
+    display_name: "Other Tool",
+    name: "other",
+  };
+  const gateway = new GatewayTestServer()
+    .route({
+      method: "GET",
+      path: "/api/extensions",
+      handler: async () =>
+        Response.json({ extensions: [{ ...jmapExtension }, otherExtension] }),
+    })
+    .respond({
+      method: "GET",
+      path: "/api/extensions/tools",
+      payload: { tools: [] },
+    })
+    .respond({
+      method: "GET",
+      path: "/api/extensions/registry",
+      payload: { entries: [] },
+    })
+    .route({
+      method: "GET",
+      path: "/api/extensions/jmap/setup",
+      handler: async () => Response.json(schemas.jmap),
+    })
+    .route({
+      method: "GET",
+      path: "/api/extensions/other/setup",
+      handler: async () => Response.json(schemas.other),
+    })
+    .route({
+      method: "POST",
+      path: "/api/extensions/jmap/setup",
+      handler: async (request) => {
+        // SAFETY: this test fixture owns both ends of the request, and the
+        // component under test builds the body from the typed contract.
+        const body = (await request.json()) as CapturedSetupSubmission;
+        submissions.jmap.push(body);
+        return Response.json(savedSetupResponse(schemas.jmap));
+      },
+    })
+    .route({
+      method: "POST",
+      path: "/api/extensions/other/setup",
+      handler: async (request) => {
+        // SAFETY: this test fixture owns both ends of the request, and the
+        // component under test builds the body from the typed contract.
+        const body = (await request.json()) as CapturedSetupSubmission;
+        submissions.other.push(body);
+        return Response.json(savedSetupResponse(schemas.other));
       },
     });
   return { gateway, submissions };

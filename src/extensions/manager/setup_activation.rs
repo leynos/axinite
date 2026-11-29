@@ -17,10 +17,18 @@ impl ExtensionManager {
         snapshot: &SetupSnapshot,
         wrote_secret: bool,
     ) -> (String, bool, Option<String>) {
+        let kind = self.determine_installed_kind(name).await;
+        // A written credential invalidates any existing OAuth grant even when
+        // setup cannot activate yet or activation later fails: the stored
+        // token was issued for the old credential. An endpoint-only edit
+        // deliberately leaves the grant alone.
+        if wrote_secret && matches!(kind, Ok(ExtensionKind::WasmTool)) {
+            self.purge_tool_oauth_tokens(name).await;
+        }
         if !snapshot.ready() {
             return (incomplete_message(name, snapshot), false, None);
         }
-        match self.determine_installed_kind(name).await {
+        match kind {
             Ok(ExtensionKind::WasmChannel) => self.activate_channel_after_setup(name).await,
             Ok(ExtensionKind::WasmTool) => self.activate_tool_after_setup(name, wrote_secret).await,
             _ => (format!("Configuration saved for '{name}'."), false, None),
@@ -77,10 +85,10 @@ impl ExtensionManager {
     ) -> (String, bool, Option<String>) {
         match self.wasm_tool_activation.activate_wasm_tool(name).await {
             Ok(result) => {
-                // Only a credential change invalidates an OAuth grant. An
-                // endpoint-only edit neither purges the token nor starts a
-                // new OAuth flow; a missing token is left for the explicit
-                // authenticate action.
+                // The grant was already purged when a credential was
+                // written. An endpoint-only edit neither cleans the token nor
+                // starts a new OAuth flow; a missing token is left for the
+                // explicit authenticate action.
                 if !wrote_secret {
                     return (
                         format!(
@@ -91,7 +99,6 @@ impl ExtensionManager {
                         None,
                     );
                 }
-                self.purge_tool_oauth_tokens(name).await;
                 let auth_url = match self.auth(name, None).await {
                     Ok(auth_result) => auth_result.auth_url().map(String::from),
                     Err(_) => None,

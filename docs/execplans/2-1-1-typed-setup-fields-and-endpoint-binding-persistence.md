@@ -914,6 +914,56 @@ explicit operations; never imply that an error proves no commit occurred.
     `cs delta origin/main` were also green; CodeScene now reports 10.00 for
     both previously failing new files. Logs are
     `/tmp/{check-fmt,lint,typecheck,markdownlint,nixie,test,verus,frontend-verify}-<worktree>-2-1-1-followup.out`.
+- [x] 2026-11-29: A fresh local `coderabbit review --agent` on `f1777cfe`
+  returned 25 findings (3 major, 18 minor, 4 trivial). Repaired the substantive
+  ones.
+  - **Major — OAuth grant on a credential write.** `finish_setup` now purges a
+    tool's OAuth grant as soon as the submission wrote a credential, before
+    the readiness and activation branches. Previously a credential change with
+    a missing required endpoint, an ambiguous later write, or an activation
+    failure left the old grant alive, and a later endpoint-only edit would not
+    purge it.
+  - **Major — CLI setup normalization.** `axinite tool setup` now routes the
+    manifest through `normalize_tool_setup` instead of reading
+    `required_secrets` directly. A typed-only manifest is classified, and
+    endpoint declarations are reported as requiring the web UI rather than
+    silently returning success. Two regression tests cover typed-only and
+    legacy manifests.
+  - **Major — cross-extension drafts.** Solid resets secret drafts, endpoint
+    drafts, and clear selections when the configured extension changes, ignores
+    placeholder data for a different extension, and ignores a mutation
+    completion that belongs to an extension no longer selected. A two-extension
+    frontend test proves a clear chosen for one extension is not submitted with
+    the other's save.
+  - **Minor fixes.** Endpoint validation checks the canonical length after
+    percent-encoding, rejects exact `home.arpa`, deprecated site-local
+    `fec0::/10`, and reserved `4000::/3`; an unparsable installed capabilities
+    file is an error rather than empty ready declarations; a Telegram token is
+    trimmed before planning as well as before validation; the in-memory
+    repository sorts before applying the batch limit; the changed-kind damage
+    test asserts `Stale`; the corrupt-optional test binds the required endpoint
+    first; the replacement test decrypts the retained row; the E2E handle reaps
+    a killed process, the new interfaces are annotated, and the SSE test waits
+    for the stream instead of sleeping; the mock backend's documented outcome
+    contract now matches production; the legacy async status reload is bound to
+    the panel that requested it; the new transport-error messages use Fluent
+    keys in all ten locales; the architecture overview, contents index, and web
+    module guide describe the actual behaviour.
+  - **Deferred.** Auto-generation still reads the secret snapshot and then
+    creates unconditionally; the race predates this branch and a real fix needs
+    a conditional insert in the shared secrets store, which is outside 2.1.1's
+    scope. Convert `service_tests` to an `rstest` fixture is style-only and was
+    not applied.
+  - **Gate follow-ups.** Whitaker's 400-line limit forced
+    `setup_readiness_tests` to split: the token-authoritative and activation
+    tests now live in `setup_token_readiness_tests.rs`, and both new `mod
+    tests` blocks carry inner documentation. The E2E mock for the configure
+    panel now serves the full setup contract (`endpoints`, `ready`,
+    `blockers`, and the submit response fields); the earlier partial payload
+    was tolerated only by the pre-fix component. Note that the E2E server
+    embeds the Solid bundle at compile time: after `make frontend-build`, the
+    E2E binary must be rebuilt before rerunning, or the stale bundle is served
+    and the configure panel fails for a reason that is not in the sources.
 
 ## Surprises & discoveries
 

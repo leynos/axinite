@@ -390,9 +390,10 @@ other.
 
 Three ownership rules follow from that shape:
 
-- Endpoint values are write-only. They exist inside the host process only
-  between decryption and the request that needs them; no transport DTO, status
-  type, log line, or event carries one.
+- Endpoint values are write-only. A setup submission request necessarily
+  carries the value the user typed; no response DTO, status type, log line,
+  event, or guest/model-visible surface carries one, and the plaintext exists
+  inside the host process only between decryption and the request that needs it.
 - The stores are the only source of readiness. `SetupSnapshot` re-reads them
   before reporting, and a store failure is an error rather than an absence.
 - Activation follows readiness. A channel or tool activates only when every

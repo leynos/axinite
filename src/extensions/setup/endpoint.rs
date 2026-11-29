@@ -24,7 +24,13 @@ use super::model::{ENDPOINT_VALIDATION_POLICY_VERSION, EndpointUrl, MAX_ENDPOINT
 pub fn validate_endpoint_url(raw: &str) -> Result<EndpointUrl, EndpointRejection> {
     let url = parse_and_check_shape(raw)?;
     check_host(&url)?;
-    Ok(EndpointUrl::from_canonical(url.to_string()))
+    let canonical = url.to_string();
+    // Percent-encoding can make the canonical form longer than the input, so
+    // enforce the bound on what is actually stored.
+    if canonical.len() > MAX_ENDPOINT_URL_BYTES {
+        return Err(EndpointRejection::TooLong);
+    }
+    Ok(EndpointUrl::from_canonical(canonical))
 }
 
 /// Reject a value that cannot be a confidential HTTPS endpoint before parsing.
@@ -131,7 +137,7 @@ fn is_local_hostname(host: &str) -> bool {
         "lan",
     ]
     .iter()
-    .any(|suffix| host.ends_with(&format!(".{suffix}")))
+    .any(|suffix| host == *suffix || host.ends_with(&format!(".{suffix}")))
 }
 
 fn is_public_ipv4(address: std::net::Ipv4Addr) -> bool {
@@ -179,7 +185,8 @@ fn is_public_ipv6(address: std::net::Ipv6Addr) -> bool {
     let routable = !address.is_loopback()
         && !address.is_unspecified()
         && !address.is_multicast()
-        && !is_unique_local_or_link_local(segments);
+        && !is_unique_local_or_link_local(segments)
+        && !is_reserved_ipv6(segments);
     routable
         && !is_documentation_ipv6(segments)
         && !is_translation_or_tunnel_ipv6(segments)
@@ -241,6 +248,13 @@ fn is_3fff_documentation(segments: [u16; 8]) -> bool {
 
 fn is_srv6(segments: [u16; 8]) -> bool {
     segments[0] == 0x5f00
+}
+
+// Deprecated site-local fec0::/10 and the IANA-reserved 4000::/3 block.
+fn is_reserved_ipv6(segments: [u16; 8]) -> bool {
+    let site_local = segments[0] & 0xffc0 == 0xfec0;
+    let reserved = segments[0] & 0xe000 == 0x4000;
+    site_local || reserved
 }
 
 // Unique local fc00::/7 and link-local fe80::/10.
