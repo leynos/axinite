@@ -901,6 +901,19 @@ explicit operations; never imply that an error proves no commit occurred.
     scenario (the store commits, then returns an error) and a
     prior-committed-field scenario; the existing refused-write scenario is
     renamed accordingly.
+  - **Gate evidence at `52be0644`.** Scrutineer ran the full set sequentially
+    on the committed tree: `make check-fmt` (4 s), `make lint` (Clippy four
+    lanes, Whitaker two lanes, Interrogate 100%, 14 s plus cached builds),
+    `make typecheck` (four configurations, 2 m 47 s), `make markdownlint`
+    (spelling current, 0 issues in 13 files), `make nixie` (777 diagrams),
+    `make test` (4754 passed, 12 skipped), the endpoint proof (28 verified,
+    0 errors), and `make frontend-verify` (250 modules, embedded assets
+    clean). Locally before the commit, `make frontend-check`, `make
+    frontend-test` (621 tests), `make frontend-build`, the endpoint E2E
+    scenarios (9 passed), the whole E2E suite (44 passed, 1 skipped), and
+    `cs delta origin/main` were also green; CodeScene now reports 10.00 for
+    both previously failing new files. Logs are
+    `/tmp/{check-fmt,lint,typecheck,markdownlint,nixie,test,verus,frontend-verify}-<worktree>-2-1-1-followup.out`.
 
 ## Surprises & discoveries
 
