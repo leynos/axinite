@@ -25,6 +25,56 @@ impl PostgresEndpointBindingRepository {
     }
 }
 
+impl PostgresEndpointBindingRepository {
+    /// Read a scope's records, optionally restricted to the given names.
+    ///
+    /// One implementation keeps the column list, ordering, and error mapping
+    /// identical for both callers.
+    async fn list_where(
+        &self,
+        scope: &BindingScope,
+        names: Option<&[String]>,
+        limit: usize,
+    ) -> Result<Vec<StoredBinding>, BindingStoreError> {
+        let client = self.client().await?;
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+
+        match names {
+            None => {
+                query_bindings(
+                    &client,
+                    r#"
+                    SELECT endpoint_name, endpoint_kind, envelope_version,
+                           validation_policy_version, encrypted_value, key_salt
+                    FROM endpoint_bindings
+                    WHERE user_id = $1 AND extension_name = $2
+                    ORDER BY endpoint_name
+                    LIMIT $3
+                    "#,
+                    &[&scope.user_id(), &scope.extension_name(), &limit],
+                )
+                .await
+            }
+            Some(names) => {
+                query_bindings(
+                    &client,
+                    r#"
+                    SELECT endpoint_name, endpoint_kind, envelope_version,
+                           validation_policy_version, encrypted_value, key_salt
+                    FROM endpoint_bindings
+                    WHERE user_id = $1 AND extension_name = $2
+                      AND endpoint_name = ANY($3)
+                    ORDER BY endpoint_name
+                    LIMIT $4
+                    "#,
+                    &[&scope.user_id(), &scope.extension_name(), &names, &limit],
+                )
+                .await
+            }
+        }
+    }
+}
+
 impl NativeEndpointBindingRepository for PostgresEndpointBindingRepository {
     async fn upsert<'a>(&'a self, record: &'a BindingRecord) -> Result<(), BindingStoreError> {
         let client = self.client().await?;
@@ -90,25 +140,7 @@ impl NativeEndpointBindingRepository for PostgresEndpointBindingRepository {
         scope: &'a BindingScope,
         limit: usize,
     ) -> Result<Vec<StoredBinding>, BindingStoreError> {
-        let client = self.client().await?;
-        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
-
-        let rows = client
-            .query(
-                r#"
-                SELECT endpoint_name, endpoint_kind, envelope_version,
-                       validation_policy_version, encrypted_value, key_salt
-                FROM endpoint_bindings
-                WHERE user_id = $1 AND extension_name = $2
-                ORDER BY endpoint_name
-                LIMIT $3
-                "#,
-                &[&scope.user_id(), &scope.extension_name(), &limit],
-            )
-            .await
-            .map_err(|_| BindingStoreError::Unavailable)?;
-
-        rows.iter().map(decode_row).collect()
+        self.list_where(scope, None, limit).await
     }
 
     async fn list_named<'a>(
@@ -120,26 +152,7 @@ impl NativeEndpointBindingRepository for PostgresEndpointBindingRepository {
         if names.is_empty() {
             return Ok(Vec::new());
         }
-        let client = self.client().await?;
-        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
-
-        let rows = client
-            .query(
-                r#"
-                SELECT endpoint_name, endpoint_kind, envelope_version,
-                       validation_policy_version, encrypted_value, key_salt
-                FROM endpoint_bindings
-                WHERE user_id = $1 AND extension_name = $2
-                  AND endpoint_name = ANY($3)
-                ORDER BY endpoint_name
-                LIMIT $4
-                "#,
-                &[&scope.user_id(), &scope.extension_name(), &names, &limit],
-            )
-            .await
-            .map_err(|_| BindingStoreError::Unavailable)?;
-
-        rows.iter().map(decode_row).collect()
+        self.list_where(scope, Some(names), limit).await
     }
 
     async fn delete_scope<'a>(&'a self, scope: &'a BindingScope) -> Result<u64, BindingStoreError> {
@@ -152,6 +165,27 @@ impl NativeEndpointBindingRepository for PostgresEndpointBindingRepository {
             .await
             .map_err(|_| BindingStoreError::Unavailable)
     }
+}
+
+/// Run one binding query and decode every row.
+///
+/// Shared by the scope-wide and declared-name reads so the row shape and
+/// error mapping have a single definition.
+async fn query_bindings(
+    client: &tokio_postgres::Client,
+    sql: &str,
+    params: &[&(dyn tokio_postgres::types::ToSql + Sync)],
+) -> Result<Vec<StoredBinding>, BindingStoreError> {
+    let rows = client
+        .query(sql, params)
+        .await
+        .map_err(|_| BindingStoreError::Unavailable)?;
+    decode_rows(&rows)
+}
+
+/// Decode every row of a binding query.
+fn decode_rows(rows: &[tokio_postgres::Row]) -> Result<Vec<StoredBinding>, BindingStoreError> {
+    rows.iter().map(decode_row).collect()
 }
 
 fn decode_row(row: &tokio_postgres::Row) -> Result<StoredBinding, BindingStoreError> {

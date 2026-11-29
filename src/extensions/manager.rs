@@ -344,6 +344,8 @@ fn combine_install_errors(
 }
 
 #[cfg(test)]
+mod setup_bdd;
+#[cfg(test)]
 mod setup_failing_store;
 #[cfg(test)]
 mod setup_fixture;

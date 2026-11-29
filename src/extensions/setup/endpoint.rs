@@ -157,12 +157,21 @@ fn is_special_use_ipv4(address: std::net::Ipv4Addr) -> bool {
 // reachable. Rejecting a whole block is deliberately conservative: an exotic
 // address is not worth a confidentiality exception.
 fn is_shared_or_benchmark_ipv4(octets: [u8; 4]) -> bool {
+    is_nat_or_benchmark_ipv4(octets) || is_ietf_or_relay_ipv4(octets)
+}
+
+// 100.64.0.0/10 carrier-grade NAT and 198.18.0.0/15 benchmarking.
+fn is_nat_or_benchmark_ipv4(octets: [u8; 4]) -> bool {
     let carrier_grade_nat = octets[0] == 100 && (64..=127).contains(&octets[1]);
     let benchmarking = octets[0] == 198 && matches!(octets[1], 18 | 19);
-    let ietf_assignments =
-        octets == [192, 0, 0, 0] || (octets[0] == 192 && octets[1] == 0 && octets[2] == 0);
+    carrier_grade_nat || benchmarking
+}
+
+// 192.0.0.0/24 IETF protocol assignments and 192.88.99.0/24 6to4 relay.
+fn is_ietf_or_relay_ipv4(octets: [u8; 4]) -> bool {
+    let ietf_assignments = octets[..3] == [192, 0, 0];
     let six_to_four_relay = octets[..3] == [192, 88, 99];
-    carrier_grade_nat || benchmarking || ietf_assignments || six_to_four_relay
+    ietf_assignments || six_to_four_relay
 }
 
 fn is_public_ipv6(address: std::net::Ipv6Addr) -> bool {
@@ -182,12 +191,22 @@ fn is_public_ipv6(address: std::net::Ipv6Addr) -> bool {
 // 100::/64, 6to4 (2002::/16), Teredo (2001::/32), and IPv4-compatible
 // ::/96. Rejecting these is conservative for a confidential endpoint.
 fn is_translation_or_tunnel_ipv6(segments: [u16; 8]) -> bool {
+    is_translation_ipv6(segments) || is_tunnel_ipv6(segments)
+}
+
+// 64:ff9b::/96 and 64:ff9b:1::/48 translation, and discard-only 100::/64.
+fn is_translation_ipv6(segments: [u16; 8]) -> bool {
     let translation = segments[0] == 0x0064 && segments[1] == 0xff9b;
-    let discard = segments[0] == 0x0100 && segments[1] == 0 && segments[2] == 0 && segments[3] == 0;
+    let discard = segments[..4] == [0x0100, 0, 0, 0];
+    translation || discard
+}
+
+// 6to4 2002::/16, Teredo 2001::/32, and deprecated IPv4-compatible ::/96.
+fn is_tunnel_ipv6(segments: [u16; 8]) -> bool {
     let six_to_four = segments[0] == 0x2002;
-    let teredo = segments[0] == 0x2001 && segments[1] == 0;
+    let teredo = segments[..2] == [0x2001, 0];
     let v4_compatible = segments[..6] == [0, 0, 0, 0, 0, 0];
-    translation || discard || six_to_four || teredo || v4_compatible
+    six_to_four || teredo || v4_compatible
 }
 
 // Unique local fc00::/7 and link-local fe80::/10.

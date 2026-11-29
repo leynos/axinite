@@ -30,6 +30,10 @@ mod binding_contract_damage;
 #[cfg(test)]
 pub(crate) mod binding_test_support;
 #[cfg(test)]
+mod bridge_differential_tests;
+#[cfg(test)]
+mod bridge_tests;
+#[cfg(test)]
 mod endpoint_tests;
 #[cfg(test)]
 mod planning_tests;

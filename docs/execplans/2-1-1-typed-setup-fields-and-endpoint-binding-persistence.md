@@ -977,10 +977,13 @@ sketch, implementation sequence, tests, and documentation obligations. Wyvern
 reconnaissance and all six expert perspectives are complete; follow-up review
 confirmed their findings resolved. Publication evidence belongs in the draft
 PR, including direct candidate Markdown lint because the Makefile target only
-selects committed changes. No implementation, migration, proof, or user-visible
-feature has been delivered yet. Explicit approval was granted on 2026-11-18 and
-implementation has begun; roadmap 2.1.1 remains unchecked until the M5
-acceptance evidence is complete.
+selects committed changes. Explicit approval was granted on 2026-11-18, and the
+implementation landed in milestones M1-M5: typed declarations and the planner,
+dual-backend encrypted bindings, the manager service and web contract, both
+interfaces, the tested model bridge, E2E evidence, and the documentation set.
+Roadmap 2.1.1 is checked only while every acceptance condition holds; the
+hosted ExecPlan assessment currently requires further proof-bridge and evidence
+work, so the check was withdrawn until that is resolved and re-assessed.
 
 ## Research references
 
