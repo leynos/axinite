@@ -2698,6 +2698,11 @@ function collectEndpointOperation(field, set, clear) {
 /** Apply the server's verdict: close and continue, or keep the panel open. */
 function handleConfigureResponse(name, res, btns) {
   if (!res.success) {
+    // Status may have changed even though the write was not acknowledged, so
+    // drop the entered values, reload the authoritative state, and make the
+    // user retry deliberately instead of resubmitting stale input.
+    clearConfigureInputs();
+    reloadConfigureStatus(name);
     setConfigureButtonsDisabled(btns, false);
     showToast(res.message || 'Configuration failed', 'error');
     return;
@@ -2718,8 +2723,44 @@ function handleConfigureResponse(name, res, btns) {
 
 /** Report a transport failure and let the user retry. */
 function handleConfigureFailure(err, btns) {
+  // A transport error leaves the outcome unknown; clear the inputs so a retry
+  // starts from the reloaded state rather than resubmitting secrets.
+  clearConfigureInputs();
   setConfigureButtonsDisabled(btns, false);
   showToast('Configuration failed: ' + err.message, 'error');
+}
+
+/** Clear every submitted value in the open configure modal. */
+function clearConfigureInputs() {
+  const inputs = document.querySelectorAll('.configure-modal input');
+  inputs.forEach(function(input) {
+    if (input.type === 'checkbox') {
+      input.checked = false;
+    } else {
+      input.value = '';
+      input.disabled = false;
+    }
+  });
+}
+
+/**
+ * Re-render the panel from the authoritative setup status.
+ *
+ * The panel is rebuilt in place, so the user sees the stored state and can
+ * decide whether to replace or clear a value before retrying.
+ */
+function reloadConfigureStatus(name) {
+  apiFetch('/api/extensions/' + encodeURIComponent(name) + '/setup')
+    .then(function(setup) {
+      const secrets = setup.secrets || [];
+      const endpoints = setup.endpoints || [];
+      if (secrets.length > 0 || endpoints.length > 0) {
+        renderConfigureModal(name, setup);
+      }
+    })
+    .catch(function() {
+      // The toast already told the user the outcome is uncertain.
+    });
 }
 
 /** Enable or disable every configure action button. */

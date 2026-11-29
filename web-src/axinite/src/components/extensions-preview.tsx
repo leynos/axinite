@@ -25,6 +25,7 @@ import type {
   EndpointFieldInfo,
   ExtensionInfo,
   ExtensionSetupRequest,
+  ExtensionSetupSubmitResponse,
   SecretFieldInfo,
 } from "@/lib/api/contracts";
 import {
@@ -296,6 +297,26 @@ function endpointSetValues(
     }
   }
   return set;
+}
+
+/**
+ * Describe a submission's result, naming per-field outcomes when they are not
+ * all successful.
+ *
+ * The message never contains a submitted value; it names fields and outcomes
+ * only, which is what a user needs to decide what to retry.
+ */
+function outcomeSummary(result: ExtensionSetupSubmitResponse): string {
+  const notable = result.outcomes.filter(
+    (outcome) => outcome.outcome !== "stored" && outcome.outcome !== "cleared"
+  );
+  if (notable.length === 0) {
+    return result.message;
+  }
+  const described = notable
+    .map((outcome) => `${outcome.field}: ${outcome.outcome}`)
+    .join(", ");
+  return `${result.message} (${described})`;
 }
 
 /** Endpoint names marked for an explicit clear. */
@@ -859,13 +880,26 @@ export const ExtensionsPreview = () => {
       return submitExtensionSetup(configuringName() ?? "", request);
     },
     onSuccess: (result) => {
-      setSetupMessage(result.message);
+      setSetupMessage(outcomeSummary(result));
+      // The server re-read the stores, so re-render from its answer rather
+      // than trusting the values in the form.
+      setSetupValues({});
+      setEndpointValues({});
+      setEndpointClears({});
       refresh();
     },
     onError: (error) => {
+      // A transport error leaves the stored state unknown: clear the inputs
+      // and refetch so a retry starts from the authoritative schema.
+      setSetupValues({});
+      setEndpointValues({});
+      setEndpointClears({});
       setSetupMessage(
-        error instanceof Error ? error.message : "Failed to save configuration"
+        error instanceof Error
+          ? `Outcome unknown: ${error.message}. Reloaded the stored state; check it before retrying.`
+          : "Outcome unknown. Reloaded the stored state; check it before retrying."
       );
+      refresh();
     },
   }));
 

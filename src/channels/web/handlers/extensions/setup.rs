@@ -55,12 +55,19 @@ pub async fn extensions_setup_handler(
 pub async fn extensions_setup_submit_handler(
     State(state): State<Arc<GatewayState>>,
     Path(name): Path<String>,
-    Json(req): Json<ExtensionSetupRequest>,
+    body: axum::body::Bytes,
 ) -> Result<Json<ExtensionSetupSubmitResponse>, (StatusCode, String)> {
     let ext_mgr = state.extension_manager.as_ref().ok_or((
         StatusCode::NOT_IMPLEMENTED,
         "Extension manager not available (secrets store required)".to_string(),
     ))?;
+
+    // Deserialize here rather than through `Json`, whose rejection text can
+    // quote the submitted value. Every failure below is value-free.
+    let req: ExtensionSetupRequest = match serde_json::from_slice(&body) {
+        Ok(req) => req,
+        Err(_) => return Ok(Json(rejected_without_snapshot("malformed_request"))),
+    };
 
     let operations = match build_operations(&req) {
         Ok(operations) => operations,
@@ -69,17 +76,21 @@ pub async fn extensions_setup_submit_handler(
 
     match ext_mgr.apply_setup(&name, operations).await {
         Ok(application) => {
-            broadcast(&state, &name, true, application.message());
+            let succeeded = application.succeeded();
+            // A partial or unreadable result must not look like a completed
+            // auth flow to other clients.
+            if succeeded {
+                broadcast(&state, &name, true, application.message());
+            } else {
+                broadcast(&state, &name, false, application.message());
+            }
             Ok(Json(ExtensionSetupSubmitResponse {
-                success: !application
-                    .outcomes()
-                    .iter()
-                    .any(|report| report.outcome().is_ambiguous()),
+                success: succeeded,
                 message: application.message().to_string(),
                 activated: application.activated(),
                 auth_url: application.auth_url().map(String::from),
                 category: None,
-                ready: application.snapshot().ready(),
+                ready: application.readiness_known() && application.snapshot().ready(),
                 outcomes: application
                     .outcomes()
                     .iter()

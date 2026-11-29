@@ -39,6 +39,16 @@ fn accepts_and_canonicalizes_public_https(#[case] raw: &str, #[case] canonical: 
 #[case("https://192.168.0.1/jmap", EndpointRejection::NonPublicAddress)]
 #[case("https://169.254.169.254/latest", EndpointRejection::NonPublicAddress)]
 #[case("https://2130706433/jmap", EndpointRejection::NonPublicAddress)]
+// IANA special-purpose blocks that are not globally reachable: IETF
+// protocol assignments, the deprecated 6to4 relay anycast, IPv4/IPv6
+// translation, discard-only, 6to4, Teredo, and IPv4-compatible forms.
+#[case("https://192.0.0.8/jmap", EndpointRejection::NonPublicAddress)]
+#[case("https://192.88.99.1/jmap", EndpointRejection::NonPublicAddress)]
+#[case("https://[64:ff9b::1]/jmap", EndpointRejection::NonPublicAddress)]
+#[case("https://[64:ff9b:1::1]/jmap", EndpointRejection::NonPublicAddress)]
+#[case("https://[100::1]/jmap", EndpointRejection::NonPublicAddress)]
+#[case("https://[2002::1]/jmap", EndpointRejection::NonPublicAddress)]
+#[case("https://[2001::1]/jmap", EndpointRejection::NonPublicAddress)]
 #[case("https://0x7f.1/jmap", EndpointRejection::NonPublicAddress)]
 #[case("https://[::1]/jmap", EndpointRejection::NonPublicAddress)]
 #[case("https://[fe80::1]/jmap", EndpointRejection::NonPublicAddress)]

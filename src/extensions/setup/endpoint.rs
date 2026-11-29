@@ -153,11 +153,16 @@ fn is_special_use_ipv4(address: std::net::Ipv4Addr) -> bool {
         || is_shared_or_benchmark_ipv4(address.octets())
 }
 
-// 100.64.0.0/10 carrier-grade NAT and 198.18.0.0/15 benchmarking.
+// Special-purpose IPv4 ranges the IANA registry does not list as globally
+// reachable. Rejecting a whole block is deliberately conservative: an exotic
+// address is not worth a confidentiality exception.
 fn is_shared_or_benchmark_ipv4(octets: [u8; 4]) -> bool {
     let carrier_grade_nat = octets[0] == 100 && (64..=127).contains(&octets[1]);
     let benchmarking = octets[0] == 198 && matches!(octets[1], 18 | 19);
-    carrier_grade_nat || benchmarking
+    let ietf_assignments =
+        octets == [192, 0, 0, 0] || (octets[0] == 192 && octets[1] == 0 && octets[2] == 0);
+    let six_to_four_relay = octets[..3] == [192, 88, 99];
+    carrier_grade_nat || benchmarking || ietf_assignments || six_to_four_relay
 }
 
 fn is_public_ipv6(address: std::net::Ipv6Addr) -> bool {
@@ -166,7 +171,23 @@ fn is_public_ipv6(address: std::net::Ipv6Addr) -> bool {
         && !address.is_unspecified()
         && !address.is_multicast()
         && !is_unique_local_or_link_local(segments);
-    routable && !is_documentation_ipv6(segments) && embedded_ipv4_is_public(address)
+    routable
+        && !is_documentation_ipv6(segments)
+        && !is_translation_or_tunnel_ipv6(segments)
+        && embedded_ipv4_is_public(address)
+}
+
+// Ranges whose global reachability the IANA registry denies or deprecates:
+// IPv4/IPv6 translation (64:ff9b::/96, 64:ff9b:1::/48), discard-only
+// 100::/64, 6to4 (2002::/16), Teredo (2001::/32), and IPv4-compatible
+// ::/96. Rejecting these is conservative for a confidential endpoint.
+fn is_translation_or_tunnel_ipv6(segments: [u16; 8]) -> bool {
+    let translation = segments[0] == 0x0064 && segments[1] == 0xff9b;
+    let discard = segments[0] == 0x0100 && segments[1] == 0 && segments[2] == 0 && segments[3] == 0;
+    let six_to_four = segments[0] == 0x2002;
+    let teredo = segments[0] == 0x2001 && segments[1] == 0;
+    let v4_compatible = segments[..6] == [0, 0, 0, 0, 0, 0];
+    translation || discard || six_to_four || teredo || v4_compatible
 }
 
 // Unique local fc00::/7 and link-local fe80::/10.

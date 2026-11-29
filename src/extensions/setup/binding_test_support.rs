@@ -134,6 +134,39 @@ impl NativeEndpointBindingRepository for MemoryRepository {
         Ok(stored)
     }
 
+    async fn list_named<'a>(
+        &'a self,
+        scope: &'a BindingScope,
+        names: &'a [String],
+        limit: usize,
+    ) -> Result<Vec<StoredBinding>, BindingStoreError> {
+        self.last_limit.store(limit, Ordering::SeqCst);
+        if self.fail.load(Ordering::SeqCst) {
+            return Err(BindingStoreError::Unavailable);
+        }
+        let rows = self.rows.lock().await;
+        let mut stored: Vec<StoredBinding> = rows
+            .iter()
+            .filter(|(stored_scope, _)| stored_scope == scope)
+            .filter(|(_, record)| {
+                names
+                    .iter()
+                    .any(|name| name == record.endpoint_name.as_str())
+            })
+            .take(limit)
+            .map(|(_, record)| StoredBinding {
+                endpoint_name: record.endpoint_name.as_str().to_string(),
+                endpoint_kind: record.endpoint_kind.as_str().to_string(),
+                envelope_version: record.envelope_version,
+                validation_policy_version: record.validation_policy_version,
+                encrypted_value: record.encrypted_value.clone(),
+                key_salt: record.key_salt.clone(),
+            })
+            .collect();
+        stored.sort_by(|left, right| left.endpoint_name.cmp(&right.endpoint_name));
+        Ok(stored)
+    }
+
     async fn delete_scope<'a>(&'a self, scope: &'a BindingScope) -> Result<u64, BindingStoreError> {
         if self.fail.load(Ordering::SeqCst) || self.fail_writes.load(Ordering::SeqCst) {
             return Err(BindingStoreError::Unavailable);

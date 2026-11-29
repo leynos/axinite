@@ -126,6 +126,59 @@ impl NativeEndpointBindingRepository for LibSqlEndpointBindingRepository {
         Ok(bindings)
     }
 
+    async fn list_named<'a>(
+        &'a self,
+        scope: &'a BindingScope,
+        names: &'a [String],
+        limit: usize,
+    ) -> Result<Vec<StoredBinding>, BindingStoreError> {
+        if names.is_empty() {
+            return Ok(Vec::new());
+        }
+        let conn = self.connect().await?;
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        // The name list is bounded by the declaration limit, so a literal
+        // placeholder list stays small and avoids a second dialect-specific
+        // collection binding. `?1` and `?2` are the scope, then one parameter
+        // per name, and the limit last.
+        let placeholders = vec!["?"; names.len()].join(", ");
+        let sql = format!(
+            r#"
+            SELECT endpoint_name, endpoint_kind, envelope_version,
+                   validation_policy_version, encrypted_value, key_salt
+            FROM endpoint_bindings
+            WHERE user_id = ?1 AND extension_name = ?2
+              AND endpoint_name IN ({placeholders})
+            ORDER BY endpoint_name
+            LIMIT ?{limit_index}
+            "#,
+            limit_index = names.len() + 3,
+        );
+        let mut ordered = vec![
+            libsql::Value::Text(scope.user_id().to_string()),
+            libsql::Value::Text(scope.extension_name().to_string()),
+        ];
+        for name in names {
+            ordered.push(libsql::Value::Text(name.clone()));
+        }
+        ordered.push(libsql::Value::Integer(limit));
+
+        let mut rows = conn
+            .query(&sql, libsql::params_from_iter(ordered))
+            .await
+            .map_err(|_| BindingStoreError::Unavailable)?;
+
+        let mut bindings = Vec::new();
+        while let Some(row) = rows
+            .next()
+            .await
+            .map_err(|_| BindingStoreError::Unavailable)?
+        {
+            bindings.push(decode_row(&row)?);
+        }
+        Ok(bindings)
+    }
+
     async fn delete_scope<'a>(&'a self, scope: &'a BindingScope) -> Result<u64, BindingStoreError> {
         let conn = self.connect().await?;
         conn.execute(

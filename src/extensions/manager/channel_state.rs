@@ -245,154 +245,22 @@ impl ExtensionManager {
         };
 
         // If the tool declares an auth section, the access token is the
-        // authoritative signal — setup secrets (client_id/secret) are
-        // intermediate and may be auto-resolved via builtins.
-        if let Some(ref auth) = cap_file.auth {
-            return self.auth_section_state(auth).await;
-        }
-
-        // No auth section — fall back to the setup declarations. A manifest
-        // may use the legacy secret list or the typed field list; readiness
-        // must consider both, including required endpoints.
-        self.setup_declarations_state(name, &cap_file).await
-    }
-
-    /// Auth readiness from the normalized setup declarations.
-    ///
-    /// The declaration list is the same one the setup service uses, so a
-    /// required endpoint or typed secret blocks readiness exactly as it does
-    /// in the setup panel.
-    async fn setup_declarations_state(
-        &self,
-        name: &str,
-        cap_file: &crate::tools::wasm::CapabilitiesFile,
-    ) -> ToolAuthState {
-        let Some(setup) = &cap_file.setup else {
-            return ToolAuthState::NoAuth;
+        // authoritative signal for *authentication* — setup secrets
+        // (client_id/secret) are intermediate and may be auto-resolved via
+        // builtins. Setup declarations are still authoritative for the rest:
+        // a valid token must not mask a missing or damaged endpoint.
+        let auth_state = match &cap_file.auth {
+            Some(auth) => self.auth_section_state(auth).await,
+            None => ToolAuthState::NoAuth,
         };
-        let Ok(declarations) =
-            crate::extensions::setup::normalize_tool_setup(&setup.required_secrets, &setup.fields)
-        else {
-            return ToolAuthState::NeedsSetup;
-        };
-        if declarations.is_empty() {
-            return ToolAuthState::NoAuth;
-        }
-        if !self.required_secrets_present(&declarations, cap_file).await {
+        let setup_state = self.setup_declarations_state(name, &cap_file).await;
+
+        if setup_state == ToolAuthState::NeedsSetup {
             return ToolAuthState::NeedsSetup;
         }
-        if declares_endpoint(&declarations) {
-            return self.endpoint_declarations_state(name, cap_file).await;
+        if auth_state == ToolAuthState::NoAuth {
+            return setup_state;
         }
-        ToolAuthState::Ready
+        auth_state
     }
-
-    /// Whether every required, non-auto-resolved credential is stored.
-    async fn required_secrets_present(
-        &self,
-        declarations: &[crate::extensions::setup::SetupField],
-        cap_file: &crate::tools::wasm::CapabilitiesFile,
-    ) -> bool {
-        let destinations: Vec<String> = declarations
-            .iter()
-            .filter_map(|field| match field {
-                crate::extensions::setup::SetupField::Secret(secret)
-                    if !secret.optional
-                        && !Self::is_auto_resolved_oauth_field(secret.name.as_str(), cap_file) =>
-                {
-                    Some(secret.name.destination())
-                }
-                _ => None,
-            })
-            .collect();
-        futures::future::join_all(
-            destinations
-                .iter()
-                .map(|destination| self.secrets.exists(&self.user_id, destination)),
-        )
-        .await
-        .into_iter()
-        .all(|result| result.unwrap_or(false))
-    }
-
-    /// Endpoint readiness from the declaration set.
-    async fn endpoint_declarations_state(
-        &self,
-        name: &str,
-        cap_file: &crate::tools::wasm::CapabilitiesFile,
-    ) -> ToolAuthState {
-        let Some(setup) = &cap_file.setup else {
-            return ToolAuthState::NoAuth;
-        };
-        let Ok(declarations) =
-            crate::extensions::setup::normalize_tool_setup(&setup.required_secrets, &setup.fields)
-        else {
-            return ToolAuthState::NeedsSetup;
-        };
-        let Some(service) = &self.endpoint_bindings else {
-            return ToolAuthState::NeedsSetup;
-        };
-        let scope = crate::extensions::setup::BindingScope::new(&self.user_id, name);
-        let Ok(statuses) = service.statuses(&scope, &declarations).await else {
-            return ToolAuthState::NeedsSetup;
-        };
-        if required_endpoints_configured(&statuses, &declarations) {
-            ToolAuthState::Ready
-        } else {
-            ToolAuthState::NeedsSetup
-        }
-    }
-
-    /// Auth readiness when the tool declares an auth section: driven by the
-    /// presence of the access token (stored secret or env var).
-    async fn auth_section_state(
-        &self,
-        auth: &crate::tools::wasm::AuthCapabilitySchema,
-    ) -> ToolAuthState {
-        let has_token = self
-            .secrets
-            .exists(&self.user_id, &auth.secret_name)
-            .await
-            .unwrap_or(false)
-            || auth.env_var.as_ref().is_some_and(|v| {
-                {
-                    #[expect(clippy::disallowed_methods, reason = "FIXME: migrate to EnvContext, see https://github.com/leynos/axinite/issues/333")]
-                    std::env::var(v)
-                }
-                .is_ok()
-            });
-        if has_token {
-            ToolAuthState::Ready
-        } else if auth.oauth.is_some() {
-            ToolAuthState::NeedsAuth
-        } else {
-            ToolAuthState::NeedsSetup
-        }
-    }
-}
-
-/// Whether every required endpoint declaration reports a configured binding.
-fn required_endpoints_configured(
-    statuses: &[crate::extensions::setup::EndpointStatus],
-    declarations: &[crate::extensions::setup::SetupField],
-) -> bool {
-    statuses
-        .iter()
-        .filter(|status| {
-            declarations.iter().any(|field| {
-                matches!(
-                    field,
-                    crate::extensions::setup::SetupField::Endpoint(endpoint)
-                        if !endpoint.optional && endpoint.name == *status.field()
-                )
-            })
-        })
-        .all(|status| status.state().is_configured())
-}
-
-/// Whether the declarations include an endpoint field.
-fn declares_endpoint(declarations: &[crate::extensions::setup::SetupField]) -> bool {
-    declarations
-        .iter()
-        .any(|field| matches!(field, crate::extensions::setup::SetupField::Endpoint(_)))
 }

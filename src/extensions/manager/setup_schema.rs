@@ -124,6 +124,18 @@ impl SetupSnapshot {
             .map(EndpointStatus::state)
     }
 
+    /// The empty snapshot used when a read-back fails.
+    ///
+    /// Its declarations are empty, so `ready` is vacuously true; callers must
+    /// consult `SetupApplication::readiness_known` before trusting it.
+    pub fn unknown() -> Self {
+        Self {
+            declarations: Vec::new(),
+            secrets: Vec::new(),
+            endpoints: Vec::new(),
+        }
+    }
+
     /// Whether every declaration is satisfied.
     ///
     /// An optional endpoint may be absent, but a stored binding that is stale
@@ -185,7 +197,7 @@ impl ExtensionManager {
     pub async fn setup_snapshot(&self, name: &str) -> Result<SetupSnapshot, ExtensionError> {
         let kind = self.determine_installed_kind(name).await?;
         let declarations = self.setup_declarations(name, kind).await?;
-        let secrets = self.secret_statuses(&declarations).await;
+        let secrets = self.secret_statuses(&declarations).await?;
         let endpoints = self.endpoint_state_list(name, &declarations).await?;
         Ok(SetupSnapshot {
             declarations,
@@ -238,23 +250,30 @@ impl ExtensionManager {
         Ok(filter_auto_resolved(declarations, &cap_file))
     }
 
-    async fn secret_statuses(&self, declarations: &[SetupField]) -> Vec<SecretStatus> {
+    async fn secret_statuses(
+        &self,
+        declarations: &[SetupField],
+    ) -> Result<Vec<SecretStatus>, ExtensionError> {
         let mut statuses = Vec::new();
         for field in declarations {
             let SetupField::Secret(secret) = field else {
                 continue;
             };
+            // A store failure is not an absent credential: reporting it as
+            // absent would let an optional secret produce a "ready" snapshot.
             let provided = self
                 .secrets
                 .exists(&self.user_id, &secret.name.destination())
                 .await
-                .unwrap_or(false);
+                .map_err(|_| {
+                    ExtensionError::Other("Credential storage is unavailable".to_string())
+                })?;
             statuses.push(SecretStatus {
                 name: secret.name.clone(),
                 provided,
             });
         }
-        statuses
+        Ok(statuses)
     }
 
     async fn endpoint_state_list(

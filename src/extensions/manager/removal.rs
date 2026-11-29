@@ -80,7 +80,29 @@ impl ExtensionManager {
         let wasm_path = self.wasm_tools_dir.join(format!("{}.wasm", name));
         Self::delete_extension_files(&wasm_path, &cap_path).await?;
 
+        // Remove this extension's encrypted endpoint bindings. Left behind,
+        // they would be reused if the same name were reinstalled.
+        self.cleanup_endpoint_bindings(name).await?;
+
         Ok(format!("Removed WASM tool '{}'", name))
+    }
+
+    /// Delete every endpoint binding in this extension's scope.
+    ///
+    /// A cleanup failure is reported rather than hidden: it is retryable by
+    /// removing again, and silence would leave secrets at rest.
+    async fn cleanup_endpoint_bindings(&self, name: &str) -> Result<(), ExtensionError> {
+        let Some(service) = &self.endpoint_bindings else {
+            return Ok(());
+        };
+        let scope = crate::extensions::setup::BindingScope::new(&self.user_id, name);
+        service
+            .clear_scope(&scope)
+            .await
+            .map(|_removed| ())
+            .map_err(|e| {
+                ExtensionError::Other(format!("endpoint binding cleanup failed for '{name}': {e}"))
+            })
     }
 
     /// Remove a WASM channel: deactivate it, revoke credentials, and delete
@@ -100,6 +122,7 @@ impl ExtensionManager {
         self.revoke_credential_mappings(&cap_path, name).await;
 
         Self::delete_extension_files(&wasm_path, &cap_path).await?;
+        self.cleanup_endpoint_bindings(name).await?;
 
         Ok(format!(
             "Removed channel '{}'. Restart Axinite for the change to take effect.",

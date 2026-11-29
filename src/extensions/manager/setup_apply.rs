@@ -76,10 +76,14 @@ impl FieldOutcomeReport {
 pub struct SetupApplication {
     outcomes: Vec<FieldOutcomeReport>,
     snapshot: SetupSnapshot,
+    /// Whether the post-write snapshot could be read.
+    readiness_known: bool,
     activated: bool,
     auth_url: Option<String>,
     message: String,
     credentials_changed: bool,
+    /// Store error text when the read-back failed; safe to surface.
+    error: Option<String>,
 }
 
 impl SetupApplication {
@@ -96,6 +100,25 @@ impl SetupApplication {
     /// Whether the extension was activated.
     pub fn activated(&self) -> bool {
         self.activated
+    }
+
+    /// Whether the post-write state could be read back.
+    pub fn readiness_known(&self) -> bool {
+        self.readiness_known
+    }
+
+    /// The read-back failure, when there was one.
+    pub fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+
+    /// Whether the submission completed without an ambiguous outcome.
+    pub fn succeeded(&self) -> bool {
+        self.readiness_known
+            && !self
+                .outcomes
+                .iter()
+                .any(|report| report.outcome().is_ambiguous())
     }
 
     /// OAuth URL to complete, when activation started one.
@@ -160,7 +183,51 @@ impl ExtensionManager {
         let mut execution = Execution::new();
         self.run_effects(name, &plan, &mut execution).await;
         self.auto_generate_missing(name, &mut execution).await;
-        let snapshot = self.setup_snapshot(name).await?;
+
+        // Re-read from the stores. If that fails, the recorded outcomes are
+        // still the truth about what was attempted, so keep them and report
+        // the status as unknown rather than discarding the evidence.
+        let snapshot = match self.setup_snapshot(name).await {
+            Ok(snapshot) => snapshot,
+            Err(error) => {
+                return Ok(SetupApplication {
+                    outcomes: execution.outcomes,
+                    snapshot: SetupSnapshot::unknown(),
+                    readiness_known: false,
+                    activated: false,
+                    auth_url: None,
+                    message: format!(
+                        "Configuration partially saved for '{name}', but the stored \
+                         state could not be read back; reload to check it."
+                    ),
+                    credentials_changed: execution.wrote_secret,
+                    error: Some(error.to_string()),
+                });
+            }
+        };
+
+        // An ambiguous write must never be followed by activation or by a
+        // success message: the stored state is not established.
+        if execution
+            .outcomes
+            .iter()
+            .any(|r| r.outcome().is_ambiguous())
+        {
+            return Ok(SetupApplication {
+                outcomes: execution.outcomes,
+                snapshot,
+                readiness_known: true,
+                activated: false,
+                auth_url: None,
+                message: format!(
+                    "Configuration partially saved for '{name}'. Some fields were not \
+                     acknowledged; check them before retrying."
+                ),
+                credentials_changed: execution.wrote_secret,
+                error: None,
+            });
+        }
+
         let (message, activated, auth_url) = self
             .finish_setup(name, &snapshot, execution.wrote_secret)
             .await;
@@ -168,10 +235,12 @@ impl ExtensionManager {
         Ok(SetupApplication {
             outcomes: execution.outcomes,
             snapshot,
+            readiness_known: true,
             activated,
             auth_url,
             message,
             credentials_changed: execution.wrote_secret,
+            error: None,
         })
     }
 

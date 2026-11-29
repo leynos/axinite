@@ -231,6 +231,18 @@ pub trait EndpointBindingRepository: Send + Sync {
         limit: usize,
     ) -> BindingFuture<'a, Result<Vec<StoredBinding>, BindingStoreError>>;
 
+    /// Read the records whose names appear in `names`, in one bounded query.
+    ///
+    /// A status read must not depend on how many retained rows a scope holds,
+    /// so callers ask for the declarations they need rather than a prefix of
+    /// the scope's rows.
+    fn list_named<'a>(
+        &'a self,
+        scope: &'a BindingScope,
+        names: &'a [String],
+        limit: usize,
+    ) -> BindingFuture<'a, Result<Vec<StoredBinding>, BindingStoreError>>;
+
     /// Delete every record in a scope, returning the number removed.
     fn delete_scope<'a>(
         &'a self,
@@ -261,6 +273,14 @@ pub trait NativeEndpointBindingRepository: Send + Sync {
     fn list<'a>(
         &'a self,
         scope: &'a BindingScope,
+        limit: usize,
+    ) -> impl Future<Output = Result<Vec<StoredBinding>, BindingStoreError>> + Send + 'a;
+
+    /// Read the records whose names appear in `names`, in one bounded query.
+    fn list_named<'a>(
+        &'a self,
+        scope: &'a BindingScope,
+        names: &'a [String],
         limit: usize,
     ) -> impl Future<Output = Result<Vec<StoredBinding>, BindingStoreError>> + Send + 'a;
 
@@ -297,6 +317,17 @@ impl<T: NativeEndpointBindingRepository + Send + Sync> EndpointBindingRepository
         limit: usize,
     ) -> BindingFuture<'a, Result<Vec<StoredBinding>, BindingStoreError>> {
         Box::pin(NativeEndpointBindingRepository::list(self, scope, limit))
+    }
+
+    fn list_named<'a>(
+        &'a self,
+        scope: &'a BindingScope,
+        names: &'a [String],
+        limit: usize,
+    ) -> BindingFuture<'a, Result<Vec<StoredBinding>, BindingStoreError>> {
+        Box::pin(NativeEndpointBindingRepository::list_named(
+            self, scope, names, limit,
+        ))
     }
 
     fn delete_scope<'a>(

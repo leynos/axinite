@@ -67,26 +67,88 @@ pub struct SetupBlockerInfo {
 }
 
 /// Endpoint operations submitted with a setup request.
-#[derive(Debug, Default, Deserialize)]
+///
+/// Unknown members are rejected, and a repeated key is an error rather than a
+/// silent last-wins overwrite, so the planner sees exactly what was submitted.
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct EndpointOperations {
     /// Replacement URLs keyed by declared endpoint name.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_unique_map")]
     pub set: std::collections::HashMap<String, String>,
     /// Declared endpoint names to clear.
     #[serde(default)]
     pub clear: Vec<String>,
 }
 
+impl std::fmt::Debug for EndpointOperations {
+    /// Print counts only: the values are confidential URLs.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EndpointOperations")
+            .field("set", &format_args!("{} value(s)", self.set.len()))
+            .field("clear", &self.clear.len())
+            .finish()
+    }
+}
+
 /// Request body submitting setup fields for an extension.
-#[derive(Debug, Default, Deserialize)]
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ExtensionSetupRequest {
     /// Secret values keyed by secret name. Names are checked against the
     /// extension's setup schema. A blank value keeps the stored one.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_unique_map")]
     pub secrets: std::collections::HashMap<String, String>,
     /// Endpoint replacements and clears.
     #[serde(default)]
     pub endpoints: EndpointOperations,
+}
+
+impl std::fmt::Debug for ExtensionSetupRequest {
+    /// Print counts only: the values are credentials and confidential URLs.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ExtensionSetupRequest")
+            .field("secrets", &format_args!("{} value(s)", self.secrets.len()))
+            .field("endpoints", &self.endpoints)
+            .finish()
+    }
+}
+
+/// Deserialize a map, rejecting a repeated key instead of overwriting it.
+///
+/// The error names no key or value, so a rejection is safe to surface.
+fn deserialize_unique_map<'de, D>(
+    deserializer: D,
+) -> Result<std::collections::HashMap<String, String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    use serde::de::{Error, MapAccess, Visitor};
+
+    struct UniqueMap;
+
+    impl<'de> Visitor<'de> for UniqueMap {
+        type Value = std::collections::HashMap<String, String>;
+
+        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            formatter.write_str("a map of distinct keys to string values")
+        }
+
+        fn visit_map<A>(self, mut access: A) -> Result<Self::Value, A::Error>
+        where
+            A: MapAccess<'de>,
+        {
+            let mut map = std::collections::HashMap::new();
+            while let Some((key, value)) = access.next_entry::<String, String>()? {
+                if map.insert(key, value).is_some() {
+                    return Err(A::Error::custom("duplicate field key"));
+                }
+            }
+            Ok(map)
+        }
+    }
+
+    deserializer.deserialize_map(UniqueMap)
 }
 
 /// Result of one setup submission, with per-field outcomes.

@@ -7,6 +7,7 @@
 mod auth_channel;
 mod auth_mcp;
 mod auth_wasm;
+mod channel_readiness;
 mod channel_state;
 mod extension_info;
 mod install;
@@ -342,6 +343,12 @@ fn combine_install_errors(
     }
 }
 
+#[cfg(test)]
+mod setup_failing_store;
+#[cfg(test)]
+mod setup_fixture;
+#[cfg(test)]
+mod setup_readiness_tests;
 #[cfg(test)]
 mod setup_tests;
 #[cfg(test)]

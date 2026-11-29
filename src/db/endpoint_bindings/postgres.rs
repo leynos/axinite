@@ -111,6 +111,37 @@ impl NativeEndpointBindingRepository for PostgresEndpointBindingRepository {
         rows.iter().map(decode_row).collect()
     }
 
+    async fn list_named<'a>(
+        &'a self,
+        scope: &'a BindingScope,
+        names: &'a [String],
+        limit: usize,
+    ) -> Result<Vec<StoredBinding>, BindingStoreError> {
+        if names.is_empty() {
+            return Ok(Vec::new());
+        }
+        let client = self.client().await?;
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+
+        let rows = client
+            .query(
+                r#"
+                SELECT endpoint_name, endpoint_kind, envelope_version,
+                       validation_policy_version, encrypted_value, key_salt
+                FROM endpoint_bindings
+                WHERE user_id = $1 AND extension_name = $2
+                  AND endpoint_name = ANY($3)
+                ORDER BY endpoint_name
+                LIMIT $4
+                "#,
+                &[&scope.user_id(), &scope.extension_name(), &names, &limit],
+            )
+            .await
+            .map_err(|_| BindingStoreError::Unavailable)?;
+
+        rows.iter().map(decode_row).collect()
+    }
+
     async fn delete_scope<'a>(&'a self, scope: &'a BindingScope) -> Result<u64, BindingStoreError> {
         let client = self.client().await?;
         client

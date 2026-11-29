@@ -227,3 +227,30 @@ async fn clearing_a_missing_binding_is_idempotent() {
     assert_eq!(json["outcomes"][0]["outcome"], "cleared");
     assert_eq!(json["endpoints"][0]["state"], "missing");
 }
+
+#[cfg(all(feature = "libsql", feature = "test-helpers"))]
+#[tokio::test]
+async fn a_duplicate_key_is_rejected_without_echoing_it() {
+    let fixture = setup_fixture();
+    let body = r#"{"secrets":{"token":"first","token":"second"}}"#;
+    let (status, response) = send(setup_router(fixture.state), "POST", Some(body)).await;
+
+    assert_eq!(status, StatusCode::OK);
+    let json: serde_json::Value = serde_json::from_str(&response).expect("json");
+    assert_eq!(json["success"], false);
+    assert_eq!(json["category"], "malformed_request");
+    assert!(!response.contains("first") && !response.contains("second"));
+}
+
+#[cfg(all(feature = "libsql", feature = "test-helpers"))]
+#[tokio::test]
+async fn an_unknown_request_member_is_rejected() {
+    let fixture = setup_fixture();
+    let body = r#"{"secrets":{},"unexpected":"value"}"#;
+    let (_, response) = send(setup_router(fixture.state), "POST", Some(body)).await;
+
+    let json: serde_json::Value = serde_json::from_str(&response).expect("json");
+    assert_eq!(json["success"], false);
+    assert_eq!(json["category"], "malformed_request");
+    assert!(!response.contains("value"));
+}

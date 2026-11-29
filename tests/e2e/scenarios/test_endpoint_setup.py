@@ -266,18 +266,27 @@ async def _get_extensions(base_url):
 async def test_replacing_through_the_ui_updates_the_state(
     page, endpoint_server_factory, ui_variant
 ):
-    """Typing a replacement through the real controls updates the binding."""
+    """Typing a replacement through the real controls updates the binding.
+
+    The endpoint is cleared first, so returning to `configured` can only come
+    from the value typed in the browser; a poll that started from configured
+    would pass even if the save did nothing.
+    """
     server = await endpoint_server_factory(ui_variant=ui_variant)
     await _save_mixed(server.base_url)
+    cleared = await _post_setup(
+        server.base_url, {"endpoints": {"clear": ["calendar"]}}
+    )
+    assert cleared["endpoints"][0]["state"] == "missing"
     scope = await _open_configure(page, server.base_url, ui_variant)
 
     replacement = "https://replacement-endpoint.invalid/caldav"
     if ui_variant == "legacy":
         target = scope.locator('input[type="url"]').nth(0)
-        target.fill(replacement)
+        await target.fill(replacement)
         await scope.get_by_text("Save").click()
     else:
-        scope.get_by_label("Calendar endpoint URL").fill(replacement)
+        await scope.get_by_label("Calendar endpoint URL").fill(replacement)
         await scope.get_by_role("button", name="Save").click()
 
     async def replaced():

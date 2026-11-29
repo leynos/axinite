@@ -197,9 +197,16 @@ impl EndpointBindingService {
             return Ok(Vec::new());
         }
 
+        // Ask for exactly the declared names. A scope-wide prefix would let
+        // retained rows for removed declarations push an active binding past
+        // the limit, and that would read as missing.
+        let names: Vec<String> = fields
+            .iter()
+            .map(|field| field.name.as_str().to_string())
+            .collect();
         let stored = self
             .repository
-            .list(scope, MAX_BINDING_BATCH)
+            .list_named(scope, &names, MAX_BINDING_BATCH)
             .await
             .map_err(|_| BindingServiceError::StoreUnavailable { field: None })?;
 
