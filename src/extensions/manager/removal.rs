@@ -96,6 +96,20 @@ impl ExtensionManager {
     /// removing again, and silence would leave secrets at rest.
     async fn cleanup_endpoint_bindings(&self, name: &str) -> Result<(), ExtensionError> {
         let Some(service) = &self.endpoint_bindings else {
+            // This deployment never wrote endpoint rows. An extension that
+            // declares endpoints is the exception: rows may exist from a run
+            // that had the service, so refuse the removal rather than report
+            // success and delete the files that identify it.
+            let kind = self.determine_installed_kind(name).await?;
+            let declarations = self.setup_declarations(name, kind).await?;
+            let declares_endpoints = declarations
+                .iter()
+                .any(|field| matches!(field, crate::extensions::setup::SetupField::Endpoint(_)));
+            if declares_endpoints {
+                return Err(ExtensionError::Other(format!(
+                    "endpoint binding storage is unavailable for '{name}'"
+                )));
+            }
             return Ok(());
         };
         let scope = crate::extensions::setup::BindingScope::new(&self.user_id, name);
@@ -194,26 +208,30 @@ impl ExtensionManager {
     /// next `auth()` call starts a fresh flow.
     ///
     /// No-op when the tool has no capabilities file or no OAuth configuration.
-    pub(super) async fn purge_tool_oauth_tokens(&self, name: &str) {
+    pub(super) async fn purge_tool_oauth_tokens(&self, name: &str) -> Result<(), ExtensionError> {
         let Some(cap) = self.load_tool_capabilities(name).await else {
-            return;
+            return Ok(());
         };
         let Some(ref auth_cfg) = cap.auth else {
-            return;
+            return Ok(());
         };
         if auth_cfg.oauth.is_none() {
-            return;
+            return Ok(());
         }
         let secret_name = &auth_cfg.secret_name;
-        let _ = self.secrets.delete(&self.user_id, secret_name).await;
-        let _ = self
-            .secrets
-            .delete(&self.user_id, &format!("{}_scopes", secret_name))
-            .await;
-        let _ = self
-            .secrets
-            .delete(&self.user_id, &format!("{}_refresh_token", secret_name))
-            .await;
+        let scopes = format!("{secret_name}_scopes");
+        let refresh = format!("{secret_name}_refresh_token");
+        for target in [secret_name.as_str(), scopes.as_str(), refresh.as_str()] {
+            self.secrets
+                .delete(&self.user_id, target)
+                .await
+                .map_err(|_| {
+                    ExtensionError::Other(
+                        "the previous OAuth grant could not be cleared".to_string(),
+                    )
+                })?;
+        }
+        Ok(())
     }
 
     /// Read a capabilities.json file and revoke owner-scoped credential

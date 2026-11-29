@@ -261,6 +261,7 @@ function InstalledExtensionCard(props: InstalledExtensionCardProps) {
 
 type ConfigurePanelProps = {
   name: string;
+  canSave: boolean;
   secrets: SecretFieldInfo[];
   secretValues: Record<string, string>;
   endpoints: EndpointFieldInfo[];
@@ -308,7 +309,10 @@ function endpointSetValues(
  * The message never contains a submitted value; it names fields and outcomes
  * only, which is what a user needs to decide what to retry.
  */
-function outcomeSummary(result: ExtensionSetupSubmitResponse): string {
+function outcomeSummary(
+  result: ExtensionSetupSubmitResponse,
+  t: TranslateFn
+): string {
   const notable = result.outcomes.filter(
     (outcome) => outcome.outcome !== "stored" && outcome.outcome !== "cleared"
   );
@@ -316,7 +320,10 @@ function outcomeSummary(result: ExtensionSetupSubmitResponse): string {
     return result.message;
   }
   const described = notable
-    .map((outcome) => `${outcome.field}: ${outcome.outcome}`)
+    .map(
+      (outcome) =>
+        `${outcome.field}: ${t(`extensions-setup-outcome-${outcome.outcome}`)}`
+    )
     .join(", ");
   return `${result.message} (${described})`;
 }
@@ -500,6 +507,7 @@ function ConfigurePanel(props: ConfigurePanelProps) {
       <div class="dashboard-detail__actions">
         <button
           class="dashboard-detail__ghost"
+          disabled={!props.canSave}
           type="button"
           onClick={() => props.onSave()}
         >
@@ -855,21 +863,35 @@ export const ExtensionsPreview = () => {
     )
   );
 
-  createEffect(() => {
+  const activeSetup = createMemo(() => {
     const data = setup.data;
-    // Ignore placeholder data belonging to the previously configured
-    // extension; only the selected extension's schema initializes drafts.
-    if (!data || data.name !== configuringName()) {
+    return data && data.name === configuringName() ? data : undefined;
+  });
+
+  // Initialize drafts when the selected extension's field set arrives or
+  // changes. A status refetch with the same fields must not erase a form the
+  // user is still filling in.
+  let initializedSetupKey: string | undefined;
+  createEffect(() => {
+    const data = activeSetup();
+    if (!data) {
       return;
     }
-    const nextValues = Object.fromEntries(
-      data.secrets.map((field) => [field.name, ""])
+    const key = [
+      data.name,
+      data.secrets.map((field) => field.name).join(","),
+      data.endpoints.map((field) => field.name).join(","),
+    ].join("|");
+    if (key === initializedSetupKey) {
+      return;
+    }
+    initializedSetupKey = key;
+    setSetupValues(
+      Object.fromEntries(data.secrets.map((field) => [field.name, ""]))
     );
-    setSetupValues(nextValues);
-    const nextEndpoints = Object.fromEntries(
-      data.endpoints.map((field) => [field.name, ""])
+    setEndpointValues(
+      Object.fromEntries(data.endpoints.map((field) => [field.name, ""]))
     );
-    setEndpointValues(nextEndpoints);
     setEndpointClears({});
   });
 
@@ -898,8 +920,39 @@ export const ExtensionsPreview = () => {
     },
   }));
 
+  type SetupDraft = {
+    secretValues: Record<string, string>;
+    endpointValues: Record<string, string>;
+    endpointClears: Record<string, boolean>;
+  };
+
+  /** Clear the drafts that still match the submission, keeping newer edits. */
+  const clearSubmittedDraft = (draft: SetupDraft | undefined) => {
+    if (!draft) {
+      return;
+    }
+    if (setupValues() === draft.secretValues) {
+      setSetupValues({});
+    }
+    if (endpointValues() === draft.endpointValues) {
+      setEndpointValues({});
+    }
+    if (endpointClears() === draft.endpointClears) {
+      setEndpointClears({});
+    }
+  };
+
   const setupMutation = createMutation(() => ({
+    onMutate: () => ({
+      draft: {
+        secretValues: setupValues(),
+        endpointValues: endpointValues(),
+        endpointClears: endpointClears(),
+      },
+    }),
     mutationFn: (name: string) => {
+      // `onMutate` runs immediately before this, with no signal update in
+      // between, so reading the drafts again yields the same objects.
       const request: ExtensionSetupRequest = {
         secrets: setupValues(),
         endpoints: {
@@ -909,29 +962,25 @@ export const ExtensionsPreview = () => {
       };
       return submitExtensionSetup(name, request);
     },
-    onSuccess: (result, name) => {
-      // The panel may have moved to another extension while the request was
-      // in flight; its draft and message belong to that panel now.
-      if (configuringName() !== name) {
-        return;
-      }
-      setSetupMessage(outcomeSummary(result));
-      // The server re-read the stores, so re-render from its answer rather
-      // than trusting the values in the form.
-      setSetupValues({});
-      setEndpointValues({});
-      setEndpointClears({});
+    onSuccess: (result, name, context) => {
+      // Refresh even when the user moved on, so re-opening the extension
+      // shows the saved state rather than stale pre-save data.
       refresh();
-    },
-    onError: (error, name) => {
       if (configuringName() !== name) {
         return;
       }
-      // A transport error leaves the stored state unknown: clear the inputs
-      // and refetch so a retry starts from the authoritative schema.
-      setSetupValues({});
-      setEndpointValues({});
-      setEndpointClears({});
+      setSetupMessage(outcomeSummary(result, t));
+      clearSubmittedDraft(context.draft);
+    },
+    onError: (error, name, context) => {
+      refresh();
+      if (configuringName() !== name) {
+        return;
+      }
+      // A transport error leaves the stored state unknown. Clear only the
+      // drafts that were submitted; edits made while the request was in
+      // flight are the user's and are kept.
+      clearSubmittedDraft(context?.draft);
       setSetupMessage(
         error instanceof Error
           ? t("extensions-setup-outcome-unknown-detail", {
@@ -939,7 +988,6 @@ export const ExtensionsPreview = () => {
             })
           : t("extensions-setup-outcome-unknown")
       );
-      refresh();
     },
   }));
 
@@ -1079,8 +1127,9 @@ export const ExtensionsPreview = () => {
           <Show when={activeExtension()}>
             {(extension) => (
               <ConfigurePanel
+                canSave={activeSetup() !== undefined}
                 endpointClears={endpointClears()}
-                endpoints={setup.data?.endpoints ?? []}
+                endpoints={activeSetup()?.endpoints ?? []}
                 endpointValues={endpointValues()}
                 name={extension().name}
                 onCancel={() => setConfiguringName(undefined)}
@@ -1104,7 +1153,7 @@ export const ExtensionsPreview = () => {
                   }))
                 }
                 resultMessage={setupMessage()}
-                secrets={setup.data?.secrets ?? []}
+                secrets={activeSetup()?.secrets ?? []}
                 secretValues={setupValues()}
                 t={t}
               />

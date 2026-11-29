@@ -6,14 +6,15 @@
 //! Mutations whose acknowledgement was lost are reported as indeterminate
 //! rather than as failures, because the store may already have committed.
 
-use crate::extensions::ExtensionError;
 use crate::extensions::setup::{
     BindingScope, CredentialName, EndpointKind, EndpointName, EndpointUrl, FieldKey, PlannedEffect,
     SetupOperation, SetupPlan, plan_setup,
 };
+use crate::extensions::{ExtensionError, ExtensionKind};
 use crate::secrets::CreateSecretParams;
 
 use super::ExtensionManager;
+use super::setup_result::SetupApplication;
 use super::setup_schema::{SetupSnapshot, setup_rejection};
 
 /// What happened to one declared field during a submission.
@@ -71,75 +72,6 @@ impl FieldOutcomeReport {
     }
 }
 
-/// Result of executing one setup submission.
-#[derive(Clone, Debug)]
-pub struct SetupApplication {
-    outcomes: Vec<FieldOutcomeReport>,
-    snapshot: SetupSnapshot,
-    /// Whether the post-write snapshot could be read.
-    readiness_known: bool,
-    activated: bool,
-    auth_url: Option<String>,
-    message: String,
-    credentials_changed: bool,
-    /// Store error text when the read-back failed; safe to surface.
-    error: Option<String>,
-}
-
-impl SetupApplication {
-    /// Per-field outcomes in execution order.
-    pub fn outcomes(&self) -> &[FieldOutcomeReport] {
-        &self.outcomes
-    }
-
-    /// Status recomputed from the stores after execution.
-    pub fn snapshot(&self) -> &SetupSnapshot {
-        &self.snapshot
-    }
-
-    /// Whether the extension was activated.
-    pub fn activated(&self) -> bool {
-        self.activated
-    }
-
-    /// Whether the post-write state could be read back.
-    pub fn readiness_known(&self) -> bool {
-        self.readiness_known
-    }
-
-    /// The read-back failure, when there was one.
-    pub fn error(&self) -> Option<&str> {
-        self.error.as_deref()
-    }
-
-    /// Whether the submission completed without an ambiguous outcome.
-    pub fn succeeded(&self) -> bool {
-        self.readiness_known
-            && !self
-                .outcomes
-                .iter()
-                .any(|report| report.outcome().is_ambiguous())
-    }
-
-    /// OAuth URL to complete, when activation started one.
-    pub fn auth_url(&self) -> Option<&str> {
-        self.auth_url.as_deref()
-    }
-
-    /// Human-readable, value-free result message.
-    pub fn message(&self) -> &str {
-        &self.message
-    }
-
-    /// Whether the submission wrote at least one credential.
-    ///
-    /// Activation purges a tool's OAuth grant only when this is true, so an
-    /// endpoint-only edit keeps the existing token.
-    pub fn credentials_changed(&self) -> bool {
-        self.credentials_changed
-    }
-}
-
 /// Mutable accumulator while effects execute.
 pub(super) struct Execution {
     pub(super) outcomes: Vec<FieldOutcomeReport>,
@@ -187,6 +119,13 @@ impl ExtensionManager {
         self.run_effects(name, &plan, &mut execution).await;
         self.auto_generate_missing(name, &mut execution).await;
 
+        // A written credential invalidates any existing OAuth grant, even
+        // when this submission ends ambiguously or the read-back fails. An
+        // endpoint-only edit leaves the grant alone.
+        let grant_cleanup_error = self
+            .purge_grant_after_credential(name, execution.wrote_secret)
+            .await;
+
         // Re-read from the stores. If that fails, the recorded outcomes are
         // still the truth about what was attempted, so keep them and report
         // the status as unknown rather than discarding the evidence.
@@ -231,6 +170,23 @@ impl ExtensionManager {
             });
         }
 
+        // A failed grant purge must stop authentication from starting with a
+        // token issued for the old credential.
+        if let Some(error) = grant_cleanup_error {
+            return Ok(SetupApplication {
+                outcomes: execution.outcomes,
+                snapshot,
+                readiness_known: true,
+                activated: false,
+                auth_url: None,
+                message: format!(
+                    "Configuration saved for '{name}', but {error}; retry before authenticating."
+                ),
+                credentials_changed: execution.wrote_secret,
+                error: Some(error),
+            });
+        }
+
         let (message, activated, auth_url) = self
             .finish_setup(name, &snapshot, execution.wrote_secret)
             .await;
@@ -245,6 +201,26 @@ impl ExtensionManager {
             credentials_changed: execution.wrote_secret,
             error: None,
         })
+    }
+
+    /// Purge a tool's OAuth grant when the submission wrote a credential.
+    ///
+    /// Returns the safe error text when the purge failed. An endpoint-only
+    /// submission returns `None` without touching the grant.
+    async fn purge_grant_after_credential(&self, name: &str, wrote_secret: bool) -> Option<String> {
+        if !wrote_secret {
+            return None;
+        }
+        if !matches!(
+            self.determine_installed_kind(name).await,
+            Ok(ExtensionKind::WasmTool)
+        ) {
+            return None;
+        }
+        self.purge_tool_oauth_tokens(name)
+            .await
+            .err()
+            .map(|error| error.to_string())
     }
 
     async fn run_effects(&self, name: &str, plan: &SetupPlan, execution: &mut Execution) {

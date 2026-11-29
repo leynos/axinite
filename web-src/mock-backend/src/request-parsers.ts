@@ -131,11 +131,21 @@ export function isExtensionSetupRequest(
   if (!isJsonObject(value) || !isStringRecord(value["secrets"])) {
     return false;
   }
+  // The gateway DTO rejects unknown members; the mock must not accept a body
+  // the real server would answer with `malformed_request`.
+  if (Object.keys(value).some((key) => key !== "secrets" && key !== "endpoints")) {
+    return false;
+  }
   const endpoints = value["endpoints"];
   if (endpoints === undefined) {
     return true;
   }
   if (!isJsonObject(endpoints)) {
+    return false;
+  }
+  if (
+    Object.keys(endpoints).some((key) => key !== "set" && key !== "clear")
+  ) {
     return false;
   }
   const set = endpoints["set"];

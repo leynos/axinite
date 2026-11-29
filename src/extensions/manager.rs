@@ -21,7 +21,9 @@ mod setup_activation;
 mod setup_apply;
 mod setup_generate;
 mod setup_provider;
+mod setup_result;
 mod setup_schema;
+mod setup_state;
 mod telegram_validation;
 mod upgrade;
 mod wasm_install;
@@ -66,7 +68,8 @@ pub struct LiveWasmChannelSharedState {
         Arc<RwLock<Option<tokio::sync::broadcast::Sender<crate::channels::web::types::SseEvent>>>>,
 }
 
-pub use setup_apply::{FieldOutcome, FieldOutcomeReport, SetupApplication};
+pub use setup_apply::{FieldOutcome, FieldOutcomeReport};
+pub use setup_result::SetupApplication;
 pub use setup_schema::{BlockerReason, SecretStatus, SetupBlocker, SetupSnapshot};
 
 /// Central manager for extension lifecycle operations.

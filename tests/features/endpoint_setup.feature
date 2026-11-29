@@ -49,7 +49,7 @@ Feature: Typed extension setup and confidential endpoint bindings
 
   Scenario: An optional corrupt endpoint blocks readiness
     Given an installed tool that declares one credential and two endpoints
-    When the user stores the credential and the optional endpoint
+    When the user stores the credential and both endpoints
     And the optional endpoint's stored record is damaged
     Then the optional endpoint reports a corrupt state
     And the setup snapshot is not ready

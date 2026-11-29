@@ -12,6 +12,7 @@ extension listing, or the server log.
 """
 
 import asyncio
+import contextlib
 import json
 
 import aiohttp
@@ -185,9 +186,15 @@ async def test_no_sse_frame_carries_the_endpoint(endpoint_server_factory):
                         return
 
     listener = asyncio.create_task(listen())
-    await asyncio.wait_for(subscribed.wait(), timeout=10)
-    await _save_mixed(server.base_url)
-    await asyncio.wait_for(listener, timeout=10)
+    try:
+        await asyncio.wait_for(subscribed.wait(), timeout=10)
+        await _save_mixed(server.base_url)
+        await asyncio.wait_for(listener, timeout=10)
+    finally:
+        if not listener.done():
+            listener.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await listener
 
     assert any("auth_completed" in frame for frame in frames)
     assert not any("sentinel-endpoint.invalid" in frame for frame in frames)

@@ -45,6 +45,8 @@ export function applyEndpointSubmission(
   operations: EndpointOperations,
   outcomes: SetupOutcomeInfo[]
 ): EndpointFieldInfo[] {
+  // A name present in both `set` and `clear` is rejected by the route before
+  // this runs, matching production's duplicate-operation rejection.
   const set = operations.set ?? {};
   const clear = new Set(operations.clear);
   return fields.map((field) => {
@@ -66,4 +68,56 @@ export function applyEndpointSubmission(
     }
     return field;
   });
+}
+
+/** The setup rejection response the Rust handler returns (HTTP 200). */
+export function setupRejection(category: string) {
+  return {
+    success: false,
+    message: `Setup rejected: ${category}`,
+    activated: false,
+    ready: false,
+    category,
+    outcomes: [],
+    endpoints: [],
+    blockers: [],
+  };
+}
+
+/**
+ * The planner rejection category for one submitted endpoint URL.
+ *
+ * The mock enforces the policy shape a browser test can observe — HTTPS,
+ * no credentials, query, or fragment — without duplicating the full offline
+ * address classifier, which the Rust unit tests own.
+ */
+export function endpointUrlRejection(value: string): string | undefined {
+  if (value.trim() === "") {
+    return "endpoint_empty";
+  }
+  if ([...value].some((character) => /\s/.test(character) || character === "\\")) {
+    return "endpoint_invalid_character";
+  }
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return value.includes("://") ? "endpoint_malformed" : "endpoint_not_absolute";
+  }
+  if (url.protocol !== "https:") {
+    return "endpoint_insecure_scheme";
+  }
+  if (url.hostname === "") {
+    return "endpoint_missing_host";
+  }
+  if (url.username !== "" || url.password !== "") {
+    return "endpoint_credentials_not_allowed";
+  }
+  if (url.search !== "") {
+    return "endpoint_query_not_allowed";
+  }
+  if (url.hash !== "") {
+    return "endpoint_fragment_not_allowed";
+  }
+  return undefined;
 }

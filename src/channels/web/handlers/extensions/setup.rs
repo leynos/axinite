@@ -46,7 +46,7 @@ pub async fn extensions_setup_handler(
     // with a pending OAuth grant is not reported ready just because its
     // declared fields are stored.
     let ready = ext_mgr
-        .setup_readiness(&name)
+        .setup_readiness_from(&name, &snapshot)
         .await
         .map_err(|e| internal_error("Failed to read extension readiness", e))?;
 
@@ -95,7 +95,10 @@ pub async fn extensions_setup_submit_handler(
             // Recompute readiness from the stores, including auth, rather
             // than trusting the post-write snapshot alone.
             let ready = application.readiness_known()
-                && ext_mgr.setup_readiness(&name).await.unwrap_or(false);
+                && ext_mgr
+                    .setup_readiness_from(&name, application.snapshot())
+                    .await
+                    .unwrap_or(false);
             Ok(Json(ExtensionSetupSubmitResponse {
                 success: succeeded,
                 message: application.message().to_string(),
@@ -193,7 +196,10 @@ async fn rejection(
     };
     let (ready, endpoints, blockers) = match ext_mgr.setup_snapshot(name).await {
         Ok(snapshot) => (
-            ext_mgr.setup_readiness(name).await.unwrap_or(false),
+            ext_mgr
+                .setup_readiness_from(name, &snapshot)
+                .await
+                .unwrap_or(false),
             endpoint_fields(&snapshot),
             blocker_fields(&snapshot),
         ),

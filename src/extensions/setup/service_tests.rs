@@ -358,3 +358,34 @@ fn state_helpers_distinguish_readiness() {
     assert!(!EndpointState::Missing.is_configured());
     assert!(!EndpointState::Missing.needs_attention());
 }
+
+#[tokio::test]
+async fn replacement_persists_the_identity_versions() {
+    let repository = Arc::new(MemoryRepository::default());
+    let service = EndpointBindingService::new(repository.clone(), test_crypto());
+    let scope = scope("user", "ext");
+    let field = endpoint("calendar", "jmap", false);
+    let (name, _) = endpoint_parts(&field);
+    let identity = BindingIdentity {
+        name: name.clone(),
+        kind: EndpointKind::parse("jmap").expect("valid kind"),
+        envelope_version: ENDPOINT_ENVELOPE_VERSION,
+        policy_version: 2,
+    };
+
+    service
+        .replace(&scope, &identity, &url("https://mail.example.com/"))
+        .await
+        .expect("replace");
+
+    let stored = repository.stored().await;
+    assert_eq!(
+        stored[0].1.validation_policy_version, 2,
+        "the row records the authenticated identity, not the current constant"
+    );
+    assert_eq!(
+        status_of(&service, &scope, "calendar").await,
+        EndpointState::Stale,
+        "the older policy version is stale rather than corrupt"
+    );
+}

@@ -58,6 +58,12 @@ pub(super) fn fixture_with_store(store: Arc<dyn SecretsStore + Send + Sync>) -> 
     build_fixture_with("jmap", TOOL_MANIFEST, Some(store))
 }
 
+/// Build a fixture whose manager has no endpoint-binding service, modelling a
+/// deployment that could not initialize endpoint crypto.
+pub(super) fn fixture_without_bindings(name: &str, manifest: &str) -> Fixture {
+    build_fixture_full(name, manifest, None, false)
+}
+
 pub(super) fn build_fixture(name: &str, manifest: &str) -> Fixture {
     build_fixture_with(name, manifest, None)
 }
@@ -66,6 +72,15 @@ pub(super) fn build_fixture_with(
     name: &str,
     manifest: &str,
     store: Option<Arc<dyn SecretsStore + Send + Sync>>,
+) -> Fixture {
+    build_fixture_full(name, manifest, store, true)
+}
+
+fn build_fixture_full(
+    name: &str,
+    manifest: &str,
+    store: Option<Arc<dyn SecretsStore + Send + Sync>>,
+    with_bindings: bool,
 ) -> Fixture {
     let dir = tempfile::tempdir().expect("temp dir");
     let tools_dir = dir.path().join("tools");
@@ -104,9 +119,11 @@ pub(super) fn build_fixture_with(
         user_id: "test".to_string(),
         store: None,
         catalog_entries: Vec::new(),
-        endpoint_bindings: Some(Arc::new(
-            crate::extensions::setup::EndpointBindingService::new(bindings, crypto),
-        )),
+        endpoint_bindings: with_bindings.then(|| {
+            Arc::new(crate::extensions::setup::EndpointBindingService::new(
+                bindings, crypto,
+            ))
+        }),
     });
     Fixture {
         manager,

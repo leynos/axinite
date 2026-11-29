@@ -392,8 +392,10 @@ Three ownership rules follow from that shape:
 
 - Endpoint values are write-only. A setup submission request necessarily
   carries the value the user typed; no response DTO, status type, log line,
-  event, or guest/model-visible surface carries one, and the plaintext exists
-  inside the host process only between decryption and the request that needs it.
+  event, or guest/model-visible surface carries one. Inside the host, the
+  plaintext exists while a submitted URL is validated and sealed, between
+  decryption and the request that needs a stored value, and while a status read
+  authenticates a stored value — the last without any outbound request.
 - The stores are the only source of readiness. `SetupSnapshot` re-reads them
   before reporting, and a store failure is an error rather than an absence.
 - Activation follows readiness. A channel or tool activates only when every

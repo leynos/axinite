@@ -2,7 +2,8 @@
 
 use super::setup_failing_store::FailingSecretsStore;
 use super::setup_fixture::{
-    channel_fixture, credential, endpoint, endpoint_op, fixture, fixture_with_store, secret_op,
+    CHANNEL_MANIFEST, TOOL_MANIFEST, channel_fixture, credential, endpoint, endpoint_op, fixture,
+    fixture_with_store, fixture_without_bindings, secret_op,
 };
 use crate::extensions::setup::{BindingScope, EndpointState, FieldKey, FieldKeyKind};
 use crate::extensions::{ExtensionError, FieldOutcome};
@@ -277,4 +278,37 @@ async fn a_channel_secret_is_auto_generated_at_its_declared_length() {
                 && report.field().as_str() == "webhook_secret"
                 && report.outcome() == FieldOutcome::Stored)
     );
+}
+
+#[tokio::test]
+async fn removal_without_binding_storage_refuses_endpoint_declarations() {
+    let fixture = fixture_without_bindings("jmap", TOOL_MANIFEST);
+    let wasm_path = fixture._dir.path().join("tools").join("jmap.wasm");
+
+    let error = fixture
+        .manager
+        .remove("jmap")
+        .await
+        .expect_err("cleanup cannot be proven without the service");
+    assert!(
+        error
+            .to_string()
+            .contains("endpoint binding storage is unavailable"),
+        "the refusal names the missing store: {error}"
+    );
+    assert!(
+        wasm_path.exists(),
+        "the files survive so the removal can be retried"
+    );
+}
+
+#[tokio::test]
+async fn removal_without_binding_storage_succeeds_without_endpoints() {
+    let fixture = fixture_without_bindings("demo-channel", CHANNEL_MANIFEST);
+
+    fixture
+        .manager
+        .remove("demo-channel")
+        .await
+        .expect("an extension without endpoint declarations has no rows to leave");
 }

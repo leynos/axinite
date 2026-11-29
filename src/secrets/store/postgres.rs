@@ -83,6 +83,48 @@ impl NativeSecretsStore for PostgresSecretsStore {
         Ok(row_to_secret(&row))
     }
 
+    async fn create_if_absent<'a>(
+        &'a self,
+        user_id: &'a str,
+        params: CreateSecretParams,
+    ) -> Result<Option<Secret>, SecretError> {
+        let client = self.client().await?;
+
+        let plaintext = params.value.expose_secret().as_bytes();
+        let (encrypted_value, key_salt) = self.crypto.encrypt(plaintext)?;
+
+        let id = Uuid::new_v4();
+        let now = Utc::now();
+
+        // One statement: the conflict check and the insert cannot interleave
+        // with a concurrent submission.
+        let row = client
+            .query_opt(
+                &format!(
+                    r#"
+                INSERT INTO secrets (id, user_id, name, encrypted_value, key_salt, provider, expires_at, created_at, updated_at)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8)
+                ON CONFLICT (user_id, name) DO NOTHING
+                RETURNING {SECRET_COLUMNS}
+                "#
+                ),
+                &[
+                    &id,
+                    &user_id,
+                    &params.name,
+                    &encrypted_value,
+                    &key_salt,
+                    &params.provider,
+                    &params.expires_at,
+                    &now,
+                ],
+            )
+            .await
+            .map_err(db_err)?;
+
+        Ok(row.map(|row| row_to_secret(&row)))
+    }
+
     async fn get<'a>(&'a self, user_id: &'a str, name: &'a str) -> Result<Secret, SecretError> {
         let name = name.to_lowercase();
         let client = self.client().await?;

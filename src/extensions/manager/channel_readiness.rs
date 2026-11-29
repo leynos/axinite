@@ -17,11 +17,14 @@ impl ExtensionManager {
         &self,
         auth: &crate::tools::wasm::AuthCapabilitySchema,
     ) -> ToolAuthState {
-        let has_token = self
-            .secrets
-            .exists(&self.user_id, &auth.secret_name)
-            .await
-            .unwrap_or(false)
+        let stored = match self.secrets.exists(&self.user_id, &auth.secret_name).await {
+            Ok(stored) => stored,
+            // A store read failure must not be folded into "no token": with
+            // an environment token present that would report Ready from an
+            // unreadable backend.
+            Err(_) => return ToolAuthState::NeedsSetup,
+        };
+        let has_token = stored
             || auth.env_var.as_ref().is_some_and(|v| {
                 {
                     #[expect(clippy::disallowed_methods, reason = "FIXME: migrate to EnvContext, see https://github.com/leynos/axinite/issues/333")]

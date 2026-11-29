@@ -25,6 +25,7 @@ import {
   isToggleRequest,
   parseJsonBody,
 } from "./request-parsers";
+import { endpointUrlRejection, setupRejection } from "./setup-submission";
 import { MockBackendState, PairingRateLimitedError } from "./state";
 import { isStreamingApiPath } from "./streaming-routes";
 
@@ -501,7 +502,18 @@ const routes: readonly Route[] = [
     pattern: /^\/api\/extensions\/([^/]+)\/setup$/,
     handler: async ({ state, request, match }) => {
       const body = await parseJsonBody(request, isExtensionSetupRequest);
-      if (!body) return errorResponse(400, "Invalid extension setup body.");
+      // The Rust handler reads the body itself and answers a malformed or
+      // unknown-member request with HTTP 200 and a safe category.
+      if (!body) return jsonResponse(setupRejection("malformed_request"));
+      const set = body.endpoints?.set ?? {};
+      const clear = body.endpoints?.clear ?? [];
+      if (clear.some((name) => name in set)) {
+        return jsonResponse(setupRejection("duplicate_operation"));
+      }
+      for (const url of Object.values(set)) {
+        const category = endpointUrlRejection(url);
+        if (category) return jsonResponse(setupRejection(category));
+      }
       return jsonResponse(
         state.submitExtensionSetup(
           firstCapture(match),

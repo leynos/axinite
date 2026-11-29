@@ -2655,14 +2655,17 @@ function renderConfigureModal(name, setup) {
 function submitConfigureModal(name, fields) {
   const payload = collectConfigurePayload(fields);
   const btns = document.querySelectorAll('.configure-actions button');
+  // Bind the completion to the panel that submitted it; a late response for
+  // one extension must not close or rewrite another extension's panel.
+  const overlay = document.querySelector('.configure-overlay');
   setConfigureButtonsDisabled(btns, true);
 
   apiFetch('/api/extensions/' + encodeURIComponent(name) + '/setup', {
     method: 'POST',
     body: payload,
   })
-    .then((res) => handleConfigureResponse(name, res, btns))
-    .catch((err) => handleConfigureFailure(name, err, btns));
+    .then((res) => handleConfigureResponse(name, res, btns, overlay))
+    .catch((err) => handleConfigureFailure(name, err, btns, overlay));
 }
 
 /** Split the collected fields into secret values and endpoint operations. */
@@ -2696,14 +2699,17 @@ function collectEndpointOperation(field, set, clear) {
 }
 
 /** Apply the server's verdict: close and continue, or keep the panel open. */
-function handleConfigureResponse(name, res, btns) {
+function handleConfigureResponse(name, res, btns, overlay) {
+  if (document.querySelector('.configure-overlay') !== overlay) {
+    return;
+  }
   if (!res.success) {
     // Status may have changed even though the write was not acknowledged, so
     // drop the entered values, reload the authoritative state, and make the
     // user retry deliberately instead of resubmitting stale input.
     clearConfigureInputs();
-    reloadConfigureStatus(name);
-    setConfigureButtonsDisabled(btns, false);
+    reloadConfigureStatus(name)
+      .finally(function() { setConfigureButtonsDisabled(btns, false); });
     showToast(res.message || 'Configuration failed', 'error');
     return;
   }
@@ -2722,17 +2728,26 @@ function handleConfigureResponse(name, res, btns) {
 }
 
 /** Report a transport failure and let the user retry. */
-function handleConfigureFailure(name, err, btns) {
+function handleConfigureFailure(name, err, btns, overlay) {
+  if (document.querySelector('.configure-overlay') !== overlay) {
+    return;
+  }
   // A transport error leaves the outcome unknown; clear the inputs and reload
   // the authoritative state so a retry starts from what is actually stored
   // rather than resubmitting secrets.
   clearConfigureInputs();
-  reloadConfigureStatus(name);
-  setConfigureButtonsDisabled(btns, false);
+  reloadConfigureStatus(name)
+    .finally(function() { setConfigureButtonsDisabled(btns, false); });
   showToast(
-    'Outcome unknown: ' + err.message + '. Reloaded the stored state; check it before retrying.',
+    'Outcome unknown: ' + err.message + '. Reloading the stored state; check it before retrying.',
     'error'
   );
+}
+
+/** Disable or enable every input in the open configure modal. */
+function setConfigureInputsDisabled(disabled) {
+  const inputs = document.querySelectorAll('.configure-modal input');
+  inputs.forEach(function(input) { input.disabled = disabled; });
 }
 
 /** Clear every submitted value in the open configure modal. */
@@ -2759,7 +2774,13 @@ function reloadConfigureStatus(name) {
   // opened another extension while the request was in flight, re-rendering
   // would discard the newer panel's entered values.
   const overlay = document.querySelector('.configure-overlay');
-  apiFetch('/api/extensions/' + encodeURIComponent(name) + '/setup')
+  if (!overlay) {
+    return Promise.resolve();
+  }
+  // Disable the inputs until the authoritative state replaces the panel, so
+  // nothing typed during the reload is silently discarded by the late render.
+  setConfigureInputsDisabled(true);
+  return apiFetch('/api/extensions/' + encodeURIComponent(name) + '/setup')
     .then(function(setup) {
       if (document.querySelector('.configure-overlay') !== overlay) {
         return;
@@ -2768,10 +2789,15 @@ function reloadConfigureStatus(name) {
       const endpoints = setup.endpoints || [];
       if (secrets.length > 0 || endpoints.length > 0) {
         renderConfigureModal(name, setup);
+      } else {
+        setConfigureInputsDisabled(false);
       }
     })
     .catch(function() {
       // The toast already told the user the outcome is uncertain.
+      if (document.querySelector('.configure-overlay') === overlay) {
+        setConfigureInputsDisabled(false);
+      }
     });
 }
 

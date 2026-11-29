@@ -8,16 +8,31 @@ use crate::extensions::setup::binding_test_support::crypto;
 use crate::secrets::InMemorySecretsStore;
 use crate::testing::credentials::TEST_CRYPTO_KEY;
 
-/// A secrets store whose reads fail, modelling an unavailable backend.
+/// A secrets store with injectable read or delete failures.
 pub(super) struct FailingSecretsStore {
     inner: InMemorySecretsStore,
+    fail_reads: bool,
+    fail_deletes: bool,
 }
 
 impl FailingSecretsStore {
+    /// A store whose `exists` reads fail.
     pub(super) fn new() -> Self {
         let crypto = crypto(TEST_CRYPTO_KEY);
         Self {
             inner: InMemorySecretsStore::new(crypto),
+            fail_reads: true,
+            fail_deletes: false,
+        }
+    }
+
+    /// A store whose deletes fail, modelling an unavailable grant cleanup.
+    pub(super) fn failing_deletes() -> Self {
+        let crypto = crypto(TEST_CRYPTO_KEY);
+        Self {
+            inner: InMemorySecretsStore::new(crypto),
+            fail_reads: false,
+            fail_deletes: true,
         }
     }
 }
@@ -29,6 +44,14 @@ impl crate::secrets::NativeSecretsStore for FailingSecretsStore {
         params: crate::secrets::CreateSecretParams,
     ) -> Result<crate::secrets::Secret, crate::secrets::SecretError> {
         crate::secrets::NativeSecretsStore::create(&self.inner, user_id, params).await
+    }
+
+    async fn create_if_absent(
+        &self,
+        user_id: &str,
+        params: crate::secrets::CreateSecretParams,
+    ) -> Result<Option<crate::secrets::Secret>, crate::secrets::SecretError> {
+        crate::secrets::NativeSecretsStore::create_if_absent(&self.inner, user_id, params).await
     }
 
     async fn get(
@@ -47,14 +70,13 @@ impl crate::secrets::NativeSecretsStore for FailingSecretsStore {
         crate::secrets::NativeSecretsStore::get_decrypted(&self.inner, user_id, name).await
     }
 
-    async fn exists(
-        &self,
-        _user_id: &str,
-        _name: &str,
-    ) -> Result<bool, crate::secrets::SecretError> {
-        Err(crate::secrets::SecretError::Database(
-            "test backend unavailable".to_string(),
-        ))
+    async fn exists(&self, user_id: &str, name: &str) -> Result<bool, crate::secrets::SecretError> {
+        if self.fail_reads {
+            return Err(crate::secrets::SecretError::Database(
+                "test backend unavailable".to_string(),
+            ));
+        }
+        crate::secrets::NativeSecretsStore::exists(&self.inner, user_id, name).await
     }
 
     async fn list(
@@ -65,6 +87,11 @@ impl crate::secrets::NativeSecretsStore for FailingSecretsStore {
     }
 
     async fn delete(&self, user_id: &str, name: &str) -> Result<bool, crate::secrets::SecretError> {
+        if self.fail_deletes {
+            return Err(crate::secrets::SecretError::Database(
+                "test backend unavailable".to_string(),
+            ));
+        }
         crate::secrets::NativeSecretsStore::delete(&self.inner, user_id, name).await
     }
 

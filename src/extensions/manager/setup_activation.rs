@@ -17,18 +17,17 @@ impl ExtensionManager {
         snapshot: &SetupSnapshot,
         wrote_secret: bool,
     ) -> (String, bool, Option<String>) {
-        let kind = self.determine_installed_kind(name).await;
-        // A written credential invalidates any existing OAuth grant even when
-        // setup cannot activate yet or activation later fails: the stored
-        // token was issued for the old credential. An endpoint-only edit
-        // deliberately leaves the grant alone.
-        if wrote_secret && matches!(kind, Ok(ExtensionKind::WasmTool)) {
-            self.purge_tool_oauth_tokens(name).await;
-        }
-        if !snapshot.ready() {
+        // A written credential has already had its OAuth grant purged by the
+        // caller, before any read-back or activation branch. An endpoint-only
+        // edit deliberately leaves the grant alone.
+        let ready = self
+            .activation_ready_from(name, snapshot)
+            .await
+            .unwrap_or(false);
+        if !ready {
             return (incomplete_message(name, snapshot), false, None);
         }
-        match kind {
+        match self.determine_installed_kind(name).await {
             Ok(ExtensionKind::WasmChannel) => self.activate_channel_after_setup(name).await,
             Ok(ExtensionKind::WasmTool) => self.activate_tool_after_setup(name, wrote_secret).await,
             _ => (format!("Configuration saved for '{name}'."), false, None),

@@ -62,6 +62,41 @@ impl NativeSecretsStore for InMemorySecretsStore {
         Ok(secret)
     }
 
+    async fn create_if_absent<'a>(
+        &'a self,
+        user_id: &'a str,
+        params: CreateSecretParams,
+    ) -> Result<Option<Secret>, SecretError> {
+        let key = (user_id.to_string(), params.name.clone());
+        // Hold the write lock across the check and the insert so the pair is
+        // atomic with respect to other in-memory writers.
+        let mut secrets = self.secrets.write().await;
+        if secrets.contains_key(&key) {
+            return Ok(None);
+        }
+
+        let plaintext = params.value.expose_secret().as_bytes();
+        let (encrypted_value, key_salt) = self.crypto.encrypt(plaintext)?;
+
+        let now = Utc::now();
+        let secret = Secret {
+            id: Uuid::new_v4(),
+            user_id: user_id.to_string(),
+            name: params.name.clone(),
+            encrypted_value,
+            key_salt,
+            provider: params.provider,
+            expires_at: params.expires_at,
+            last_used_at: None,
+            usage_count: 0,
+            created_at: now,
+            updated_at: now,
+        };
+
+        secrets.insert(key, secret.clone());
+        Ok(Some(secret))
+    }
+
     async fn get<'a>(&'a self, user_id: &'a str, name: &'a str) -> Result<Secret, SecretError> {
         let name = name.to_lowercase();
         let secret = self

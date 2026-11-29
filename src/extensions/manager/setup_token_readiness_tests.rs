@@ -4,7 +4,7 @@
 //! repository's module-length budget.
 
 use super::setup_failing_store::FailingSecretsStore;
-use super::setup_fixture::{build_fixture, build_fixture_with, fixture};
+use super::setup_fixture::{build_fixture, build_fixture_with, fixture, secret_op};
 use crate::extensions::{ExtensionError, ToolAuthState};
 use crate::secrets::CreateSecretParams;
 use std::sync::Arc;
@@ -139,5 +139,55 @@ async fn an_unparsable_capabilities_file_is_not_ready() {
     assert!(
         matches!(&error, ExtensionError::Other(message) if message.contains("cannot be parsed")),
         "the failure names the manifest: {error}"
+    );
+}
+
+/// A tool with an OAuth grant and one declared credential.
+const OAUTH_TOOL_MANIFEST: &str = r#"{
+  "auth": {
+    "secret_name": "api_token",
+    "oauth": {
+      "authorization_url": "https://example.com/authorize",
+      "token_url": "https://example.com/token"
+    }
+  },
+  "setup": {
+    "fields": [
+      {"type": "secret", "name": "token", "prompt": "API token"}
+    ]
+  }
+}"#;
+
+#[tokio::test]
+async fn a_failed_oauth_purge_is_reported_without_activation() {
+    let fixture = build_fixture_with(
+        "jmap",
+        OAUTH_TOOL_MANIFEST,
+        Some(Arc::new(FailingSecretsStore::failing_deletes())),
+    );
+
+    let application = fixture
+        .manager
+        .apply_setup("jmap", vec![secret_op("token", "s3cret")])
+        .await
+        .expect("the submission returns a reported result");
+
+    assert!(
+        !application.activated(),
+        "a failed grant purge must not be followed by activation"
+    );
+    assert!(!application.succeeded());
+    assert!(
+        application
+            .error()
+            .unwrap_or_default()
+            .contains("could not be cleared"),
+        "the failure names the grant cleanup: {:?}",
+        application.error()
+    );
+    assert!(
+        application
+            .message()
+            .contains("retry before authenticating")
     );
 }

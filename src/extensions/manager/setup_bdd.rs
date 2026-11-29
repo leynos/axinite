@@ -122,13 +122,14 @@ fn submits_insecure_endpoint(setup_world: &mut SetupWorld) {
     );
 }
 
-#[when("the user stores the credential and the optional endpoint")]
-fn stores_optional_endpoint(setup_world: &mut SetupWorld) {
+#[when("the user stores the credential and both endpoints")]
+fn stores_both_endpoints(setup_world: &mut SetupWorld) {
     let fixture = setup_world.fixture();
     block_on(fixture.manager.apply_setup(
         "jmap",
         vec![
             secret_op("token", "s3cret"),
+            endpoint_op("calendar", "https://mail.example.com/caldav"),
             endpoint_op("contacts", OPTIONAL_ENDPOINT_URL),
         ],
     ))
@@ -138,6 +139,11 @@ fn stores_optional_endpoint(setup_world: &mut SetupWorld) {
 #[when("the optional endpoint's stored record is damaged")]
 fn damages_optional_endpoint(setup_world: &mut SetupWorld) {
     let fixture = setup_world.fixture();
+    let before = block_on(fixture.manager.setup_snapshot("jmap")).expect("snapshot");
+    assert!(
+        before.ready(),
+        "readiness must hold before the optional record is damaged"
+    );
     let scope = crate::extensions::setup::BindingScope::new("test", "jmap");
     block_on(fixture.repository.mutate_row(&scope, "contacts", |record| {
         record.encrypted_value[0] ^= 0xff;

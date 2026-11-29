@@ -215,7 +215,9 @@ pub(super) async fn setup_tool(
             name,
             names.join(", ")
         );
-        println!("  Configure them in the Axinite web UI; setup is not complete yet.");
+        println!(
+            "  Configure or verify them in the Axinite web UI; the CLI does not manage endpoint bindings."
+        );
     }
     println!();
 

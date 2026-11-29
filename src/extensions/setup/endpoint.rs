@@ -250,11 +250,11 @@ fn is_srv6(segments: [u16; 8]) -> bool {
     segments[0] == 0x5f00
 }
 
-// Deprecated site-local fec0::/10 and the IANA-reserved 4000::/3 block.
+// Global unicast is 2000::/3 (2000:: through 3fff::). Everything else is
+// reserved by the IANA registry, including deprecated site-local fec0::/10
+// and the unassigned 4000::/3 and 8000::/3 blocks.
 fn is_reserved_ipv6(segments: [u16; 8]) -> bool {
-    let site_local = segments[0] & 0xffc0 == 0xfec0;
-    let reserved = segments[0] & 0xe000 == 0x4000;
-    site_local || reserved
+    segments[0] & 0xe000 != 0x2000
 }
 
 // Unique local fc00::/7 and link-local fe80::/10.

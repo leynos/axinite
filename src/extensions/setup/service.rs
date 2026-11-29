@@ -136,12 +136,15 @@ impl EndpointBindingService {
                 field: field.clone(),
             })?;
 
+        // Persist exactly the versions that were authenticated into the
+        // associated data; writing the current constants for a non-current
+        // identity would store a row that reads back as Corrupt.
         let record = BindingRecord {
             scope: scope.clone(),
             endpoint_name: binding.name.clone(),
             endpoint_kind: binding.kind.clone(),
-            envelope_version: ENDPOINT_ENVELOPE_VERSION,
-            validation_policy_version: validation_policy_version(),
+            envelope_version: binding.envelope_version,
+            validation_policy_version: binding.policy_version,
             encrypted_value,
             key_salt,
         };

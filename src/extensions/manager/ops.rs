@@ -123,7 +123,15 @@ impl ExtensionManager {
                 "setup state for '{name}' is unavailable: {error}"
             ))
         })?;
-        if !snapshot.ready() {
+        if !self
+            .activation_ready_from(name, &snapshot)
+            .await
+            .map_err(|error| {
+                ExtensionError::ActivationFailed(format!(
+                    "setup state for '{name}' is unavailable: {error}"
+                ))
+            })?
+        {
             return Err(ExtensionError::ActivationFailed(
                 super::setup_activation::incomplete_message(name, &snapshot),
             ));

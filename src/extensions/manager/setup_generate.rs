@@ -53,8 +53,11 @@ impl ExtensionManager {
         let value = random_hex(field.length);
         let params =
             CreateSecretParams::new(name.as_str(), &value).with_provider(provider.to_string());
-        let outcome = match self.secrets.create(&self.user_id, params).await {
-            Ok(_) => FieldOutcome::Stored,
+        // A conditional write keeps a concurrent explicit submission: if a value
+        // appeared after the snapshot, the generated one must not overwrite it.
+        let outcome = match self.secrets.create_if_absent(&self.user_id, params).await {
+            Ok(Some(_)) => FieldOutcome::Stored,
+            Ok(None) => FieldOutcome::Kept,
             Err(_) => FieldOutcome::Indeterminate,
         };
         execution.record(FieldKey::Secret(name.clone()), outcome);

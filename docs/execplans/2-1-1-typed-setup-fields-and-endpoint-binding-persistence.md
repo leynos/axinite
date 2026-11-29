@@ -607,21 +607,22 @@ or repair host services. Log capacity/admission failure separately from source
 failure and report disk exhaustion immediately. Gate every commit and commit a
 coherent logical change; failed red tests are evidence, not commits to ship.
 
-For this documentation-only planning delivery, run `make markdownlint`,
-`make nixie`, and `git diff --check`; no feature or Verus proof result is
-claimed. Publish the requested branch over verified SSH, refresh its tracking
-ref, and open a draft PR with title prefix `Plan:` and `(2.1.1)`. Link this
-plan using the branch ref and put the Lody session link in the final
-`## References` section of the PR body. Await explicit plan approval.
+The original planning delivery ran `make markdownlint`, `make nixie`, and
+`git diff --check`, published the branch over verified SSH, refreshed its
+tracking ref, and opened a draft PR with the plan and Lody links. Approval was
+granted on 2026-11-18, so the implementation delivery runs the ordinary,
+Markdown, proof, frontend, and E2E gates recorded in the Progress section
+instead of the planning-only subset.
 
 ## Constraints
 
 Preserve both databases, all existing secret-only packaged extensions, and both
 supported web interfaces. Do not store endpoints as credentials or plaintext
 settings. Do not expose stored endpoints through tool/model APIs. Do not widen
-raw HTTP permissions or conflate setup validity with permission to connect. No
-implementation begins before approval. No proof shortcuts, lint suppressions,
-fake passing gates, or roadmap completion during planning.
+raw HTTP permissions or conflate setup validity with permission to connect.
+Implementation began only after approval on 2026-11-18. No proof shortcuts,
+lint suppressions, fake passing gates, or roadmap completion before the
+acceptance conditions held.
 
 ## Tolerances (exception triggers)
 
@@ -949,11 +950,9 @@ explicit operations; never imply that an error proves no commit occurred.
     the panel that requested it; the new transport-error messages use Fluent
     keys in all ten locales; the architecture overview, contents index, and web
     module guide describe the actual behaviour.
-  - **Deferred.** Auto-generation still reads the secret snapshot and then
-    creates unconditionally; the race predates this branch and a real fix needs
-    a conditional insert in the shared secrets store, which is outside 2.1.1's
-    scope. Convert `service_tests` to an `rstest` fixture is style-only and was
-    not applied.
+  - **Deferred.** Convert `service_tests` to an `rstest` fixture is style-only
+    and was not applied; the plaintext-replacement assertion added above covers
+    the underlying coverage concern.
   - **Gate follow-ups.** Whitaker's 400-line limit forced
     `setup_readiness_tests` to split: the token-authoritative and activation
     tests now live in `setup_token_readiness_tests.rs`, and both new `mod
@@ -964,6 +963,42 @@ explicit operations; never imply that an error proves no commit occurred.
     embeds the Solid bundle at compile time: after `make frontend-build`, the
     E2E binary must be rebuilt before rerunning, or the stale bundle is served
     and the configure panel fails for a reason that is not in the sources.
+- [x] 2026-11-29: A second local `coderabbit review --agent` on `c33021e8`
+  returned 26 findings (4 major, 22 minor). Repaired them.
+  - **Major — removal without binding storage.** `cleanup_endpoint_bindings`
+    now refuses when the manager has no binding service but the extension
+    declares endpoints, because rows may exist from a run that had the
+    service. Extensions without endpoint declarations still remove. Two tests
+    cover both paths.
+  - **Major — generated-secret race.** `SecretsStore` gained
+    `create_if_absent`: PostgreSQL uses one
+    `INSERT ... ON CONFLICT DO NOTHING RETURNING` statement, libSQL one
+    conditional insert in a transaction, and the in-memory store holds one
+    write lock across the check and insert. Auto-generation uses it and records
+    `kept` when a concurrent explicit value won. The default implementation for
+    other test doubles remains check-then-create.
+  - **Major — grant purge timing.** The purge moved from `finish_setup` to
+    `apply_setup`, immediately after the effects, so an acknowledged credential
+    write purges the grant even when a later effect is ambiguous or the
+    read-back fails.
+  - **Major — discarded purge failures.** `purge_tool_oauth_tokens` returns a
+    `Result`; a failed delete is reported in the response, `succeeded()` is
+    false, and activation and OAuth start are suppressed. A delete-failing
+    store test covers it.
+  - **Minor fixes.** Activation readiness is token-authoritative and separate
+    from auth readiness; an auth-section store error blocks readiness; public
+    IPv6 is restricted to global unicast `2000::/3`; `replace` persists the
+    identity's versions; the setup handler derives `ready` from the snapshot it
+    projects; Solid initializes drafts only when the field set changes, ignores
+    stale completions, always refreshes, disables Save until the selected
+    schema loads, and translates outcome labels in all locales; the legacy
+    client binds completions to the originating panel, disables inputs during
+    the reload, and only re-enables buttons when it completes; the E2E listener
+    is cancelled on failure; the BDD corrupt-optional scenario proves readiness
+    before damaging the record; the docs describe P1–P3, the actual plaintext
+    lifetime, and the approved plan state; the mock backend rejects unknown
+    members, invalid endpoint URLs, and duplicate set/clear operations with the
+    Rust response contract.
 
 ## Surprises & discoveries
 
