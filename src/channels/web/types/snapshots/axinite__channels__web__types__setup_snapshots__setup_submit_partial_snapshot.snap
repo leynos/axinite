@@ -1,0 +1,38 @@
+---
+source: src/channels/web/types/setup_snapshots.rs
+expression: response
+---
+{
+  "success": false,
+  "message": "Configuration partially saved for 'jmap'. Some fields were not acknowledged; check them before retrying.",
+  "activated": false,
+  "ready": false,
+  "outcomes": [
+    {
+      "field": "calendar",
+      "kind": "endpoint",
+      "outcome": "indeterminate"
+    },
+    {
+      "field": "token",
+      "kind": "secret",
+      "outcome": "skipped"
+    }
+  ],
+  "endpoints": [
+    {
+      "name": "calendar",
+      "kind": "caldav",
+      "prompt": "calendar URL",
+      "optional": false,
+      "state": "missing"
+    }
+  ],
+  "blockers": [
+    {
+      "field": "calendar",
+      "kind": "endpoint",
+      "reason": "missing"
+    }
+  ]
+}

@@ -71,39 +71,21 @@ impl ExtensionManager {
     }
 
     /// Determine the auth readiness of a WASM channel.
+    ///
+    /// Channels have no auth section, so declarations decide. Endpoints are
+    /// always checked, and a secret-store read failure blocks readiness rather
+    /// than masquerading as an absent optional value.
     pub(super) async fn check_channel_auth_status(&self, name: &str) -> ToolAuthState {
-        use crate::channels::wasm::ChannelCapabilitiesFile;
-
-        let cap_path = self
-            .wasm_channels_dir
-            .join(format!("{}.capabilities.json", name));
-        let Ok(cap_bytes) = tokio::fs::read(&cap_path).await else {
-            return ToolAuthState::NoAuth;
+        let Ok(snapshot) = self.setup_snapshot(name).await else {
+            return ToolAuthState::NeedsSetup;
         };
-        let Ok(cap_file) = ChannelCapabilitiesFile::from_bytes(&cap_bytes) else {
-            return ToolAuthState::NoAuth;
-        };
-
-        let required: Vec<_> = cap_file
-            .setup
-            .required_secrets
-            .iter()
-            .filter(|s| !s.optional)
-            .collect();
-        if required.is_empty() {
+        if !snapshot.endpoints_ready() {
+            return ToolAuthState::NeedsSetup;
+        }
+        if snapshot.secret_statuses().is_empty() {
             return ToolAuthState::NoAuth;
         }
-
-        let all_provided = futures::future::join_all(
-            required
-                .iter()
-                .map(|s| self.secrets.exists(&self.user_id, &s.name)),
-        )
-        .await
-        .into_iter()
-        .all(|r| r.unwrap_or(false));
-
-        if all_provided {
+        if snapshot.secrets_ready() {
             ToolAuthState::Ready
         } else {
             ToolAuthState::NeedsSetup
@@ -239,28 +221,29 @@ impl ExtensionManager {
     }
 
     /// Determine the auth readiness of a WASM tool.
+    ///
+    /// If the tool declares an auth section, the access token is the
+    /// authoritative signal for *authentication* — setup secrets
+    /// (client_id/secret) are intermediate and may be auto-resolved via
+    /// builtins, so they do not newly block a token-authenticated tool. Setup
+    /// declarations are still authoritative for the rest: a valid token must
+    /// not mask a missing or damaged endpoint, and a store read failure blocks
+    /// readiness.
     pub(super) async fn check_tool_auth_status(&self, name: &str) -> ToolAuthState {
         let Some(cap_file) = self.load_tool_capabilities(name).await else {
             return ToolAuthState::NoAuth;
         };
-
-        // If the tool declares an auth section, the access token is the
-        // authoritative signal for *authentication* — setup secrets
-        // (client_id/secret) are intermediate and may be auto-resolved via
-        // builtins. Setup declarations are still authoritative for the rest:
-        // a valid token must not mask a missing or damaged endpoint.
-        let auth_state = match &cap_file.auth {
-            Some(auth) => self.auth_section_state(auth).await,
-            None => ToolAuthState::NoAuth,
+        let Ok(snapshot) = self.setup_snapshot(name).await else {
+            return ToolAuthState::NeedsSetup;
         };
-        let setup_state = self.setup_declarations_state(name, &cap_file).await;
-
-        if setup_state == ToolAuthState::NeedsSetup {
+        if !snapshot.endpoints_ready() {
             return ToolAuthState::NeedsSetup;
         }
-        if auth_state == ToolAuthState::NoAuth {
-            return setup_state;
+        match &cap_file.auth {
+            Some(auth) => self.auth_section_state(auth).await,
+            None if snapshot.secret_statuses().is_empty() => ToolAuthState::NoAuth,
+            None if snapshot.secrets_ready() => ToolAuthState::Ready,
+            None => ToolAuthState::NeedsSetup,
         }
-        auth_state
     }
 }

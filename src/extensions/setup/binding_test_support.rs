@@ -27,6 +27,8 @@ pub(crate) struct MemoryRepository {
     rows: Mutex<Vec<(BindingScope, BindingRecord)>>,
     fail: AtomicBool,
     fail_writes: AtomicBool,
+    lose_ack: AtomicBool,
+    fail_scope_once: AtomicBool,
     last_limit: AtomicUsize,
 }
 
@@ -69,6 +71,19 @@ impl MemoryRepository {
         self.fail_writes.store(true, Ordering::SeqCst);
     }
 
+    /// Commit mutations but return an error, modelling a lost acknowledgement.
+    ///
+    /// The row changes before the error, so reads report the new state while
+    /// the caller cannot know whether the write succeeded.
+    pub(crate) fn lose_write_acknowledgements(&self) {
+        self.lose_ack.store(true, Ordering::SeqCst);
+    }
+
+    /// Refuse the next scope cleanup, then allow later attempts.
+    pub(crate) fn fail_scope_cleanup_once(&self) {
+        self.fail_scope_once.store(true, Ordering::SeqCst);
+    }
+
     /// The limit passed to the most recent batch read.
     pub(crate) fn last_limit(&self) -> usize {
         self.last_limit.load(Ordering::SeqCst)
@@ -80,6 +95,7 @@ impl NativeEndpointBindingRepository for MemoryRepository {
         if self.fail.load(Ordering::SeqCst) || self.fail_writes.load(Ordering::SeqCst) {
             return Err(BindingStoreError::Unavailable);
         }
+        let lose = self.lose_ack.load(Ordering::SeqCst);
         let mut rows = self.rows.lock().await;
         let existing = rows.iter_mut().find(|(scope, stored)| {
             *scope == record.scope && stored.endpoint_name == record.endpoint_name
@@ -87,6 +103,9 @@ impl NativeEndpointBindingRepository for MemoryRepository {
         match existing {
             Some((_, stored)) => *stored = record.clone(),
             None => rows.push((record.scope.clone(), record.clone())),
+        }
+        if lose {
+            return Err(BindingStoreError::Unavailable);
         }
         Ok(())
     }
@@ -99,11 +118,15 @@ impl NativeEndpointBindingRepository for MemoryRepository {
         if self.fail.load(Ordering::SeqCst) || self.fail_writes.load(Ordering::SeqCst) {
             return Err(BindingStoreError::Unavailable);
         }
+        let lose = self.lose_ack.load(Ordering::SeqCst);
         let mut rows = self.rows.lock().await;
         let before = rows.len();
         rows.retain(|(stored_scope, record)| {
             !(stored_scope == scope && record.endpoint_name.as_str() == endpoint_name)
         });
+        if lose {
+            return Err(BindingStoreError::Unavailable);
+        }
         Ok(rows.len() != before)
     }
 
@@ -171,9 +194,16 @@ impl NativeEndpointBindingRepository for MemoryRepository {
         if self.fail.load(Ordering::SeqCst) || self.fail_writes.load(Ordering::SeqCst) {
             return Err(BindingStoreError::Unavailable);
         }
+        if self.fail_scope_once.swap(false, Ordering::SeqCst) {
+            return Err(BindingStoreError::Unavailable);
+        }
+        let lose = self.lose_ack.load(Ordering::SeqCst);
         let mut rows = self.rows.lock().await;
         let before = rows.len();
         rows.retain(|(stored_scope, _)| stored_scope != scope);
+        if lose {
+            return Err(BindingStoreError::Unavailable);
+        }
         Ok((before - rows.len()) as u64)
     }
 }

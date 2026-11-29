@@ -2662,7 +2662,7 @@ function submitConfigureModal(name, fields) {
     body: payload,
   })
     .then((res) => handleConfigureResponse(name, res, btns))
-    .catch((err) => handleConfigureFailure(err, btns));
+    .catch((err) => handleConfigureFailure(name, err, btns));
 }
 
 /** Split the collected fields into secret values and endpoint operations. */
@@ -2722,12 +2722,17 @@ function handleConfigureResponse(name, res, btns) {
 }
 
 /** Report a transport failure and let the user retry. */
-function handleConfigureFailure(err, btns) {
-  // A transport error leaves the outcome unknown; clear the inputs so a retry
-  // starts from the reloaded state rather than resubmitting secrets.
+function handleConfigureFailure(name, err, btns) {
+  // A transport error leaves the outcome unknown; clear the inputs and reload
+  // the authoritative state so a retry starts from what is actually stored
+  // rather than resubmitting secrets.
   clearConfigureInputs();
+  reloadConfigureStatus(name);
   setConfigureButtonsDisabled(btns, false);
-  showToast('Configuration failed: ' + err.message, 'error');
+  showToast(
+    'Outcome unknown: ' + err.message + '. Reloaded the stored state; check it before retrying.',
+    'error'
+  );
 }
 
 /** Clear every submitted value in the open configure modal. */

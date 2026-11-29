@@ -188,25 +188,59 @@ fn is_public_ipv6(address: std::net::Ipv6Addr) -> bool {
 
 // Ranges whose global reachability the IANA registry denies or deprecates:
 // IPv4/IPv6 translation (64:ff9b::/96, 64:ff9b:1::/48), discard-only
-// 100::/64, 6to4 (2002::/16), Teredo (2001::/32), and IPv4-compatible
-// ::/96. Rejecting these is conservative for a confidential endpoint.
+// 100::/64, the 100:0:0:1::/64 IPv4 dummy prefix, 6to4 (2002::/16),
+// Teredo (2001::/32), IPv4-compatible ::/96, benchmarking (2001:2::/48),
+// ORCHID (2001:10::/28, 2001:20::/28), documentation (3fff::/20), and
+// SRv6 SIDs (5f00::/16). Rejecting these is conservative for a confidential
+// endpoint.
 fn is_translation_or_tunnel_ipv6(segments: [u16; 8]) -> bool {
     is_translation_ipv6(segments) || is_tunnel_ipv6(segments)
 }
 
-// 64:ff9b::/96 and 64:ff9b:1::/48 translation, and discard-only 100::/64.
+// 64:ff9b::/96 and 64:ff9b:1::/48 translation, discard-only 100::/64, and
+// the 100:0:0:1::/64 IPv4 dummy prefix.
 fn is_translation_ipv6(segments: [u16; 8]) -> bool {
     let translation = segments[0] == 0x0064 && segments[1] == 0xff9b;
     let discard = segments[..4] == [0x0100, 0, 0, 0];
-    translation || discard
+    let ipv4_dummy = segments[..4] == [0x0100, 0, 0, 1];
+    translation || discard || ipv4_dummy
 }
 
-// 6to4 2002::/16, Teredo 2001::/32, and deprecated IPv4-compatible ::/96.
+// 6to4 2002::/16, Teredo 2001::/32, deprecated IPv4-compatible ::/96,
+// benchmarking 2001:2::/48, ORCHID 2001:10::/28 and 2001:20::/28,
+// documentation 3fff::/20, and SRv6 SIDs 5f00::/16.
 fn is_tunnel_ipv6(segments: [u16; 8]) -> bool {
+    is_relay_ipv6(segments) || is_special_purpose_ipv6(segments) || is_srv6(segments)
+}
+
+// 6to4 2002::/16, Teredo 2001::/32, and IPv4-compatible ::/96.
+fn is_relay_ipv6(segments: [u16; 8]) -> bool {
     let six_to_four = segments[0] == 0x2002;
     let teredo = segments[..2] == [0x2001, 0];
     let v4_compatible = segments[..6] == [0, 0, 0, 0, 0, 0];
     six_to_four || teredo || v4_compatible
+}
+
+// Benchmarking 2001:2::/48, ORCHID 2001:10::/28 and 2001:20::/28, and
+// documentation 3fff::/20.
+fn is_special_purpose_ipv6(segments: [u16; 8]) -> bool {
+    is_benchmarking_ipv6(segments) || is_orchid(segments) || is_3fff_documentation(segments)
+}
+
+fn is_benchmarking_ipv6(segments: [u16; 8]) -> bool {
+    segments[..3] == [0x2001, 0x0002, 0]
+}
+
+fn is_orchid(segments: [u16; 8]) -> bool {
+    segments[0] == 0x2001 && matches!(segments[1] & 0xfff0, 0x0010 | 0x0020)
+}
+
+fn is_3fff_documentation(segments: [u16; 8]) -> bool {
+    segments[0] == 0x3fff && segments[1] & 0xf000 == 0
+}
+
+fn is_srv6(segments: [u16; 8]) -> bool {
+    segments[0] == 0x5f00
 }
 
 // Unique local fc00::/7 and link-local fe80::/10.

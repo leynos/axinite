@@ -16,6 +16,7 @@ import {
   createMemo,
   createSignal,
   For,
+  on,
   onCleanup,
   Show,
 } from "solid-js";
@@ -261,6 +262,7 @@ function InstalledExtensionCard(props: InstalledExtensionCardProps) {
 type ConfigurePanelProps = {
   name: string;
   secrets: SecretFieldInfo[];
+  secretValues: Record<string, string>;
   endpoints: EndpointFieldInfo[];
   endpointValues: Record<string, string>;
   endpointClears: Record<string, boolean>;
@@ -330,6 +332,7 @@ type SecretFieldProps = {
   field: SecretFieldInfo;
   onSecretChange: (fieldName: string, value: string) => void;
   t: TranslateFn;
+  values: Record<string, string>;
 };
 
 /** One masked credential input with its stored-value indicator. */
@@ -341,6 +344,7 @@ function SecretField(props: SecretFieldProps) {
       </label>
       <div class="catalogue-form__row catalogue-form__row--indicator">
         <input
+          autocomplete="new-password"
           class="catalogue-form__input"
           id={`setup-${props.field.name}`}
           onInput={(event) =>
@@ -351,7 +355,8 @@ function SecretField(props: SecretFieldProps) {
               ? props.t("extensions-setup-provided-hint")
               : props.field.prompt
           }
-          type="text"
+          type="password"
+          value={props.values[props.field.name] ?? ""}
         />
         <Show when={props.field.provided}>
           <span
@@ -464,6 +469,7 @@ function ConfigurePanel(props: ConfigurePanelProps) {
             field={field}
             onSecretChange={props.onSecretChange}
             t={props.t}
+            values={props.secretValues}
           />
         )}
       </For>
@@ -830,6 +836,19 @@ export const ExtensionsPreview = () => {
     placeholderData: keepPreviousData,
   }));
 
+  // Clear the previous outcome only when a different extension is opened. A
+  // status refetch after a submission must not erase the result the user is
+  // reading.
+  createEffect(
+    on(
+      configuringName,
+      () => {
+        setSetupMessage(undefined);
+      },
+      { defer: true }
+    )
+  );
+
   createEffect(() => {
     const nextValues = Object.fromEntries(
       (setup.data?.secrets ?? []).map((field) => [field.name, ""])
@@ -840,7 +859,6 @@ export const ExtensionsPreview = () => {
     );
     setEndpointValues(nextEndpoints);
     setEndpointClears({});
-    setSetupMessage(undefined);
   });
 
   const refresh = () => {
@@ -1065,6 +1083,7 @@ export const ExtensionsPreview = () => {
                 }
                 resultMessage={setupMessage()}
                 secrets={setup.data?.secrets ?? []}
+                secretValues={setupValues()}
                 t={t}
               />
             )}

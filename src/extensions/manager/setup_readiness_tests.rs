@@ -2,10 +2,12 @@
 
 use super::setup_failing_store::FailingSecretsStore;
 use super::setup_fixture::{
-    channel_fixture, credential, endpoint, endpoint_op, fixture, fixture_with_store, secret_op,
+    build_fixture, build_fixture_with, channel_fixture, credential, endpoint, endpoint_op, fixture,
+    fixture_with_store, secret_op,
 };
 use crate::extensions::setup::{BindingScope, EndpointState, FieldKey, FieldKeyKind};
-use crate::extensions::{ExtensionError, FieldOutcome};
+use crate::extensions::{ExtensionError, FieldOutcome, ToolAuthState};
+use crate::secrets::CreateSecretParams;
 use std::sync::Arc;
 
 #[tokio::test]
@@ -183,6 +185,50 @@ async fn removal_clears_the_extension_bindings() {
 }
 
 #[tokio::test]
+async fn a_failed_binding_cleanup_leaves_removal_retryable() {
+    let fixture = fixture();
+    fixture
+        .manager
+        .apply_setup(
+            "jmap",
+            vec![endpoint_op("calendar", "https://mail.example.com/caldav")],
+        )
+        .await
+        .expect("submission applies");
+
+    let wasm_path = fixture._dir.path().join("tools").join("jmap.wasm");
+    assert!(wasm_path.exists(), "fixture installed the tool");
+
+    fixture.repository.fail_scope_cleanup_once();
+    let error = fixture
+        .manager
+        .remove("jmap")
+        .await
+        .expect_err("a refused cleanup must be reported");
+    assert!(
+        error
+            .to_string()
+            .contains("endpoint binding cleanup failed"),
+        "the failure must name the cleanup: {error}"
+    );
+    assert!(
+        wasm_path.exists(),
+        "the files must survive a failed cleanup so removal can be retried"
+    );
+
+    fixture
+        .manager
+        .remove("jmap")
+        .await
+        .expect("the retry succeeds");
+    assert!(
+        fixture.repository.stored().await.is_empty(),
+        "the retry clears the bindings"
+    );
+    assert!(!wasm_path.exists(), "the retry deletes the tool files");
+}
+
+#[tokio::test]
 async fn an_unreadable_store_is_an_error_not_an_absence() {
     let fixture = fixture();
     fixture.repository.fail_operations();
@@ -221,5 +267,123 @@ async fn a_channel_secret_is_auto_generated_at_its_declared_length() {
             .any(|report| report.field().kind() == FieldKeyKind::Secret
                 && report.field().as_str() == "webhook_secret"
                 && report.outcome() == FieldOutcome::Stored)
+    );
+}
+
+/// A tool with a token-authoritative auth section plus an intermediate
+/// client credential that the auth contract does not require.
+const AUTH_TOOL_MANIFEST: &str = r#"{
+  "auth": {
+    "secret_name": "api_token",
+    "display_name": "Example"
+  },
+  "setup": {
+    "fields": [
+      {"type": "secret", "name": "client_id", "prompt": "Client id"}
+    ]
+  }
+}"#;
+
+/// A tool whose only declared credential is optional.
+const OPTIONAL_SECRET_MANIFEST: &str = r#"{
+  "setup": {
+    "fields": [
+      {"type": "secret", "name": "optional_key", "prompt": "Optional key", "optional": true}
+    ]
+  }
+}"#;
+
+/// A tool with an auth section and a required endpoint.
+const AUTH_ENDPOINT_MANIFEST: &str = r#"{
+  "auth": {
+    "secret_name": "api_token",
+    "display_name": "Example"
+  },
+  "setup": {
+    "fields": [
+      {"type": "endpoint", "name": "calendar", "kind": "caldav", "prompt": "Calendar URL"}
+    ]
+  }
+}"#;
+
+#[tokio::test]
+async fn a_valid_token_keeps_intermediate_credentials_optional() {
+    let fixture = build_fixture("jmap", AUTH_TOOL_MANIFEST);
+    fixture
+        .secrets
+        .create("test", CreateSecretParams::new("api_token", "token-value"))
+        .await
+        .expect("store the token");
+
+    assert_eq!(
+        fixture.manager.check_tool_auth_status("jmap").await,
+        ToolAuthState::Ready,
+        "the token is authoritative; client_id must not newly block it"
+    );
+    assert!(
+        fixture
+            .manager
+            .setup_readiness("jmap")
+            .await
+            .expect("readiness"),
+        "a token-authenticated tool with no endpoint requirement is ready"
+    );
+}
+
+#[tokio::test]
+async fn a_valid_token_cannot_bypass_a_missing_required_endpoint() {
+    let fixture = build_fixture("jmap", AUTH_ENDPOINT_MANIFEST);
+    fixture
+        .secrets
+        .create("test", CreateSecretParams::new("api_token", "token-value"))
+        .await
+        .expect("store the token");
+
+    assert_eq!(
+        fixture.manager.check_tool_auth_status("jmap").await,
+        ToolAuthState::NeedsSetup,
+        "endpoint declarations are always checked"
+    );
+    assert!(
+        !fixture
+            .manager
+            .setup_readiness("jmap")
+            .await
+            .expect("readiness")
+    );
+}
+
+#[tokio::test]
+async fn an_unreadable_optional_secret_blocks_readiness() {
+    let fixture = build_fixture_with(
+        "jmap",
+        OPTIONAL_SECRET_MANIFEST,
+        Some(Arc::new(FailingSecretsStore::new())),
+    );
+
+    assert_eq!(
+        fixture.manager.check_tool_auth_status("jmap").await,
+        ToolAuthState::NeedsSetup,
+        "a failed optional-secret read must not look ready"
+    );
+    assert!(
+        fixture.manager.setup_readiness("jmap").await.is_err(),
+        "an unreadable store is an error, not a readiness verdict"
+    );
+}
+
+#[tokio::test]
+async fn activation_is_refused_while_a_required_endpoint_is_missing() {
+    let fixture = fixture();
+    let error = fixture
+        .manager
+        .activate("jmap")
+        .await
+        .expect_err("activation must be gated on setup");
+
+    assert!(
+        matches!(&error, ExtensionError::ActivationFailed(message)
+            if message.contains("endpoint:calendar (missing)")),
+        "the refusal names the blocker by declaration: {error}"
     );
 }

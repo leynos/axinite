@@ -16,13 +16,29 @@ Feature: Typed extension setup and confidential endpoint bindings
     Then the snapshot reports the required endpoint as missing
     And the extension is not activated
 
-  Scenario: An unacknowledged write reports a partial result
+  Scenario: A refused write reports a partial result
     Given an installed tool that declares one credential and two endpoints
     And the endpoint store refuses every write
     When the user submits the credential and the required endpoint
     Then the endpoint outcome is indeterminate
     And the later credential effect is skipped
     And the extension is not activated
+    And the submission does not report success
+
+  Scenario: A committed write with a lost acknowledgement is indeterminate
+    Given an installed tool that declares one credential and two endpoints
+    And the endpoint store commits but loses the acknowledgement
+    When the user submits the required endpoint
+    Then the endpoint is stored but reported indeterminate
+    And the extension is not activated
+    And the submission does not report success
+
+  Scenario: A committed field remains when a later write is unacknowledged
+    Given an installed tool that declares one credential and two endpoints
+    And the endpoint store refuses every write
+    When the user submits the credential and then the required endpoint
+    Then the credential outcome is stored
+    And the endpoint outcome is indeterminate
     And the submission does not report success
 
   Scenario: A rejected submission writes nothing

@@ -44,6 +44,14 @@ fn endpoint_store_refuses_writes(setup_world: &mut SetupWorld) {
     setup_world.fixture().repository.fail_writes();
 }
 
+#[given("the endpoint store commits but loses the acknowledgement")]
+fn endpoint_store_loses_acknowledgement(setup_world: &mut SetupWorld) {
+    setup_world
+        .fixture()
+        .repository
+        .lose_write_acknowledgements();
+}
+
 #[when("the user submits the credential and the required endpoint")]
 fn submits_mixed(setup_world: &mut SetupWorld) {
     let fixture = setup_world.fixture();
@@ -52,6 +60,33 @@ fn submits_mixed(setup_world: &mut SetupWorld) {
         vec![
             endpoint_op("calendar", "https://mail.example.com/caldav"),
             secret_op("token", "s3cret"),
+        ],
+    ))
+    .expect("submission applies");
+    setup_world.snapshot_ready = Some(application.snapshot().ready());
+    setup_world.application = Some(application);
+}
+
+#[when("the user submits the required endpoint")]
+fn submits_required_endpoint(setup_world: &mut SetupWorld) {
+    let fixture = setup_world.fixture();
+    let application = block_on(fixture.manager.apply_setup(
+        "jmap",
+        vec![endpoint_op("calendar", "https://mail.example.com/caldav")],
+    ))
+    .expect("submission applies");
+    setup_world.snapshot_ready = Some(application.snapshot().ready());
+    setup_world.application = Some(application);
+}
+
+#[when("the user submits the credential and then the required endpoint")]
+fn submits_credential_then_endpoint(setup_world: &mut SetupWorld) {
+    let fixture = setup_world.fixture();
+    let application = block_on(fixture.manager.apply_setup(
+        "jmap",
+        vec![
+            secret_op("token", "s3cret"),
+            endpoint_op("calendar", "https://mail.example.com/caldav"),
         ],
     ))
     .expect("submission applies");
@@ -188,6 +223,31 @@ fn credential_skipped(setup_world: &SetupWorld) {
     assert_eq!(outcome_of(application, &field), FieldOutcome::Skipped);
 }
 
+#[then("the endpoint is stored but reported indeterminate")]
+fn endpoint_stored_indeterminate(setup_world: &SetupWorld) {
+    let application = setup_world.application.as_ref().expect("submission ran");
+    let field = crate::extensions::setup::FieldKey::Endpoint(
+        EndpointName::parse("calendar").expect("valid"),
+    );
+    assert_eq!(outcome_of(application, &field), FieldOutcome::Indeterminate);
+    let stored = block_on(setup_world.fixture().repository.stored());
+    assert!(
+        stored
+            .iter()
+            .any(|(_, record)| record.endpoint_name.as_str() == "calendar"),
+        "the store committed the row even though the acknowledgement was lost"
+    );
+}
+
+#[then("the credential outcome is stored")]
+fn credential_stored(setup_world: &SetupWorld) {
+    let application = setup_world.application.as_ref().expect("submission ran");
+    let field = crate::extensions::setup::FieldKey::Secret(
+        crate::extensions::setup::CredentialName::parse("token").expect("valid"),
+    );
+    assert_eq!(outcome_of(application, &field), FieldOutcome::Stored);
+}
+
 #[then("the submission does not report success")]
 fn not_successful(setup_world: &SetupWorld) {
     let application = setup_world.application.as_ref().expect("submission ran");
@@ -256,9 +316,25 @@ fn a_missing_required_endpoint_keeps_the_extension_unready(setup_world: SetupWor
 
 #[scenario(
     path = "tests/features/endpoint_setup.feature",
-    name = "An unacknowledged write reports a partial result"
+    name = "A refused write reports a partial result"
 )]
-fn an_unacknowledged_write_reports_a_partial_result(setup_world: SetupWorld) {
+fn a_refused_write_reports_a_partial_result(setup_world: SetupWorld) {
+    let _ = setup_world;
+}
+
+#[scenario(
+    path = "tests/features/endpoint_setup.feature",
+    name = "A committed write with a lost acknowledgement is indeterminate"
+)]
+fn a_committed_write_with_a_lost_acknowledgement_is_indeterminate(setup_world: SetupWorld) {
+    let _ = setup_world;
+}
+
+#[scenario(
+    path = "tests/features/endpoint_setup.feature",
+    name = "A committed field remains when a later write is unacknowledged"
+)]
+fn a_committed_field_remains_when_a_later_write_is_unacknowledged(setup_world: SetupWorld) {
     let _ = setup_world;
 }
 

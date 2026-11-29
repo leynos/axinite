@@ -76,13 +76,16 @@ impl ExtensionManager {
             );
         }
 
+        // Remove this extension's encrypted endpoint bindings before deleting
+        // the files. Left behind, they would be reused if the same name were
+        // reinstalled; deleting the files first would make a cleanup failure
+        // unrecoverable, because the retry could no longer identify the
+        // extension's kind.
+        self.cleanup_endpoint_bindings(name).await?;
+
         // Delete files
         let wasm_path = self.wasm_tools_dir.join(format!("{}.wasm", name));
         Self::delete_extension_files(&wasm_path, &cap_path).await?;
-
-        // Remove this extension's encrypted endpoint bindings. Left behind,
-        // they would be reused if the same name were reinstalled.
-        self.cleanup_endpoint_bindings(name).await?;
 
         Ok(format!("Removed WASM tool '{}'", name))
     }
@@ -121,8 +124,10 @@ impl ExtensionManager {
         // Revoke credential mappings before deleting the capabilities file
         self.revoke_credential_mappings(&cap_path, name).await;
 
-        Self::delete_extension_files(&wasm_path, &cap_path).await?;
+        // Clean bindings first so a failure leaves the files in place and the
+        // removal can be retried.
         self.cleanup_endpoint_bindings(name).await?;
+        Self::delete_extension_files(&wasm_path, &cap_path).await?;
 
         Ok(format!(
             "Removed channel '{}'. Restart Axinite for the change to take effect.",

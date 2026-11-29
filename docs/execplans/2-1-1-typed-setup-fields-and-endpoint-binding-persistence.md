@@ -845,14 +845,68 @@ explicit operations; never imply that an error proves no commit occurred.
   `cs delta origin/main` had not surfaced either, so the hosted rule set is
   stricter. Decomposed both without changing behaviour: operation keys,
   declaration lookup, field-kind matching, and per-operation effect
-  classification are now separate helpers, and the differential precomputes
-  its declaration sets and operation sequences so it nests two loops instead
-  of four. `cs check` on the file reports 10.00 and the six bridge tests pass.
+  classification are now separate helpers, and the differential precomputes its
+  declaration sets and operation sequences so it nests two loops instead of
+  four. `cs check` on the file reports 10.00 and the six bridge tests pass.
+- [x] 2026-11-29: Both follow-up assessments returned against `0ce21625` and
+  named genuine plan gaps. Repaired them as follows.
+  - **Readiness and activation (C3/C4).** `ExtensionManager::activate` now
+    refuses while the setup snapshot is not ready, naming blockers by
+    declaration. The public setup `ready` (GET and submit, including
+    rejections) is now `ExtensionManager::setup_readiness`, which checks
+    endpoints always, treats an auth section as token-authoritative, and
+    includes the auth requirement. An endpoint-only setup edit no longer calls
+    `auth()`, so it cannot start reauthentication; only a credential change
+    purges the grant and restarts the flow. `channel_readiness.rs` lost its
+    duplicate declaration logic: tool and channel listing states now come from
+    `SetupSnapshot`, so an unreadable optional secret blocks readiness instead
+    of being skipped.
+  - **Removal retry (C3).** Endpoint-binding cleanup now runs before file
+    deletion in both removal paths, so a cleanup failure leaves the extension
+    identifiable and a retry succeeds. Regression test
+    `a_failed_binding_cleanup_leaves_removal_retryable` uses a cleanup that
+    fails once.
+  - **Endpoint classification (C2).** Reject `2001:2::/48` and
+    `100:0:0:1::/64`, plus ORCHID `2001:10::/28` / `2001:20::/28`,
+    documentation `3fff::/20`, and SRv6 `5f00::/16`, with regression cases.
+  - **Clients (C4/M3).** Solid renders credentials as `type="password"` bound
+    to `setupValues`, so a successful save clears the DOM input; the outcome
+    message is cleared only when a different extension is opened, not by the
+    post-save status refetch. The legacy transport-error path now reloads the
+    authoritative status and reports the outcome as unknown. A new frontend
+    test covers masking, clearing, and message persistence.
+  - **Bridge (A1).** The truth table is now the whole finite tag product
+    (`bridge_truth_table.rs`, 5 relations × 2 optionalities × 6 operation tags
+    = 60 cells) compared with a C1/C3 decision table. The differential compares
+    full effect identities (kind plus destination), includes the empty
+    submission, and its alphabet reaches wrong-kind, undeclared, blank, and
+    insecure inputs; the reference now looks declarations up by name so
+    `wrong_field_kind` is reachable, and validates structure over the whole
+    batch before values. The drift record maps `service.rs`, `setup_schema.rs`,
+    and `channel_readiness.rs`, and P3 is mapped to `setup_readiness` plus
+    `auth_section_state`, not to the auth-less snapshot.
+  - **Disposable production mutations (A1).** Misrouting endpoint-set to a
+    secret effect in `policy.rs` made
+    `every_tag_combination_matches_the_production_planner`,
+    `the_production_planner_agrees_with_the_reference`, and the drift check
+    fail; restoring the file returned all six bridge tests to green. Removing
+    the user component from `encode_associated_data` in `service.rs` made
+    `a_transplanted_record_is_corrupt` fail; restoring returned all 89 setup
+    tests to green. The tree contains no mutation.
+  - **Response coverage (verification plan).** `setup_snapshots.rs` adds
+    `insta` snapshots for GET ready/blocked, submit success/partial/rejected,
+    request `Debug` redaction, and the auth-completed and extension-status SSE
+    variants, each paired with explicit sentinel assertions.
+  - **Behaviour coverage (A3).** The feature gains a lost-acknowledgement
+    scenario (the store commits, then returns an error) and a
+    prior-committed-field scenario; the existing refused-write scenario is
+    renamed accordingly.
 
 ## Surprises & discoveries
 
 The supported legacy UI is still live; updating only Solid would break setup.
-The current Solid setup text input also needs correct secret/password typing.
+The Solid setup input was `type="text"` and uncontrolled until the follow-up
+review; both clients now mask credentials and clear submitted values.
 `save_setup_secrets` can purge OAuth tokens after activation, so endpoint-only
 updates cannot reuse that flow unchanged. Existing secret encryption has no
 associated-data scope binding. `make all` includes spelling beyond the three
@@ -924,6 +978,25 @@ independently of the candidate diff; confirm which suite the launcher selects
 before treating such a finding as newly introduced.
 
 ## Decision log
+
+2026-11-29: Public setup readiness is `SetupSnapshot` plus the existing auth
+requirement, expressed once as `ExtensionManager::setup_readiness`, rather than
+`SetupSnapshot::ready` alone. C4 requires the existing authentication
+requirements to participate in readiness, and the auth-less snapshot could not
+express that. Endpoint blockers always apply, so a valid token cannot bypass a
+missing endpoint. Activation stays a separate gate because a tool that has just
+had a credential written must be able to activate before its OAuth flow starts.
+
+2026-11-29: `activate()` refuses while the setup snapshot is not ready. The
+plan requires readiness before activation ("after clear, recompute readiness
+before activation"), and the live tool and channel adapters had no readiness
+input. The refusal names blockers by declaration, never by value.
+
+2026-11-29: Removal cleans endpoint bindings before deleting extension files.
+The reverse order made a cleanup failure unrecoverable: the retry could no
+longer determine the extension's kind, because `determine_installed_kind` keys
+off the `.wasm` file. C3 requires removal failure to be reported and retried
+explicitly, which needs a retry that can still find the extension.
 
 2026-11-18: Allocate PostgreSQL `V19__endpoint_bindings.sql` and libSQL
 incremental version 19 for the binding table. The schema is

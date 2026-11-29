@@ -9,7 +9,7 @@ use crate::extensions::setup::{
     BindingScope, CredentialName, EndpointName, EndpointState, EndpointStatus, FieldKey,
     SetupField, SetupOperation, normalize_channel_setup, normalize_tool_setup,
 };
-use crate::extensions::{ExtensionError, ExtensionKind};
+use crate::extensions::{ExtensionError, ExtensionKind, ToolAuthState};
 use crate::tools::wasm::CapabilitiesFile;
 
 use super::ExtensionManager;
@@ -144,6 +144,23 @@ impl SetupSnapshot {
         self.blockers().is_empty()
     }
 
+    /// Whether every endpoint declaration is satisfied.
+    ///
+    /// Authentication never relaxes an endpoint requirement, so callers that
+    /// treat a token as authoritative for credentials still consult this.
+    pub fn endpoints_ready(&self) -> bool {
+        self.blockers()
+            .iter()
+            .all(|blocker| !matches!(blocker.field(), FieldKey::Endpoint(_)))
+    }
+
+    /// Whether every credential declaration is satisfied.
+    pub fn secrets_ready(&self) -> bool {
+        self.blockers()
+            .iter()
+            .all(|blocker| !matches!(blocker.field(), FieldKey::Secret(_)))
+    }
+
     /// Every declaration that currently blocks readiness.
     pub fn blockers(&self) -> Vec<SetupBlocker> {
         let mut blockers = Vec::new();
@@ -204,6 +221,41 @@ impl ExtensionManager {
             secrets,
             endpoints,
         })
+    }
+
+    /// Combined readiness: declarations satisfied and auth requirements met.
+    ///
+    /// Endpoint declarations are always checked, including for tools with an
+    /// auth section. A tool or channel with no auth configuration has no
+    /// authentication requirement; one with an auth section needs a usable
+    /// token. This is the public readiness result; activation is gated
+    /// separately so an OAuth flow can start after a submission.
+    pub async fn setup_readiness(&self, name: &str) -> Result<bool, ExtensionError> {
+        let snapshot = self.setup_snapshot(name).await?;
+        if !snapshot.endpoints_ready() {
+            return Ok(false);
+        }
+        let kind = self.determine_installed_kind(name).await?;
+        Ok(match kind {
+            ExtensionKind::WasmTool => self.tool_credentials_ready(name, &snapshot).await,
+            ExtensionKind::WasmChannel => snapshot.secrets_ready(),
+            _ => true,
+        })
+    }
+
+    /// Whether a tool's credential requirement is met.
+    ///
+    /// An auth section is token-authoritative: the access token decides, and
+    /// intermediate client credentials do not newly block it. Without one,
+    /// every required declared secret must be stored.
+    async fn tool_credentials_ready(&self, name: &str, snapshot: &SetupSnapshot) -> bool {
+        match self.load_tool_capabilities(name).await {
+            Some(cap_file) => match &cap_file.auth {
+                Some(auth) => auth_satisfied(self.auth_section_state(auth).await),
+                None => snapshot.secrets_ready(),
+            },
+            None => snapshot.secrets_ready(),
+        }
     }
 
     /// Build the setup snapshot and then plan the operations against it.
@@ -298,6 +350,14 @@ impl ExtensionManager {
             .await
             .map_err(|e| ExtensionError::Other(e.to_string()))
     }
+}
+
+/// Whether an auth state satisfies readiness.
+///
+/// `NoAuth` means the extension declares no authentication requirement, so it
+/// is satisfied. `NeedsAuth` and `NeedsSetup` are not.
+fn auth_satisfied(state: ToolAuthState) -> bool {
+    matches!(state, ToolAuthState::Ready | ToolAuthState::NoAuth)
 }
 
 /// Drop declarations for OAuth client fields the host supplies itself.

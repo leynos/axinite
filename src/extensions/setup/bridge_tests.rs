@@ -2,18 +2,13 @@
 //!
 //! `verus/endpoint_setup.rs` is a *model* proof: it reasons about abstract
 //! keys and opaque payloads. The plan requires that model to be tied to the
-//! production planner by three things, all exercised here:
+//! production planner by an exhaustive finite tag truth table
+//! (`bridge_truth_table`), generated differential tests
+//! (`bridge_differential_tests`), and a source-drift record that must be
+//! reviewed and updated whenever a mapped file changes.
 //!
-//! - an exhaustive finite tag truth table over declaration kind, operation
-//!   kind, key membership, and optionality;
-//! - a differential test against an independently written reference planner,
-//!   over every sequence of up to two operations from a fixed alphabet;
-//! - a source-drift record that must be reviewed and updated whenever a mapped
-//!   file changes.
-//!
-//! Mutation controls at the end show the differential and the scope checks can
-//! actually fail: a misrouting planner and an encoder that drops the scope
-//! component are both detected.
+//! This module owns the drift record and the fixture builders the other two
+//! use.
 
 use sha2::{Digest, Sha256};
 
@@ -21,16 +16,22 @@ use super::model::{
     CredentialName, EndpointField, EndpointKind, EndpointName, SecretField, SetupField,
     SetupOperation,
 };
-use super::policy::{PlannedEffect, plan_setup};
+use super::policy::PlannedEffect;
 
 /// The reviewed mapping record. Editing a mapped file without editing this
 /// record fails the drift test.
 const BRIDGE_RECORD: &str = "verus/bridge/endpoint_setup.bridge.json";
 
-/// Production files the model's P1 obligations are mapped to.
+/// Production files the model's P1–P3 obligations are mapped to.
+///
+/// P1 is the planner and model. P2 is the binding service's replace/clear.
+/// P3 is the manager's snapshot and combined readiness path.
 const MAPPED_FILES: &[&str] = &[
     "src/extensions/setup/policy.rs",
     "src/extensions/setup/model.rs",
+    "src/extensions/setup/service.rs",
+    "src/extensions/manager/setup_schema.rs",
+    "src/extensions/manager/channel_readiness.rs",
     "verus/endpoint_setup.rs",
 ];
 
@@ -90,9 +91,13 @@ pub(super) fn endpoint_field(name: &str, kind: &str, optional: bool) -> SetupFie
 }
 
 pub(super) fn secret_op(name: &str) -> SetupOperation {
+    secret_op_with(name, "value")
+}
+
+pub(super) fn secret_op_with(name: &str, value: &str) -> SetupOperation {
     SetupOperation::Secret {
         name: CredentialName::parse(name).expect("valid credential"),
-        value: "value".to_string(),
+        value: value.to_string(),
     }
 }
 
@@ -109,7 +114,7 @@ pub(super) fn endpoint_clear(name: &str) -> SetupOperation {
     }
 }
 
-/// The kind an effect targets, for order-insensitive comparison.
+/// The kind an effect produces, independent of its destination.
 pub(super) fn effect_kind(effect: &PlannedEffect) -> &'static str {
     match effect {
         PlannedEffect::WriteSecret { .. } => "secret-set",
@@ -119,118 +124,18 @@ pub(super) fn effect_kind(effect: &PlannedEffect) -> &'static str {
     }
 }
 
-/// One row of the exhaustive tag truth table.
-pub(super) struct TruthRow {
-    pub(super) declarations: Vec<SetupField>,
-    pub(super) operation: SetupOperation,
-    pub(super) expected: Result<&'static str, &'static str>,
-}
-
-/// The finite tag domain: declaration kind × operation kind × declared key ×
-/// optionality × URL validity.
-fn truth_rows() -> Vec<TruthRow> {
-    let secret_decl = vec![secret_field("token", false)];
-    let endpoint_decl = vec![endpoint_field("calendar", "caldav", false)];
-    let optional_endpoint_decl = vec![endpoint_field("calendar", "caldav", true)];
-    let both = vec![
-        secret_field("token", false),
-        endpoint_field("calendar", "caldav", false),
-    ];
-
-    vec![
-        TruthRow {
-            declarations: secret_decl.clone(),
-            operation: secret_op("token"),
-            expected: Ok("secret-set"),
-        },
-        // The same key declared as the other kind is a kind mismatch, not an
-        // undeclared field; a key absent from the manifest is the latter.
-        TruthRow {
-            declarations: vec![secret_field("calendar", false)],
-            operation: endpoint_set("calendar", "https://mail.example.com/"),
-            expected: Err("wrong_field_kind"),
-        },
-        TruthRow {
-            declarations: vec![endpoint_field("calendar", "caldav", false)],
-            operation: secret_op("calendar"),
-            expected: Err("wrong_field_kind"),
-        },
-        TruthRow {
-            declarations: secret_decl.clone(),
-            operation: endpoint_set("other", "https://mail.example.com/"),
-            expected: Err("undeclared_field"),
-        },
-        TruthRow {
-            declarations: secret_decl,
-            operation: endpoint_clear("calendar"),
-            expected: Err("undeclared_field"),
-        },
-        TruthRow {
-            declarations: endpoint_decl.clone(),
-            operation: endpoint_set("calendar", "https://mail.example.com/"),
-            expected: Ok("endpoint-set"),
-        },
-        TruthRow {
-            declarations: endpoint_decl.clone(),
-            operation: endpoint_set("calendar", "http://insecure.example.com/"),
-            expected: Err("endpoint_insecure_scheme"),
-        },
-        TruthRow {
-            declarations: endpoint_decl,
-            operation: endpoint_clear("calendar"),
-            expected: Ok("endpoint-clear"),
-        },
-        TruthRow {
-            declarations: optional_endpoint_decl,
-            operation: endpoint_clear("calendar"),
-            expected: Ok("endpoint-clear"),
-        },
-        TruthRow {
-            declarations: both,
-            operation: secret_op("token"),
-            expected: Ok("secret-set"),
-        },
-        TruthRow {
-            declarations: vec![],
-            operation: secret_op("token"),
-            expected: Err("undeclared_field"),
-        },
-    ]
-}
-
-/// Compare one row's production result with the table's expectation.
-fn assert_row(index: usize, row: TruthRow) {
-    let result = plan_setup(&row.declarations, vec![row.operation]);
-    match (result, row.expected) {
-        (Ok(plan), Ok(expected_kind)) => {
-            assert_eq!(plan.effects().len(), 1, "row {index} produced one effect");
-            assert_eq!(
-                effect_kind(&plan.effects()[0]),
-                expected_kind,
-                "row {index} effect kind"
-            );
+/// The effect kind plus the exact destination it addresses.
+///
+/// The differential compares this, not just the kind, so a planner that
+/// writes the right kind to the wrong field is caught.
+pub(super) fn effect_identity(effect: &PlannedEffect) -> String {
+    let kind = effect_kind(effect);
+    match effect {
+        PlannedEffect::WriteSecret { name, .. } | PlannedEffect::KeepSecret { name } => {
+            format!("{kind}:{}", name.as_str())
         }
-        (Err(error), Err(expected_category)) => assert_eq!(
-            error.category(),
-            expected_category,
-            "row {index} rejection category"
-        ),
-        (Ok(plan), Err(category)) => panic!(
-            "row {index} was accepted ({:?}) but the table expects {category}",
-            plan.effects().iter().map(effect_kind).collect::<Vec<_>>()
-        ),
-        (Err(error), Ok(kind)) => {
-            panic!(
-                "row {index} was rejected ({:?}) but the table expects {kind}",
-                error
-            )
+        PlannedEffect::ReplaceEndpoint { name, .. } | PlannedEffect::ClearEndpoint { name } => {
+            format!("{kind}:{}", name.as_str())
         }
-    }
-}
-
-#[test]
-fn the_tag_truth_table_matches_the_production_planner() {
-    for (index, row) in truth_rows().into_iter().enumerate() {
-        assert_row(index, row);
     }
 }

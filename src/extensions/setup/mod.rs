@@ -34,6 +34,8 @@ mod bridge_differential_tests;
 #[cfg(test)]
 mod bridge_tests;
 #[cfg(test)]
+mod bridge_truth_table;
+#[cfg(test)]
 mod endpoint_tests;
 #[cfg(test)]
 mod planning_tests;

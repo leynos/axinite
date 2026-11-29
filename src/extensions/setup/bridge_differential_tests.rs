@@ -1,15 +1,19 @@
-//! Differential and mutation-control tests for the planner bridge.
+//! Differential tests for the planner bridge.
 //!
-//! Companion to `bridge_tests`, which owns the source-drift record and the
-//! finite tag truth table. This module compares the production planner with an
-//! independently written reference over every sequence of up to two
-//! operations, and shows that deliberate mutations are detectable.
+//! Companion to `bridge_tests` (source-drift record) and `bridge_truth_table`
+//! (exhaustive single-operation tag product). This module compares the
+//! production planner with an independently written reference over every
+//! sequence of up to two operations from a fixed alphabet that includes blank
+//! secrets, invalid URLs, undeclared names, and wrong-kind submissions. It
+//! compares the full effect identity — kind plus destination — not just the
+//! effect kind, and it includes the empty submission.
 
 use super::bridge_tests::{
-    TruthRow, effect_kind, endpoint_clear, endpoint_field, endpoint_set, secret_field, secret_op,
+    effect_identity, endpoint_clear, endpoint_field, endpoint_set, secret_field, secret_op,
+    secret_op_with,
 };
 use super::error::SetupError;
-use super::model::{EndpointKind, EndpointName, MAX_SETUP_FIELDS, SetupField, SetupOperation};
+use super::model::{MAX_SETUP_FIELDS, SetupField, SetupOperation};
 use super::policy::{SetupPlan, plan_setup};
 
 /// An independently written reference planner.
@@ -20,23 +24,52 @@ use super::policy::{SetupPlan, plan_setup};
 fn reference_plan(
     declarations: &[SetupField],
     operations: &[SetupOperation],
-) -> Result<Vec<&'static str>, &'static str> {
+) -> Result<Vec<String>, &'static str> {
     if operations.len() > MAX_SETUP_FIELDS {
         return Err("too_many_operations");
     }
+    // Structural validation covers the whole batch before any value is
+    // examined: a later undeclared key rejects the plan ahead of an earlier
+    // invalid URL, which is the order C1 requires ("validate the complete
+    // submission before effects").
     let mut seen: Vec<String> = Vec::new();
-    let mut effects = Vec::new();
     for operation in operations {
-        let key = operation_key(operation);
-        if seen.contains(&key) {
-            return Err("duplicate_operation");
-        }
-        seen.push(key);
-
-        let declared = declared_for(declarations, operation);
-        effects.push(reference_effect(declared, operation)?);
+        check_structure(declarations, operation, &mut seen)?;
     }
-    Ok(effects)
+    operations
+        .iter()
+        .map(|operation| reference_effect(declared_for(declarations, operation), operation))
+        .collect()
+}
+
+/// Reject a duplicate, undeclared, or wrong-kind operation.
+fn check_structure(
+    declarations: &[SetupField],
+    operation: &SetupOperation,
+    seen: &mut Vec<String>,
+) -> Result<(), &'static str> {
+    let key = operation_key(operation);
+    if seen.contains(&key) {
+        return Err("duplicate_operation");
+    }
+    seen.push(key);
+    match declared_for(declarations, operation) {
+        None => Err("undeclared_field"),
+        Some(field) if !kinds_match(field, operation) => Err("wrong_field_kind"),
+        Some(_) => Ok(()),
+    }
+}
+
+/// Whether the declaration has the kind the operation submits.
+fn kinds_match(field: &SetupField, operation: &SetupOperation) -> bool {
+    matches!(
+        (field, operation),
+        (SetupField::Secret(_), SetupOperation::Secret { .. })
+            | (
+                SetupField::Endpoint(_),
+                SetupOperation::EndpointSet { .. } | SetupOperation::EndpointClear { .. }
+            )
+    )
 }
 
 /// The identity a duplicate check compares: the field kind and its name.
@@ -50,26 +83,35 @@ fn operation_key(operation: &SetupOperation) -> String {
     format!("{kind}:{name}")
 }
 
-/// The declaration an operation names, if the manifest declares that key as
-/// the same kind of field.
+/// The name an operation addresses, regardless of its kind.
+fn operation_name(operation: &SetupOperation) -> &str {
+    match operation {
+        SetupOperation::Secret { name, .. } => name.as_str(),
+        SetupOperation::EndpointSet { name, .. } | SetupOperation::EndpointClear { name } => {
+            name.as_str()
+        }
+    }
+}
+
+/// The name a declaration addresses, regardless of its kind.
+fn declaration_name(field: &SetupField) -> &str {
+    match field {
+        SetupField::Secret(field) => field.name.as_str(),
+        SetupField::Endpoint(field) => field.name.as_str(),
+    }
+}
+
+/// The declaration matching the operation's name, whatever its kind.
+///
+/// Looking up by name alone is what lets the reference distinguish a
+/// wrong-kind submission from an undeclared one.
 fn declared_for<'a>(
     declarations: &'a [SetupField],
     operation: &SetupOperation,
 ) -> Option<&'a SetupField> {
     declarations
         .iter()
-        .find(|field| refers_to(field, operation))
-}
-
-fn refers_to(field: &SetupField, operation: &SetupOperation) -> bool {
-    match (field, operation) {
-        (SetupField::Secret(field), SetupOperation::Secret { name, .. }) => field.name == *name,
-        (SetupField::Endpoint(field), SetupOperation::EndpointSet { name, .. })
-        | (SetupField::Endpoint(field), SetupOperation::EndpointClear { name }) => {
-            field.name == *name
-        }
-        _ => false,
-    }
+        .find(|field| declaration_name(field) == operation_name(operation))
 }
 
 /// The effect one operation produces for its declaration, or the category
@@ -77,16 +119,17 @@ fn refers_to(field: &SetupField, operation: &SetupOperation) -> bool {
 fn reference_effect(
     declared: Option<&SetupField>,
     operation: &SetupOperation,
-) -> Result<&'static str, &'static str> {
+) -> Result<String, &'static str> {
+    let name = operation_name(operation);
     match (declared, operation) {
         (Some(SetupField::Secret(_)), SetupOperation::Secret { value, .. }) => {
-            Ok(secret_effect(value))
+            Ok(format!("{}:{name}", secret_effect(value)))
         }
         (Some(SetupField::Endpoint(_)), SetupOperation::EndpointSet { url, .. }) => {
-            endpoint_effect(url)
+            endpoint_effect(url).map(|kind| format!("{kind}:{name}"))
         }
         (Some(SetupField::Endpoint(_)), SetupOperation::EndpointClear { .. }) => {
-            Ok("endpoint-clear")
+            Ok(format!("endpoint-clear:{name}"))
         }
         (None, _) => Err("undeclared_field"),
         (Some(_), _) => Err("wrong_field_kind"),
@@ -113,44 +156,65 @@ fn endpoint_effect(url: &str) -> Result<&'static str, &'static str> {
 
 /// The fixed operation alphabet, re-buildable because `SetupOperation`
 /// deliberately does not implement `Clone` (it carries submitted values).
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 enum OpSpec {
+    SecretBlank,
     SecretToken,
-    EndpointSet,
-    EndpointClear,
+    SecretOther,
+    SetHttps,
+    SetInsecure,
+    SetBlank,
+    ClearCalendar,
+    ClearOther,
 }
 
 impl OpSpec {
     fn build(self) -> SetupOperation {
         match self {
+            Self::SecretBlank => secret_op_with("token", "   "),
             Self::SecretToken => secret_op("token"),
-            Self::EndpointSet => endpoint_set("calendar", "https://mail.example.com/"),
-            Self::EndpointClear => endpoint_clear("calendar"),
+            Self::SecretOther => secret_op("other"),
+            Self::SetHttps => endpoint_set("calendar", "https://mail.example.com/"),
+            Self::SetInsecure => endpoint_set("calendar", "http://insecure.example.com/"),
+            Self::SetBlank => endpoint_set("calendar", "   "),
+            Self::ClearCalendar => endpoint_clear("calendar"),
+            Self::ClearOther => endpoint_clear("other"),
         }
     }
 }
 
-const ALPHABET: [OpSpec; 3] = [
+const ALPHABET: [OpSpec; 8] = [
+    OpSpec::SecretBlank,
     OpSpec::SecretToken,
-    OpSpec::EndpointSet,
-    OpSpec::EndpointClear,
+    OpSpec::SecretOther,
+    OpSpec::SetHttps,
+    OpSpec::SetInsecure,
+    OpSpec::SetBlank,
+    OpSpec::ClearCalendar,
+    OpSpec::ClearOther,
 ];
 
-/// The declaration sets the differential runs against: one field of each kind,
-/// both, and neither.
+/// Declaration sets chosen to reach every routing tag: both kinds, a name
+/// declared only as the other kind, an optional endpoint, and no declarations.
 fn declaration_sets() -> Vec<Vec<SetupField>> {
     vec![
-        vec![secret_field("token", false)],
-        vec![endpoint_field("calendar", "caldav", false)],
         vec![
             secret_field("token", false),
             endpoint_field("calendar", "caldav", false),
+        ],
+        vec![secret_field("calendar", false)],
+        vec![endpoint_field("token", "caldav", false)],
+        vec![
+            secret_field("token", false),
+            endpoint_field("calendar", "caldav", false),
+            endpoint_field("contacts", "carddav", true),
         ],
         vec![],
     ]
 }
 
-/// Every sequence of up to two operations from the alphabet.
+/// Every sequence of up to two operations from the alphabet, including the
+/// empty sequence.
 fn operation_sequences() -> Vec<Vec<OpSpec>> {
     let mut sequences = vec![Vec::new()];
     sequences.extend(ALPHABET.iter().map(|spec| vec![*spec]));
@@ -181,11 +245,11 @@ fn check_agreement(
     declarations: &[SetupField],
     described: &str,
     production: Result<SetupPlan, SetupError>,
-    reference: Result<Vec<&'static str>, &'static str>,
+    reference: Result<Vec<String>, &'static str>,
 ) {
     match (production, reference) {
         (Ok(plan), Ok(expected)) => {
-            let actual: Vec<&str> = plan.effects().iter().map(effect_kind).collect();
+            let actual: Vec<String> = plan.effects().iter().map(effect_identity).collect();
             assert_eq!(actual, expected, "decls {declarations:?} ops {described}");
         }
         (Err(error), Err(category)) => assert_eq!(
@@ -202,8 +266,8 @@ fn check_agreement(
     }
 }
 
-/// Every sequence of up to two operations from a three-operation alphabet,
-/// against four declaration sets.
+/// Every sequence of up to two operations from an eight-operation alphabet,
+/// against five declaration sets.
 #[test]
 fn the_production_planner_agrees_with_the_reference() {
     let declaration_sets = declaration_sets();
@@ -215,32 +279,21 @@ fn the_production_planner_agrees_with_the_reference() {
     }
 }
 
-/// Mutation control: a planner that misroutes the endpoint case must be
-/// rejected by the truth table.
+/// Comparison sensitivity: a plan that routes an endpoint effect to the
+/// secret destination must not match the reference.
+///
+/// The production-code mutation itself is exercised as a disposable patch and
+/// recorded in the ExecPlan; this keeps the comparison's sensitivity under
+/// test in CI.
 #[test]
-fn a_misrouting_planner_is_detected() {
-    fn misrouting(effect: &str) -> &str {
-        if effect == "endpoint-set" {
-            "secret-set"
-        } else {
-            effect
-        }
-    }
-
-    let row = TruthRow {
-        declarations: vec![endpoint_field("calendar", "caldav", false)],
-        operation: endpoint_set("calendar", "https://mail.example.com/"),
-        expected: Ok("endpoint-set"),
-    };
-    let plan = plan_setup(&row.declarations, vec![row.operation]).expect("accepted");
-    let mutated = misrouting(effect_kind(&plan.effects()[0]));
+fn the_comparison_detects_a_misrouted_destination() {
+    let declarations = vec![endpoint_field("calendar", "caldav", false)];
+    let operations = vec![endpoint_set("calendar", "https://mail.example.com/")];
+    let reference = reference_plan(&declarations, &operations).expect("accepted");
+    let misrouted = vec!["secret-set:calendar".to_string()];
     assert_ne!(
-        mutated,
-        match row.expected {
-            Ok(expected) => expected,
-            Err(_) => unreachable!("row is accepted"),
-        },
-        "the mutation must disagree with the table, or the table cannot fail"
+        misrouted, reference,
+        "a misrouted endpoint must disagree with the reference"
     );
 }
 
@@ -260,8 +313,8 @@ fn an_encoder_without_scope_is_detected_as_non_injective() {
     }
 
     let identity = BindingIdentity {
-        name: EndpointName::parse("calendar").expect("valid"),
-        kind: EndpointKind::parse("caldav").expect("valid"),
+        name: crate::extensions::setup::EndpointName::parse("calendar").expect("valid"),
+        kind: crate::extensions::setup::EndpointKind::parse("caldav").expect("valid"),
         envelope_version: 1,
         policy_version: 1,
     };

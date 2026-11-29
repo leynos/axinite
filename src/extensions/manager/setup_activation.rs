@@ -77,11 +77,21 @@ impl ExtensionManager {
     ) -> (String, bool, Option<String>) {
         match self.wasm_tool_activation.activate_wasm_tool(name).await {
             Ok(result) => {
-                // Only a credential change invalidates an OAuth grant; an
-                // endpoint-only edit keeps the existing token.
-                if wrote_secret {
-                    self.purge_tool_oauth_tokens(name).await;
+                // Only a credential change invalidates an OAuth grant. An
+                // endpoint-only edit neither purges the token nor starts a
+                // new OAuth flow; a missing token is left for the explicit
+                // authenticate action.
+                if !wrote_secret {
+                    return (
+                        format!(
+                            "Configuration saved and tool '{}' activated. {}",
+                            name, result.message
+                        ),
+                        true,
+                        None,
+                    );
                 }
+                self.purge_tool_oauth_tokens(name).await;
                 let auth_url = match self.auth(name, None).await {
                     Ok(auth_result) => auth_result.auth_url().map(String::from),
                     Err(_) => None,
@@ -112,7 +122,7 @@ impl ExtensionManager {
 }
 
 /// Message naming every blocker by declaration, never by value.
-fn incomplete_message(name: &str, snapshot: &SetupSnapshot) -> String {
+pub(super) fn incomplete_message(name: &str, snapshot: &SetupSnapshot) -> String {
     let blockers: Vec<String> = snapshot
         .blockers()
         .iter()

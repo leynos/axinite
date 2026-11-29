@@ -42,12 +42,20 @@ pub async fn extensions_setup_handler(
         .map(|e| e.kind.to_string())
         .unwrap_or_default();
 
+    // Readiness includes the existing authentication requirements, so a tool
+    // with a pending OAuth grant is not reported ready just because its
+    // declared fields are stored.
+    let ready = ext_mgr
+        .setup_readiness(&name)
+        .await
+        .map_err(|e| internal_error("Failed to read extension readiness", e))?;
+
     Ok(Json(ExtensionSetupResponse {
         name,
         kind,
         secrets: secret_fields(&snapshot),
         endpoints: endpoint_fields(&snapshot),
-        ready: snapshot.ready(),
+        ready,
         blockers: blocker_fields(&snapshot),
     }))
 }
@@ -84,13 +92,17 @@ pub async fn extensions_setup_submit_handler(
             } else {
                 broadcast(&state, &name, false, application.message());
             }
+            // Recompute readiness from the stores, including auth, rather
+            // than trusting the post-write snapshot alone.
+            let ready = application.readiness_known()
+                && ext_mgr.setup_readiness(&name).await.unwrap_or(false);
             Ok(Json(ExtensionSetupSubmitResponse {
                 success: succeeded,
                 message: application.message().to_string(),
                 activated: application.activated(),
                 auth_url: application.auth_url().map(String::from),
                 category: None,
-                ready: application.readiness_known() && application.snapshot().ready(),
+                ready,
                 outcomes: application
                     .outcomes()
                     .iter()
@@ -181,7 +193,7 @@ async fn rejection(
     };
     let (ready, endpoints, blockers) = match ext_mgr.setup_snapshot(name).await {
         Ok(snapshot) => (
-            snapshot.ready(),
+            ext_mgr.setup_readiness(name).await.unwrap_or(false),
             endpoint_fields(&snapshot),
             blocker_fields(&snapshot),
         ),

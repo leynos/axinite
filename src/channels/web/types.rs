@@ -22,4 +22,6 @@ pub use settings::*;
 pub use setup::*;
 
 #[cfg(test)]
+mod setup_snapshots;
+#[cfg(test)]
 mod tests;

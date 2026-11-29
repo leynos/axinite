@@ -25,23 +25,33 @@ not evidence that unmapped Rust behaves as modelled.
 
 ### `endpoint_setup.rs` — typed setup planning
 
-| Model item                  | Production counterpart                                         | Relationship                                                                                                                                                                                            |
-| --------------------------- | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Decl`                      | `extensions::setup::model::SetupField`                         | Key is the field key (`CredentialName` or `EndpointName`); kind is `Secret`/`Endpoint`; `required` is `!is_optional()`.                                                                                 |
-| `Op`                        | `extensions::setup::model::SetupOperation`                     | `SecretSet` includes blank submissions; blank secret values are resolved to `KeepSecret` after planning. Payload atoms stand for submitted values.                                                      |
-| `Effect`                    | `extensions::setup::policy::PlannedEffect`                     | One effect per submitted operation, in submission order. `KeepSecret` is modelled as an `OpKind::SecretSet` that does not touch the endpoint store.                                                     |
-| `accepted` / `plan_checked` | `extensions::setup::policy::plan_setup`                        | Acceptance covers unique keys, declared keys, and matching kinds. Production additionally returns typed validation errors before producing effects, matching `plan_checked = None`.                     |
-| `plan`                      | `plan_setup` effect vector                                     | Index `i` of the plan is the resolution of operation `i`; production appends in the same order.                                                                                                         |
-| `apply`                     | `EndpointBindingService` per-effect application                | Only endpoint effects change the scoped endpoint store. Secret writes go to a separate store, modelled as untouched by `apply`.                                                                         |
-| `targets`                   | Scoped binding keys `(user_id, extension_name, endpoint_name)` | The model abstracts the host scope into the key `nat`; the service fixes scope outside the payload and never accepts it from submitted values.                                                          |
-| `FieldState` / `Avail`      | `EndpointBindingService` status plus credential availability   | `Missing` = no row recorded; `Present` = authenticated record whose kind and policy version match the declaration; `Invalid` = stale policy or kind mismatch; `Error` = read or authentication failure. |
-| `ready`                     | `ExtensionManager` aggregate readiness                         | Authentication requirements are folded in as `auth_ok`; every declared field must satisfy `field_status_ok`, including optional fields with errors.                                                     |
-| `public_summary`            | Web/API setup response projection                              | Identifiers, kind, optionality, and status only; payload atoms never appear.                                                                                                                            |
+| Model item                  | Production counterpart                                                                          | Relationship                                                                                                                                                                                                                     |
+| --------------------------- | ----------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Decl`                      | `extensions::setup::model::SetupField`                                                          | Key is the field key (`CredentialName` or `EndpointName`); kind is `Secret`/`Endpoint`; `required` is `!is_optional()`.                                                                                                          |
+| `Op`                        | `extensions::setup::model::SetupOperation`                                                      | `SecretSet` includes blank submissions; blank secret values are resolved to `KeepSecret` after planning. Payload atoms stand for submitted values.                                                                               |
+| `Effect`                    | `extensions::setup::policy::PlannedEffect`                                                      | One effect per submitted operation, in submission order. `KeepSecret` is modelled as an `OpKind::SecretSet` that does not touch the endpoint store.                                                                              |
+| `accepted` / `plan_checked` | `extensions::setup::policy::plan_setup`                                                         | Acceptance covers unique keys, declared keys, and matching kinds. Production additionally returns typed validation errors before producing effects, matching `plan_checked = None`.                                              |
+| `plan`                      | `plan_setup` effect vector                                                                      | Index `i` of the plan is the resolution of operation `i`; production appends in the same order.                                                                                                                                  |
+| `apply`                     | `EndpointBindingService` per-effect application                                                 | Only endpoint effects change the scoped endpoint store. Secret writes go to a separate store, modelled as untouched by `apply`.                                                                                                  |
+| `targets`                   | Scoped binding keys `(user_id, extension_name, endpoint_name)`                                  | The model abstracts the host scope into the key `nat`; the service fixes scope outside the payload and never accepts it from submitted values.                                                                                   |
+| `FieldState` / `Avail`      | `EndpointBindingService` status plus credential availability                                    | `Missing` = no row recorded; `Present` = authenticated record whose kind and policy version match the declaration; `Invalid` = stale policy or kind mismatch; `Error` = read or authentication failure.                          |
+| `ready`                     | `ExtensionManager::setup_readiness` plus `check_tool_auth_status` / `check_channel_auth_status` | Authentication requirements are folded in as `auth_ok`; every declared field must satisfy `field_status_ok`, including optional fields with errors. Endpoints are always checked, and a token never bypasses a missing endpoint. |
+| `public_summary`            | Web/API setup response projection                                                               | Identifiers, kind, optionality, and status only; payload atoms never appear.                                                                                                                                                     |
 
 The proof deliberately abstracts the two stores into one endpoint map plus an
 opaque credential payload, so P2 scope preservation speaks about the endpoint
 store only. Credential writes are covered by P1 partition conservation (they
 appear exactly once in the plan) and by the service contract tests.
+
+The bridge is checked by three separate tests. `bridge_truth_table` walks the
+whole finite tag product (declaration relation × optionality × operation tag)
+and compares every cell with a decision table written from C1/C3.
+`bridge_differential_tests` compares full effect identities — kind plus
+destination — against an independently written reference over every sequence of
+up to two operations from an alphabet that includes the empty submission, blank
+secrets, invalid URLs, undeclared names, and wrong-kind operations.
+`bridge_tests` fails when any mapped file changes without the reviewed record
+being updated.
 
 ## Obligations
 
