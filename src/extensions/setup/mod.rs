@@ -26,6 +26,8 @@ pub mod service;
 #[cfg(test)]
 pub(crate) mod binding_contract;
 #[cfg(test)]
+mod binding_contract_damage;
+#[cfg(test)]
 pub(crate) mod binding_test_support;
 #[cfg(test)]
 mod endpoint_tests;

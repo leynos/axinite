@@ -10,16 +10,14 @@ use std::sync::Arc;
 use super::binding::{
     BindingRecord, BindingScope, EndpointBindingRepository, MAX_BINDING_BATCH, StoredBinding,
 };
-use super::binding_test_support::{
-    configure, contains, endpoint, scope, state, status_of, test_crypto, test_crypto_with, url,
-};
+use super::binding_test_support::{configure, contains, endpoint, scope, status_of, test_crypto};
 use super::model::{
     ENDPOINT_ENVELOPE_VERSION, EndpointKind, EndpointName, SetupField, SetupOperation,
 };
 use super::policy::plan_setup;
 use super::service::{EndpointBindingService, EndpointState};
 
-const SENTINEL: &str = "https://sentinel.example.com/private-path";
+pub(super) const SENTINEL: &str = "https://sentinel.example.com/private-path";
 
 /// Run the full A2 contract with a factory that reopens the same database.
 ///
@@ -52,7 +50,7 @@ where
         calendar: &calendar,
         make_repository: &make_repository,
     };
-    scenario_reports_damage(&repository, &damage).await;
+    super::binding_contract_damage::scenario_reports_damage(&repository, &damage).await;
     scenario_versions_are_stale(&repository, &reloaded, &owner, &calendar).await;
     scenario_transplant_fails(&repository, &reloaded, &owner, &scopes.thief).await;
     scenario_uninstall_cleanup(&service, &scopes).await;
@@ -153,56 +151,6 @@ async fn scenario_replaces_and_clears(
         EndpointState::Missing
     );
     assert!(!reloaded.clear(owner, calendar).await.expect("reclear"));
-}
-
-/// Corruption, a wrong key, and a changed kind are reported, not hidden.
-async fn scenario_reports_damage<F>(
-    repository: &Arc<dyn EndpointBindingRepository>,
-    inputs: &DamageInputs<'_, F>,
-) where
-    F: Fn() -> Arc<dyn EndpointBindingRepository>,
-{
-    let reloaded = inputs.reloaded;
-    let owner = inputs.owner;
-    let calendar = inputs.calendar;
-    let make_repository = inputs.make_repository;
-    configure(reloaded, owner, "calendar", SENTINEL).await;
-    tamper(repository, owner, "calendar", |record| {
-        let last = record.encrypted_value.last_mut().expect("non-empty");
-        *last ^= 0x01;
-    })
-    .await;
-    assert_eq!(
-        status_of(reloaded, owner, "calendar").await,
-        EndpointState::Corrupt
-    );
-
-    let wrong_key =
-        EndpointBindingService::new(make_repository(), test_crypto_with(&"b".repeat(32)));
-    assert_eq!(
-        status_of(&wrong_key, owner, "calendar").await,
-        EndpointState::Corrupt
-    );
-
-    configure(reloaded, owner, "calendar", SENTINEL).await;
-    tamper(repository, owner, "calendar", |record| {
-        record.endpoint_kind = EndpointKind::parse("caldav").expect("valid kind");
-    })
-    .await;
-    let stale = status_of(reloaded, owner, "calendar").await;
-    assert!(stale.needs_attention());
-    assert!(!stale.is_configured());
-
-    assert!(reloaded.clear(owner, calendar).await.expect("clear"));
-    let upgraded = vec![endpoint("calendar", "caldav", false)];
-    let identity = endpoint_identity(&upgraded[0]);
-    reloaded
-        .replace(owner, &identity, &url(SENTINEL))
-        .await
-        .expect("replace after kind change");
-    let statuses = reloaded.statuses(owner, &upgraded).await.expect("status");
-    assert_eq!(state(&statuses, "calendar"), EndpointState::Configured);
-    assert!(reloaded.clear(owner, calendar).await.expect("clear"));
 }
 
 /// Unknown policy and envelope versions are stale rather than reinterpreted.
@@ -334,15 +282,15 @@ struct ContractScopes {
 }
 
 /// The state and dependencies the damage scenario needs.
-struct DamageInputs<'a, F> {
-    reloaded: &'a EndpointBindingService,
-    owner: &'a BindingScope,
-    calendar: &'a EndpointName,
-    make_repository: &'a F,
+pub(super) struct DamageInputs<'a, F> {
+    pub(super) reloaded: &'a EndpointBindingService,
+    pub(super) owner: &'a BindingScope,
+    pub(super) calendar: &'a EndpointName,
+    pub(super) make_repository: &'a F,
 }
 
 /// Build a `BindingIdentity` from a declared endpoint field.
-fn endpoint_identity(field: &SetupField) -> crate::extensions::setup::BindingIdentity {
+pub(super) fn endpoint_identity(field: &SetupField) -> crate::extensions::setup::BindingIdentity {
     let SetupField::Endpoint(endpoint) = field else {
         unreachable!("fixture is an endpoint")
     };
@@ -366,7 +314,7 @@ fn record_for(scope: &BindingScope, stored: &StoredBinding) -> BindingRecord {
     }
 }
 
-async fn tamper<F>(
+pub(super) async fn tamper<F>(
     repository: &Arc<dyn EndpointBindingRepository>,
     scope: &BindingScope,
     name: &str,

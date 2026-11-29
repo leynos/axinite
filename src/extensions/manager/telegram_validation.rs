@@ -2,23 +2,12 @@
 
 use crate::extensions::ExtensionError;
 
-/// For Telegram, validate a submitted bot token against the API before storing it.
+/// Check a Telegram bot token against the API; an empty token is accepted
+/// unchecked.
 ///
-/// This catches bad tokens immediately (both on first setup and reconfigure),
-/// before the channel activates and potentially shows as active with a bad token.
-pub(super) async fn validate_telegram_token_if_submitted(
-    name: &str,
-    secrets: &std::collections::HashMap<String, String>,
-) -> Result<(), ExtensionError> {
-    match secrets.get("telegram_bot_token") {
-        Some(token_value) if name == "telegram" => {
-            validate_telegram_bot_token(token_value.trim()).await
-        }
-        _ => Ok(()),
-    }
-}
-
-/// Check a Telegram bot token against the API; an empty token is accepted unchecked.
+/// The caller decides when this applies and passes the trimmed value, so a bad
+/// token is caught both on first setup and on reconfigure, before the channel
+/// activates and can show as active with a bad token.
 pub(super) async fn validate_telegram_bot_token(token: &str) -> Result<(), ExtensionError> {
     if token.is_empty() {
         return Ok(());
