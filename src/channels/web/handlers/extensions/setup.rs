@@ -95,10 +95,20 @@ pub async fn extensions_setup_submit_handler(
             // Recompute readiness from the stores, including auth, rather
             // than trusting the post-write snapshot alone.
             let ready = application.readiness_known()
-                && ext_mgr
+                && match ext_mgr
                     .setup_readiness_from(&name, application.snapshot())
                     .await
-                    .unwrap_or(false);
+                {
+                    Ok(ready) => ready,
+                    Err(error) => {
+                        tracing::warn!(
+                            extension = %name,
+                            error = %error,
+                            "Failed to recompute extension readiness after setup"
+                        );
+                        false
+                    }
+                };
             Ok(Json(ExtensionSetupSubmitResponse {
                 success: succeeded,
                 message: application.message().to_string(),
@@ -179,7 +189,9 @@ async fn rejection(
 ) -> ExtensionSetupSubmitResponse {
     let category = match error {
         ExtensionError::SetupRejected { category, .. } => Some((*category).to_string()),
-        _ => None,
+        // Every failed submission carries a stable category, so a client can
+        // distinguish an internal failure from a planner rejection.
+        _ => Some("internal_error".to_string()),
     };
     let message = match error {
         ExtensionError::SetupRejected { category, .. } => {
@@ -195,14 +207,20 @@ async fn rejection(
         }
     };
     let (ready, endpoints, blockers) = match ext_mgr.setup_snapshot(name).await {
-        Ok(snapshot) => (
-            ext_mgr
-                .setup_readiness_from(name, &snapshot)
-                .await
-                .unwrap_or(false),
-            endpoint_fields(&snapshot),
-            blocker_fields(&snapshot),
-        ),
+        Ok(snapshot) => {
+            let ready = match ext_mgr.setup_readiness_from(name, &snapshot).await {
+                Ok(ready) => ready,
+                Err(error) => {
+                    tracing::warn!(
+                        extension = %name,
+                        error = %error,
+                        "Failed to compute extension readiness for a rejected submission"
+                    );
+                    false
+                }
+            };
+            (ready, endpoint_fields(&snapshot), blocker_fields(&snapshot))
+        }
         Err(_) => (false, Vec::new(), Vec::new()),
     };
     ExtensionSetupSubmitResponse {

@@ -28,6 +28,7 @@ import type {
   ExtensionSetupRequest,
   ExtensionSetupSubmitResponse,
   SecretFieldInfo,
+  SetupOutcomeInfo,
 } from "@/lib/api/contracts";
 import {
   activateExtension,
@@ -262,6 +263,7 @@ function InstalledExtensionCard(props: InstalledExtensionCardProps) {
 type ConfigurePanelProps = {
   name: string;
   canSave: boolean;
+  loaded: boolean;
   secrets: SecretFieldInfo[];
   secretValues: Record<string, string>;
   endpoints: EndpointFieldInfo[];
@@ -348,6 +350,51 @@ function withoutSubmittedEntries<T>(
   for (const [key, value] of Object.entries(submitted)) {
     if (next[key] === value) {
       delete next[key];
+    }
+  }
+  return next;
+}
+
+/** Field names whose outcome satisfies the predicate. */
+function collectOutcomeFields(
+  outcomes: SetupOutcomeInfo[],
+  predicate: (outcome: SetupOutcomeInfo) => boolean
+) {
+  const fields = new Set<string>();
+  for (const outcome of outcomes) {
+    if (predicate(outcome)) {
+      fields.add(outcome.field);
+    }
+  }
+  return fields;
+}
+
+/** Drop the submitted entries for the given fields when still unchanged. */
+function withoutSubmittedFields<T>(
+  current: Record<string, T>,
+  submitted: Record<string, T>,
+  fields: Set<string>
+) {
+  const next = { ...current };
+  for (const field of fields) {
+    const value = submitted[field];
+    if (value !== undefined && next[field] === value) {
+      delete next[field];
+    }
+  }
+  return next;
+}
+
+/** Drop the submitted clear flags for the given fields. */
+function withoutSubmittedClearsFor(
+  current: Record<string, boolean>,
+  submitted: Record<string, boolean>,
+  fields: Set<string>
+) {
+  const next = { ...current };
+  for (const field of fields) {
+    if (submitted[field]) {
+      delete next[field];
     }
   }
   return next;
@@ -526,7 +573,13 @@ function ConfigurePanel(props: ConfigurePanelProps) {
         )}
       </For>
 
-      <Show when={props.secrets.length === 0 && props.endpoints.length === 0}>
+      <Show
+        when={
+          props.loaded &&
+          props.secrets.length === 0 &&
+          props.endpoints.length === 0
+        }
+      >
         <p class="catalogue-panel__empty">{props.t("extensions-setup-none")}</p>
       </Show>
 
@@ -886,6 +939,7 @@ export const ExtensionsPreview = () => {
     on(
       configuringName,
       () => {
+        setupPanelGeneration += 1;
         setSetupValues({});
         setEndpointValues({});
         setEndpointClears({});
@@ -958,7 +1012,15 @@ export const ExtensionsPreview = () => {
     endpointClears: Record<string, boolean>;
   };
 
-  type SetupSubmission = { name: string; draft: SetupDraft };
+  type SetupSubmission = {
+    name: string;
+    draft: SetupDraft;
+    generation: number;
+  };
+
+  // Incremented whenever the configure panel is opened or closed, so a
+  // completion for a previous instance cannot touch a reopened panel.
+  let setupPanelGeneration = 0;
 
   /** Capture the current drafts as one immutable submission payload. */
   const captureDraft = (): SetupDraft => ({
@@ -966,6 +1028,40 @@ export const ExtensionsPreview = () => {
     endpointValues: endpointValues(),
     endpointClears: endpointClears(),
   });
+
+  /** Clear only fields whose outcome the server settled. */
+  const clearSettledDraft = (
+    draft: SetupDraft,
+    outcomes: SetupOutcomeInfo[]
+  ) => {
+    const settledSecrets = collectOutcomeFields(
+      outcomes,
+      (outcome) =>
+        outcome.kind === "secret" &&
+        (outcome.outcome === "stored" || outcome.outcome === "kept")
+    );
+    const settledEndpoints = collectOutcomeFields(
+      outcomes,
+      (outcome) =>
+        outcome.kind === "endpoint" &&
+        outcome.outcome !== "failed" &&
+        outcome.outcome !== "indeterminate" &&
+        outcome.outcome !== "skipped"
+    );
+    const clearedEndpoints = collectOutcomeFields(
+      outcomes,
+      (outcome) => outcome.kind === "endpoint" && outcome.outcome === "cleared"
+    );
+    setSetupValues((current) =>
+      withoutSubmittedFields(current, draft.secretValues, settledSecrets)
+    );
+    setEndpointValues((current) =>
+      withoutSubmittedFields(current, draft.endpointValues, settledEndpoints)
+    );
+    setEndpointClears((current) =>
+      withoutSubmittedClearsFor(current, draft.endpointClears, clearedEndpoints)
+    );
+  };
 
   /** Clear the submitted entries that are still unchanged, keeping edits. */
   const clearSubmittedDraft = (draft: SetupDraft) => {
@@ -997,19 +1093,28 @@ export const ExtensionsPreview = () => {
       // Refresh even when the user moved on, so re-opening the extension
       // shows the saved state rather than stale pre-save data.
       refresh();
-      if (configuringName() !== submission.name) {
+      if (
+        configuringName() !== submission.name ||
+        setupPanelGeneration !== submission.generation
+      ) {
         return;
       }
       setSetupMessage(outcomeSummary(result, t));
       // A rejected batch wrote nothing; keep the user's input. A partial
-      // result may have committed some fields, so clear only what was sent.
-      if (result.success || result.outcomes.length > 0) {
+      // result may have committed some fields, so clear only the ones the
+      // server settled.
+      if (result.success) {
         clearSubmittedDraft(submission.draft);
+      } else if (result.outcomes.length > 0) {
+        clearSettledDraft(submission.draft, result.outcomes);
       }
     },
     onError: (error, submission) => {
       refresh();
-      if (configuringName() !== submission.name) {
+      if (
+        configuringName() !== submission.name ||
+        setupPanelGeneration !== submission.generation
+      ) {
         return;
       }
       // A transport error leaves the stored state unknown. Clear only the
@@ -1165,6 +1270,7 @@ export const ExtensionsPreview = () => {
                 canSave={
                   activeSetup() !== undefined && !setupMutation.isPending
                 }
+                loaded={activeSetup() !== undefined}
                 endpointClears={endpointClears()}
                 endpoints={activeSetup()?.endpoints ?? []}
                 endpointValues={endpointValues()}
@@ -1186,6 +1292,7 @@ export const ExtensionsPreview = () => {
                   setupMutation.mutate({
                     name: extension().name,
                     draft: captureDraft(),
+                    generation: setupPanelGeneration,
                   })
                 }
                 onSecretChange={(fieldName, value) =>

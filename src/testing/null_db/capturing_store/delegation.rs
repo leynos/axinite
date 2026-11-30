@@ -43,6 +43,10 @@ impl crate::db::NativeDatabase for CapturingStore {
             async fn run_migrations(&self) -> Result<(), DatabaseError>;
         }
     }
+
+    fn backend_handles(&self) -> crate::db::DatabaseHandles {
+        self.inner.backend_handles()
+    }
 }
 
 impl crate::db::NativeJobStore for CapturingStore {

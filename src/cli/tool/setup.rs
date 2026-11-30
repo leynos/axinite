@@ -156,6 +156,13 @@ pub(super) async fn setup_tool(
     validate_tool_name(&name)?;
     let tools_dir = dir.unwrap_or_else(default_tools_dir);
     let (caps, _caps_path) = load_tool_setup(&tools_dir, &name).await?;
+    // A credential change invalidates any existing OAuth grant. Capture the
+    // grant's secret name before the setup section is moved out of `caps`.
+    let oauth_secret = caps
+        .auth
+        .as_ref()
+        .filter(|auth| auth.oauth.is_some())
+        .map(|auth| auth.secret_name.clone());
 
     let setup = caps.setup.ok_or_else(|| {
         anyhow::anyhow!(
@@ -183,18 +190,20 @@ pub(super) async fn setup_tool(
         .and_then(|auth| auth.display_name.as_deref())
         .unwrap_or(&name);
 
-    let mut any_saved = false;
+    let any_saved;
     if !secrets.is_empty() {
         print_setup_banner(display_name);
         let secrets_store = init_secrets_store().await?;
-        for secret in &secrets {
-            let request = SecretRequest {
-                name: secret.name.as_str(),
-                prompt: &secret.prompt,
-                optional: secret.optional,
-            };
-            any_saved |=
-                prompt_and_save_secret(secrets_store.as_ref(), &user_id, &name, request).await?;
+        any_saved =
+            prompt_declared_secrets(&secrets, secrets_store.as_ref(), &user_id, &name).await?;
+        if any_saved {
+            purge_cli_oauth_grant(
+                secrets_store.as_ref(),
+                &user_id,
+                &name,
+                oauth_secret.as_deref(),
+            )
+            .await?;
         }
         println!();
         if any_saved {
@@ -205,19 +214,7 @@ pub(super) async fn setup_tool(
     }
 
     if !endpoints.is_empty() {
-        // Endpoint bindings are sealed and stored by the host, which the CLI
-        // does not configure. Say so explicitly rather than returning a
-        // success that hides unfinished setup.
-        let names: Vec<&str> = endpoints.iter().map(|field| field.name.as_str()).collect();
-        println!();
-        println!(
-            "  Tool '{}' also declares confidential endpoint(s): {}.",
-            name,
-            names.join(", ")
-        );
-        println!(
-            "  Configure or verify them in the Axinite web UI; the CLI does not manage endpoint bindings."
-        );
+        print_endpoint_instructions(&name, &endpoints);
     }
     println!();
 
@@ -244,11 +241,76 @@ fn classify_setup_fields(
     Ok((secrets, endpoints))
 }
 
+/// Clear a tool's previous OAuth grant after the CLI changed a credential.
+///
+/// The manager path purges the grant before activating; the CLI writes
+/// secrets directly, so it must perform the same cleanup or a later
+/// activation can keep using a token issued for the old credential.
+async fn purge_cli_oauth_grant(
+    store: &(dyn crate::secrets::SecretsStore + Send + Sync),
+    user_id: &str,
+    tool_name: &str,
+    oauth_secret: Option<&str>,
+) -> anyhow::Result<()> {
+    let Some(secret_name) = oauth_secret else {
+        return Ok(());
+    };
+    let scopes = format!("{secret_name}_scopes");
+    let refresh = format!("{secret_name}_refresh_token");
+    for target in [secret_name, scopes.as_str(), refresh.as_str()] {
+        store.delete(user_id, target).await.map_err(|error| {
+            anyhow::anyhow!(
+                "Failed to clear the previous OAuth grant for '{}': {error}",
+                tool_name
+            )
+        })?;
+    }
+    Ok(())
+}
+
+/// Tell the user which endpoint declarations the CLI cannot configure.
+fn print_endpoint_instructions(name: &str, endpoints: &[EndpointField]) {
+    let names: Vec<&str> = endpoints.iter().map(|field| field.name.as_str()).collect();
+    println!();
+    println!(
+        "  Tool '{}' also declares confidential endpoint(s): {}.",
+        name,
+        names.join(", ")
+    );
+    println!(
+        "  Configure or verify them in the Axinite web UI; the CLI does not manage endpoint bindings."
+    );
+}
+
+/// Prompt for and store every declared credential, reporting whether any
+/// value was written.
+async fn prompt_declared_secrets(
+    secrets: &[SecretField],
+    store: &(dyn crate::secrets::SecretsStore + Send + Sync),
+    user_id: &str,
+    tool_name: &str,
+) -> anyhow::Result<bool> {
+    let mut any_saved = false;
+    for secret in secrets {
+        let request = SecretRequest {
+            name: secret.name.as_str(),
+            prompt: &secret.prompt,
+            optional: secret.optional,
+        };
+        any_saved |= prompt_and_save_secret(store, user_id, tool_name, request).await?;
+    }
+    Ok(any_saved)
+}
+
 #[cfg(test)]
 mod tests {
-    //! Setup-schema classification tests.
+    //! Setup-schema classification and OAuth-cleanup tests.
 
-    use super::classify_setup_fields;
+    use super::{classify_setup_fields, purge_cli_oauth_grant};
+    use crate::secrets::{
+        CreateSecretParams, InMemorySecretsStore, NativeSecretsStore, SecretsCrypto,
+    };
+    use crate::testing::credentials::TEST_CRYPTO_KEY;
     use crate::tools::wasm::CapabilitiesFile;
 
     #[test]
@@ -290,5 +352,40 @@ mod tests {
 
         assert_eq!(secrets.len(), 1);
         assert!(endpoints.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_credential_change_clears_the_previous_oauth_grant() {
+        let crypto = SecretsCrypto::new(secrecy::SecretString::from(TEST_CRYPTO_KEY.to_string()))
+            .expect("test key");
+        let store = InMemorySecretsStore::new(std::sync::Arc::new(crypto));
+        NativeSecretsStore::create(
+            &store,
+            "user",
+            CreateSecretParams::new("google_oauth_token", "old-token"),
+        )
+        .await
+        .expect("store the token");
+
+        purge_cli_oauth_grant(&store, "user", "tool", Some("google_oauth_token"))
+            .await
+            .expect("purge");
+
+        assert!(
+            !NativeSecretsStore::exists(&store, "user", "google_oauth_token")
+                .await
+                .expect("readable")
+        );
+    }
+
+    #[tokio::test]
+    async fn a_tool_without_oauth_skips_the_purge() {
+        let crypto = SecretsCrypto::new(secrecy::SecretString::from(TEST_CRYPTO_KEY.to_string()))
+            .expect("test key");
+        let store = InMemorySecretsStore::new(std::sync::Arc::new(crypto));
+
+        purge_cli_oauth_grant(&store, "user", "tool", None)
+            .await
+            .expect("no-op");
     }
 }

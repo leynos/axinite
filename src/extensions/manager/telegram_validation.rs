@@ -21,7 +21,11 @@ pub(super) async fn validate_telegram_bot_token(token: &str) -> Result<(), Exten
         .get(&url)
         .send()
         .await
-        .map_err(|e| ExtensionError::Other(format!("Failed to validate bot token: {}", e)))?;
+        // The request URL embeds the token; strip it before the error is
+        // formatted or logged.
+        .map_err(|e| {
+            ExtensionError::Other(format!("Failed to validate bot token: {}", e.without_url()))
+        })?;
     if !resp.status().is_success() {
         return Err(ExtensionError::Other(format!(
             "Invalid bot token (Telegram API returned {})",

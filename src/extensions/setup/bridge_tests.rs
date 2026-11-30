@@ -59,13 +59,19 @@ fn digest_of(path: &str) -> String {
 /// belongs to.
 #[test]
 fn mapped_sources_match_the_reviewed_bridge_record() {
-    let record =
+    let record_text =
         ambient_fs::read_to_string(repo_root().join(BRIDGE_RECORD)).expect("bridge record exists");
+    let record: serde_json::Value =
+        serde_json::from_str(&record_text).expect("bridge record is valid JSON");
+    let mapped = record["mapped_files"]
+        .as_object()
+        .expect("bridge record has mapped_files");
 
     for path in MAPPED_FILES {
         let digest = digest_of(path);
-        assert!(
-            record.contains(&digest),
+        assert_eq!(
+            mapped.get(*path).and_then(|value| value.as_str()),
+            Some(digest.as_str()),
             "mapped file {path} changed without updating {BRIDGE_RECORD}; \
              review the representation mapping in verus/README.md, update the \
              record, and re-run the proof"

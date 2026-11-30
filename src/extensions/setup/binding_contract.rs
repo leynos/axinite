@@ -310,12 +310,16 @@ async fn scenario_concurrent_settles<F>(
             .expect("clear")
     });
     replace.await.expect("replace task");
-    clear.await.expect("clear task");
+    let cleared = clear.await.expect("clear task");
 
     let settled = status_of(&concurrent, owner, "calendar").await;
     assert!(
         matches!(settled, EndpointState::Missing | EndpointState::Configured),
         "concurrent operations must settle on a legal commit order, got {settled:?}"
+    );
+    assert!(
+        settled == EndpointState::Configured || cleared,
+        "a missing binding must be explained by a clear that removed a row"
     );
     concurrent.clear_scope(owner).await.expect("cleanup");
 }

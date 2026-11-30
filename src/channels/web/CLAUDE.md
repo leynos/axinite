@@ -109,8 +109,10 @@ The setup contract is typed and live in `src/channels/web/types/setup.rs`;
   recomputed `endpoints`, `blockers`, `ready`, and the activation result. A
   rejected or failed submission carries a stable `category`: a planner or
   `malformed_request` category, `state_unknown` when the read-back failed,
-  `write_indeterminate` when a write may have committed, or
-  `grant_cleanup_failed` when the previous OAuth grant could not be cleared.
+  `write_indeterminate` when a write may have committed, `write_failed` when a
+  write was refused before it could commit, `grant_cleanup_failed` when the
+  previous OAuth grant could not be cleared, or `internal_error` for any other
+  failure.
 
 Nothing in this module may serialize an endpoint value. A rejected or failed
 submission reports a stable category and is answered with HTTP 200 and

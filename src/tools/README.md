@@ -73,7 +73,9 @@ must not be mixed in one manifest:
 ```
 
 The legacy `required_secrets` form and the typed `fields` form are normalized
-to the same declarations; supplying both is rejected. An `endpoint` field is a
+to the same declarations; supplying both is rejected. Auth helpers that look
+for OAuth client credentials read those normalized declarations, so a manifest
+that declares them through typed `fields` is honoured. An `endpoint` field is a
 confidential URL the host validates offline and stores encrypted. The tool
 never sees the URL: the host keeps it for the request it will assemble. The
 `kind` is declarative metadata and must not trigger discovery or any network

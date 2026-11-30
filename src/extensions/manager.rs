@@ -7,6 +7,7 @@
 mod auth_channel;
 mod auth_mcp;
 mod auth_wasm;
+mod auth_wasm_setup;
 mod channel_readiness;
 mod channel_state;
 mod extension_info;

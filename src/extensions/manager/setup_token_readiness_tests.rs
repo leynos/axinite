@@ -284,3 +284,63 @@ async fn a_pending_grant_purge_is_retried_on_the_next_submission() {
         "the marker is cleared after a successful purge"
     );
 }
+
+#[tokio::test]
+async fn a_missing_capabilities_file_is_vacuously_ready() {
+    let fixture = build_fixture("jmap", AUTH_API_KEY_MANIFEST);
+    let cap_path = fixture
+        ._dir
+        .path()
+        .join("tools")
+        .join("jmap.capabilities.json");
+    ambient_fs::remove_file(&cap_path).expect("remove the manifest");
+
+    let snapshot = fixture
+        .manager
+        .setup_snapshot("jmap")
+        .await
+        .expect("a missing manifest has no declarations");
+    assert!(snapshot.declarations().is_empty());
+    assert!(
+        fixture
+            .manager
+            .setup_readiness("jmap")
+            .await
+            .expect("readiness"),
+        "no declarations means no unmet requirement"
+    );
+}
+
+/// A tool that declares its OAuth client credentials only through typed
+/// `fields`.
+const TYPED_OAUTH_MANIFEST: &str = r#"{
+  "auth": {
+    "secret_name": "google_oauth_token",
+    "oauth": {
+      "authorization_url": "https://example.com/authorize",
+      "token_url": "https://example.com/token"
+    }
+  },
+  "setup": {
+    "fields": [
+      {"type": "secret", "name": "google_client_id", "prompt": "Google OAuth client identifier"},
+      {"type": "secret", "name": "google_client_secret", "prompt": "Google OAuth client secret value"}
+    ]
+  }
+}"#;
+
+#[tokio::test]
+async fn typed_oauth_client_credentials_are_found() {
+    let fixture = build_fixture("jmap", TYPED_OAUTH_MANIFEST);
+
+    let (client_id, client_secret) = fixture.manager.find_setup_credential_names("jmap").await;
+
+    assert_eq!(
+        client_id.map(|(name, _)| name).as_deref(),
+        Some("google_client_id")
+    );
+    assert_eq!(
+        client_secret.map(|(name, _)| name).as_deref(),
+        Some("google_client_secret")
+    );
+}

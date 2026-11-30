@@ -482,9 +482,12 @@ browser, to live events, or to the agent.
 - Clearing an endpoint: tick "Clear stored value" and save. Clearing an
   endpoint that has nothing stored is not an error.
 - Needs attention: an endpoint whose stored binding no longer matches its
-  declaration, or cannot be read back, is shown as needing attention. Replacing
-  or clearing it is the only way to resolve that state; a stale or unreadable
-  binding always blocks setup readiness, even when the field is optional.
+  declaration, or whose stored value cannot be authenticated, is shown as
+  needing attention. Replacing or clearing it is the only way to resolve that
+  state; a stale or damaged binding always blocks setup readiness, even when
+  the field is optional. If the secret or endpoint store itself cannot be read,
+  restore storage or key availability and retry — do not replace a binding that
+  may still be valid.
 - Validation happens before anything is written. Accepted URLs must be
   absolute `https` URLs without credentials, query strings, fragments, local
   hostnames, or non-public addresses; a rejected submission changes nothing.

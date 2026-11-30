@@ -81,7 +81,10 @@ impl ExtensionManager {
                 }
                 None => snapshot.secrets_ready(),
             },
-            None => false,
+            // A missing capabilities file yields empty declarations, so
+            // there is no credential requirement. An unparsable file is an
+            // error in `tool_declarations` before this point.
+            None => snapshot.secrets_ready(),
         }
     }
 
@@ -121,7 +124,8 @@ impl ExtensionManager {
         match self.load_tool_capabilities(name).await {
             Some(cap_file) if cap_file.auth.is_some() => non_oauth_credentials_ready(snapshot),
             Some(_) => snapshot.secrets_ready(),
-            None => false,
+            // Missing file: empty declarations, hence no requirement.
+            None => snapshot.secrets_ready(),
         }
     }
 

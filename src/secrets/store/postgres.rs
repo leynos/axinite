@@ -111,7 +111,7 @@ impl NativeSecretsStore for PostgresSecretsStore {
                     expires_at = EXCLUDED.expires_at,
                     updated_at = EXCLUDED.updated_at
                 WHERE secrets.expires_at IS NOT NULL
-                  AND secrets.expires_at <= NOW()
+                  AND secrets.expires_at <= $8
                 RETURNING {SECRET_COLUMNS}
                 "#
                 ),

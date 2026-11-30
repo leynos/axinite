@@ -195,6 +195,22 @@ mod tests {
     }
 
     #[test]
+    fn credential_and_endpoint_keys_differ_for_the_same_salt() {
+        let crypto = crypto();
+        let salt = SecretsCrypto::generate_salt();
+
+        let endpoint = crypto
+            .derive_key_for(super::ENDPOINT_BINDING_INFO, &salt)
+            .expect("endpoint key");
+        let credential = crypto.derive_key(&salt).expect("credential key");
+
+        assert_ne!(
+            endpoint, credential,
+            "the HKDF info strings must isolate the two key domains"
+        );
+    }
+
+    #[test]
     fn endpoint_ciphertext_is_not_a_credential_ciphertext() {
         let crypto = crypto();
         let (encrypted, salt) = crypto

@@ -1346,7 +1346,9 @@ export class MockBackendState {
       authenticated: extension.info.has_auth
         ? true
         : extension.info.authenticated,
-      active: snapshot.ready ? true : extension.info.active,
+      // An unready setup must not leave a stale `active: true` beside a
+      // `configured` activation status.
+      active: snapshot.ready,
       activation_status: snapshot.ready ? "active" : "configured",
     };
     this.publishChatEvent({

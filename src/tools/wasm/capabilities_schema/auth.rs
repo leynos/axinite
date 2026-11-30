@@ -180,6 +180,7 @@ fn default_success_status() -> u16 {
 /// `fields` list, never both. Normalization happens at the manifest boundary;
 /// runtime consumers never see the legacy form.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ToolSetupSchema {
     /// Secrets the user must provide before the tool can be used.
     #[serde(default)]

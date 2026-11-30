@@ -217,14 +217,15 @@ impl ExtensionManager {
             self.clear_oauth_purge_pending(name).await;
             return Ok(());
         }
+        // Record the obligation before the first destructive step. If the marker
+        // write fails and a delete then fails, the caller still reports the
+        // purge failure and the next explicit retry attempts it again.
+        self.record_oauth_purge_pending(name).await;
         let secret_name = &auth_cfg.secret_name;
         let scopes = format!("{secret_name}_scopes");
         let refresh = format!("{secret_name}_refresh_token");
         for target in [secret_name.as_str(), scopes.as_str(), refresh.as_str()] {
             if self.secrets.delete(&self.user_id, target).await.is_err() {
-                // Record that a purge is still owed, so a later submission
-                // retries it before activating with a stale grant.
-                self.record_oauth_purge_pending(name).await;
                 return Err(ExtensionError::Other(
                     "the previous OAuth grant could not be cleared".to_string(),
                 ));

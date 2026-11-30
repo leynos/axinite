@@ -12,6 +12,10 @@ use super::model::MAX_ENDPOINT_URL_BYTES;
 #[case("https://example.com", "https://example.com/")]
 #[case("https://example.com:8443/base", "https://example.com:8443/base")]
 #[case("https://8.8.8.8/jmap", "https://8.8.8.8/jmap")]
+#[case("https://100.63.255.255/jmap", "https://100.63.255.255/jmap")]
+#[case("https://100.128.0.0/jmap", "https://100.128.0.0/jmap")]
+#[case("https://198.17.255.255/jmap", "https://198.17.255.255/jmap")]
+#[case("https://198.20.0.0/jmap", "https://198.20.0.0/jmap")]
 #[case(
     "https://[2606:4700:4700::1111]/jmap",
     "https://[2606:4700:4700::1111]/jmap"
@@ -42,6 +46,10 @@ fn accepts_and_canonicalizes_public_https(#[case] raw: &str, #[case] canonical: 
 #[case("https://intranet/jmap", EndpointRejection::LocalHostname)]
 #[case("https://127.0.0.1/jmap", EndpointRejection::NonPublicAddress)]
 #[case("https://10.1.2.3/jmap", EndpointRejection::NonPublicAddress)]
+#[case("https://100.64.0.0/jmap", EndpointRejection::NonPublicAddress)]
+#[case("https://100.127.255.255/jmap", EndpointRejection::NonPublicAddress)]
+#[case("https://198.18.0.0/jmap", EndpointRejection::NonPublicAddress)]
+#[case("https://198.19.255.255/jmap", EndpointRejection::NonPublicAddress)]
 #[case("https://192.168.0.1/jmap", EndpointRejection::NonPublicAddress)]
 #[case("https://169.254.169.254/latest", EndpointRejection::NonPublicAddress)]
 #[case("https://2130706433/jmap", EndpointRejection::NonPublicAddress)]

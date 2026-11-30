@@ -108,8 +108,13 @@ pub trait NativeSecretsStore: Send + Sync {
         Self: Sized,
     {
         async move {
-            if self.exists(user_id, &params.name).await? {
-                return Ok(None);
+            // Ask for the value rather than mere existence: an expired row
+            // must not block creation, matching the persistent stores'
+            // expiry-aware conditional writes.
+            match self.get(user_id, &params.name).await {
+                Ok(_) => return Ok(None),
+                Err(SecretError::NotFound(_) | SecretError::Expired) => {}
+                Err(error) => return Err(error),
             }
             self.create(user_id, params).await.map(Some)
         }

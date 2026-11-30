@@ -13,6 +13,12 @@ use crate::secrets::CreateSecretParams;
 use super::ExtensionManager;
 use super::setup_apply::{Execution, FieldOutcome};
 
+/// Upper bound on a manifest-declared generated-secret length.
+///
+/// The schema's `usize` is otherwise unconstrained, so a hostile or mistaken
+/// manifest could ask for a multi-gigabyte allocation.
+const MAX_GENERATED_SECRET_BYTES: usize = 1024;
+
 impl ExtensionManager {
     /// Generate channel-defined secrets that are still absent.
     pub(super) async fn auto_generate_missing(&self, name: &str, execution: &mut Execution) {
@@ -26,6 +32,15 @@ impl ExtensionManager {
             let Some(auto) = &secret_def.auto_generate else {
                 continue;
             };
+            if auto.length == 0 || auto.length > MAX_GENERATED_SECRET_BYTES {
+                tracing::warn!(
+                    channel = name,
+                    declared = auto.length,
+                    max = MAX_GENERATED_SECRET_BYTES,
+                    "Ignoring an out-of-range auto_generate length"
+                );
+                continue;
+            }
             if execution.stopped {
                 return;
             }

@@ -1069,6 +1069,46 @@ explicit operations; never imply that an error proves no commit occurred.
   were exhausted (two rate-limit responses). The hosted CodeRabbit review
   request remains queued; it is the remaining reviewer. Logs:
   `/tmp/{check-fmt,lint,typecheck,markdownlint,nixie,test,verus,frontend-verify,rust-audit}-<worktree>-2-1-1-round6.out`.
+- [x] 2026-11-30: The hosted CodeRabbit review of `ec99262f` requested changes
+  with 33 comments, including five majors. Repaired them.
+  - **Credential leak (major).** A failed Telegram validation could format the
+    `reqwest` error containing the request URL, and that URL embeds the bot
+    token. The error now strips the URL with `without_url()` before it is
+    wrapped or logged.
+  - **Dependency advisory (major).** The RUSTSEC-2026-0620 ignore was
+    unjustified because the repository builds on nightly. `ed25519-dalek` moved
+    to 3.0.0, which pulls `curve25519-dalek` 5.1.0; the ignore is gone and both
+    the root and fuzz lockfiles use the patched versions.
+  - **Typed declarations (major).** `find_setup_credential_names`,
+    `warn_setup_without_auth`, and `warn_short_secret_prompts` now read the
+    normalized declaration set, so typed-only OAuth client credentials are
+    found and warned about.
+  - **Missing manifest (major).** A missing tool capabilities file is again
+    "no declarations, nothing unmet"; only an unparsable installed file is an
+    error.
+  - **Other fixes.** The CLI purges a tool's OAuth grant after a credential
+    write; `CapturingStore` forwards `backend_handles`; the purge marker is
+    written before the first delete; activation reports a readiness error
+    instead of an empty blocker list; generated-secret lengths are bounded at
+    1024 bytes; the drift check compares the digest for the exact path; the
+    capabilities schema rejects unknown `setup` keys; the setup handlers log
+    readiness failures and give non-planner errors the `internal_error`
+    category; PostgreSQL's conditional write compares expiry with the same
+    application clock as reads; the default `create_if_absent` treats expired
+    rows as absent; cross-domain crypto tests derive both keys for one salt;
+    the concurrent contract ties a missing result to a successful clear;
+    endpoint boundary cases and E2E annotations were added; the Solid client
+    binds completions to a panel generation, shows the empty notice only after
+    the schema loads, and clears only settled fields; the legacy client keeps
+    input for pre-write rejections and clears only for uncertain categories;
+    the mock keeps `active` consistent with readiness; and the plan, user
+    guide, web module guide, and tools README describe the actual behaviour.
+  - **Deferred with rationale.** `service_tests` rstest parameterization is
+    style-only; the snapshot non-leak assertions document a DTO surface that
+    has no free-form field to leak; converting the setup DTO strings to enums
+    is a wire-contract change for both clients; the E2E conftest server-env
+    duplication predates this plan; and extracting the setup panel from the
+    1,200-line `extensions-preview.tsx` is a separate refactor.
 
 ## Surprises & discoveries
 
@@ -1179,10 +1219,10 @@ remains deliberately absent on libSQL for the documented BIGINT no-op.
 `encrypt_endpoint_binding`/`decrypt_endpoint_binding` methods with a separate
 HKDF info string and caller-supplied associated data. This satisfies ADR 0016's
 domain-separation requirement without changing the credential envelope or
-introducing a second key holder. Status reads authenticate every declared row
-and classify `Stale` (kind, envelope, or policy mismatch) and `Corrupt`
-(authentication or decoding failure) separately from `Missing` and from a
-repository error.
+introducing a second key holder. Status reads check each declared row's kind
+and version before attempting decryption, and classify `Stale` (kind, envelope,
+or policy mismatch), `Corrupt` (authentication or decoding failure after those
+checks), `Missing`, and a repository error as separate states.
 
 2026-11-17: Renumber this proposal to ADR 0016. Upstream ADR 0015 now records
 the audited unsafe boundaries and is referenced across manifests, scripts, and

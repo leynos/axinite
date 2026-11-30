@@ -20,17 +20,18 @@ import httpx
 import pytest
 
 from helpers import AUTH_TOKEN
+from playwright.async_api import Locator, Page
 
 SENTINEL = "https://sentinel-endpoint.invalid/caldav"
 TOOL = "e2e-endpoints"
 
 
-def _auth(token=AUTH_TOKEN):
+def _auth(token: str = AUTH_TOKEN) -> dict[str, str]:
     """Return the bearer header the gateway expects."""
     return {"Authorization": f"Bearer {token}"}
 
 
-async def _get_setup(base_url, token=AUTH_TOKEN):
+async def _get_setup(base_url: str, token: str = AUTH_TOKEN) -> dict:
     """Fetch the setup schema through the real handler."""
     async with httpx.AsyncClient() as client:
         response = await client.get(
@@ -40,7 +41,7 @@ async def _get_setup(base_url, token=AUTH_TOKEN):
         return response.json()
 
 
-async def _post_setup(base_url, body, token=AUTH_TOKEN):
+async def _post_setup(base_url: str, body: dict, token: str = AUTH_TOKEN) -> dict:
     """Submit setup values through the real handler."""
     async with httpx.AsyncClient() as client:
         response = await client.post(
@@ -52,7 +53,7 @@ async def _post_setup(base_url, body, token=AUTH_TOKEN):
         return response.json()
 
 
-async def _save_mixed(base_url, token=AUTH_TOKEN):
+async def _save_mixed(base_url: str, token: str = AUTH_TOKEN) -> dict:
     """Store the credential and the sentinel endpoint."""
     return await _post_setup(
         base_url,
@@ -64,7 +65,7 @@ async def _save_mixed(base_url, token=AUTH_TOKEN):
     )
 
 
-def _sentinel_absent(payload):
+def _sentinel_absent(payload: object) -> None:
     """Assert the sentinel value never appears in a serialized payload."""
     assert "sentinel-endpoint.invalid" not in json.dumps(payload)
 
@@ -170,7 +171,7 @@ async def test_no_sse_frame_carries_the_endpoint(endpoint_server_factory):
     frames = []
     subscribed = asyncio.Event()
 
-    async def listen():
+    async def listen() -> None:
         """Collect auth_completed frames until the setup event arrives."""
         url = f"{server.base_url}/api/chat/events?token={AUTH_TOKEN}"
         async with aiohttp.ClientSession() as session:
@@ -200,7 +201,7 @@ async def test_no_sse_frame_carries_the_endpoint(endpoint_server_factory):
     assert not any("sentinel-endpoint.invalid" in frame for frame in frames)
 
 
-async def _open_configure(page, base_url, variant):
+async def _open_configure(page: Page, base_url: str, variant: str) -> Locator:
     """Navigate to the extensions surface and open the configure controls."""
     if variant == "legacy":
         await page.goto(f"{base_url}/?token={AUTH_TOKEN}")
@@ -259,7 +260,7 @@ async def test_the_ui_shows_state_without_the_value(
     _sentinel_absent(tools)
 
 
-async def _get_extensions(base_url):
+async def _get_extensions(base_url: str) -> dict:
     """Fetch the extension listing and its tool metadata."""
     async with httpx.AsyncClient() as client:
         listing = await client.get(
@@ -300,7 +301,7 @@ async def test_replacing_through_the_ui_updates_the_state(
         await scope.get_by_label("Calendar endpoint URL").fill(replacement)
         await scope.get_by_role("button", name="Save").click()
 
-    async def replaced():
+    async def replaced() -> None:
         """Poll the schema until the replacement is stored."""
         view = await _get_setup(server.base_url)
         return view["endpoints"][0]["state"] == "configured"

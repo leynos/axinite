@@ -2,8 +2,8 @@
 
 use super::setup_failing_store::FailingSecretsStore;
 use super::setup_fixture::{
-    CHANNEL_MANIFEST, TOOL_MANIFEST, channel_fixture, credential, endpoint, endpoint_op, fixture,
-    fixture_with_store, fixture_without_bindings, secret_op,
+    CHANNEL_MANIFEST, TOOL_MANIFEST, build_fixture, channel_fixture, credential, endpoint,
+    endpoint_op, fixture, fixture_with_store, fixture_without_bindings, secret_op,
 };
 use crate::extensions::setup::{BindingScope, EndpointState, FieldKey, FieldKeyKind};
 use crate::extensions::{ExtensionError, FieldOutcome};
@@ -311,4 +311,44 @@ async fn removal_without_binding_storage_succeeds_without_endpoints() {
         .remove("demo-channel")
         .await
         .expect("an extension without endpoint declarations has no rows to leave");
+}
+
+/// A channel manifest whose generated-secret length is far out of range.
+const HUGE_AUTO_SECRET_MANIFEST: &str = r#"{
+  "name": "demo-channel",
+  "setup": {
+    "required_secrets": [
+      {
+        "name": "webhook_secret",
+        "prompt": "Webhook signing secret for the demo channel integration",
+        "auto_generate": {"length": 1000000000}
+      },
+      {"name": "api_key", "prompt": "API key for the demo channel integration provider"}
+    ]
+  }
+}"#;
+
+#[tokio::test]
+async fn an_out_of_range_auto_generate_length_is_ignored() {
+    let fixture = build_fixture("demo-channel", HUGE_AUTO_SECRET_MANIFEST);
+
+    let result = fixture
+        .manager
+        .apply_setup("demo-channel", vec![secret_op("api_key", "key")])
+        .await
+        .expect("the submission completes without allocating the declared size");
+
+    assert!(
+        !fixture
+            .secrets
+            .exists("test", "webhook_secret")
+            .await
+            .expect("secrets readable")
+    );
+    assert!(
+        !result
+            .outcomes()
+            .iter()
+            .any(|report| report.field().as_str() == "webhook_secret")
+    );
 }

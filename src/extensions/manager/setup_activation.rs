@@ -20,10 +20,19 @@ impl ExtensionManager {
         // A written credential has already had its OAuth grant purged by the
         // caller, before any read-back or activation branch. An endpoint-only
         // edit deliberately leaves the grant alone.
-        let ready = self
-            .activation_ready_from(name, snapshot)
-            .await
-            .unwrap_or(false);
+        let ready = match self.activation_ready_from(name, snapshot).await {
+            Ok(ready) => ready,
+            Err(error) => {
+                return (
+                    format!(
+                        "Configuration saved for '{name}', but setup state could not be \
+                         verified: {error}"
+                    ),
+                    false,
+                    None,
+                );
+            }
+        };
         if !ready {
             return (incomplete_message(name, snapshot), false, None);
         }
@@ -134,6 +143,9 @@ pub(super) fn incomplete_message(name: &str, snapshot: &SetupSnapshot) -> String
         .iter()
         .map(|blocker| format!("{} ({})", blocker.field(), blocker.reason().as_str()))
         .collect();
+    if blockers.is_empty() {
+        return format!("Configuration saved for '{name}', but setup is not ready.");
+    }
     format!(
         "Configuration saved for '{}', but setup is incomplete: {}",
         name,

@@ -1,0 +1,98 @@
+//! OAuth setup-credential discovery for WASM tools.
+//!
+//! Split from `auth_wasm` so each module stays inside the repository's
+//! module-length budget.
+
+use super::ExtensionManager;
+use super::auth_wasm::OAuthCredentialSources;
+
+impl ExtensionManager {
+    /// Find the setup secret names for OAuth client_id and client_secret.
+    ///
+    /// Scans `setup.required_secrets` for names containing "client_id" and "client_secret".
+    /// Returns `(Option<(name, optional)>, Option<(name, optional)>)`.
+    pub(super) async fn find_setup_credential_names(
+        &self,
+        tool_name: &str,
+    ) -> (Option<(String, bool)>, Option<(String, bool)>) {
+        let Some(cap) = self.load_tool_capabilities(tool_name).await else {
+            return (None, None);
+        };
+        let Some(setup) = &cap.setup else {
+            return (None, None);
+        };
+
+        // Typed `fields` are part of the same declaration set; reading only
+        // `required_secrets` would miss a tool that declares its OAuth client
+        // credentials through the typed schema.
+        let Ok(declarations) =
+            crate::extensions::setup::normalize_tool_setup(&setup.required_secrets, &setup.fields)
+        else {
+            return (None, None);
+        };
+
+        let mut client_id_entry = None;
+        let mut client_secret_entry = None;
+        for field in &declarations {
+            let crate::extensions::setup::SetupField::Secret(secret) = field else {
+                continue;
+            };
+            let lower = secret.name.as_str().to_lowercase();
+            if lower.ends_with("client_id") || lower == "client_id" {
+                client_id_entry = Some((secret.name.as_str().to_string(), secret.optional));
+            } else if lower.ends_with("client_secret") || lower == "client_secret" {
+                client_secret_entry = Some((secret.name.as_str().to_string(), secret.optional));
+            }
+        }
+        (client_id_entry, client_secret_entry)
+    }
+
+    /// Check if OAuth client credentials (client_id / client_secret) require
+    /// user input via the Setup tab. Returns `true` when at least one required
+    /// credential cannot be resolved through the full chain:
+    /// secrets store → inline → env var → builtin.
+    pub(super) async fn needs_setup_credentials(
+        &self,
+        name: &str,
+        auth: &crate::tools::wasm::AuthCapabilitySchema,
+        oauth: &crate::tools::wasm::OAuthConfigSchema,
+    ) -> bool {
+        let builtin = crate::cli::oauth_defaults::builtin_credentials(&auth.secret_name);
+        let (id_entry, secret_entry) = self.find_setup_credential_names(name).await;
+
+        for (entry, inline, env, fallback) in [
+            (
+                &id_entry,
+                &oauth.client_id,
+                &oauth.client_id_env,
+                builtin.as_ref().map(|c| c.client_id),
+            ),
+            (
+                &secret_entry,
+                &oauth.client_secret,
+                &oauth.client_secret_env,
+                builtin.as_ref().map(|c| c.client_secret),
+            ),
+        ] {
+            let Some((ref setup_name, optional)) = *entry else {
+                continue;
+            };
+            if optional {
+                continue;
+            }
+            let resolved = self
+                .resolve_oauth_credential(OAuthCredentialSources {
+                    setup_secret_name: Some(setup_name),
+                    inline_value: inline,
+                    env_var_name: env,
+                    builtin_value: fallback,
+                })
+                .await
+                .is_some();
+            if !resolved {
+                return true;
+            }
+        }
+        false
+    }
+}

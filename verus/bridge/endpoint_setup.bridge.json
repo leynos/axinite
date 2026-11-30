@@ -45,7 +45,7 @@
     "src/extensions/setup/policy.rs": "7393c4bb680291e3c7e18594408e3351cd4e0af802cafbc459e2b2555db06116",
     "src/extensions/setup/model.rs": "dd4b771bfc8100acbfc77ca7590cb78981f6170aa85451806f2a5db74fa04356",
     "src/extensions/setup/service.rs": "c65f799bb3f941ab64f77f1b28b8a3599bf3431413fe435a1f689cd1825339fe",
-    "src/extensions/manager/setup_schema.rs": "27c50c93ce3d490f31191f81a8cd6a48d5549f49a05597e2ebe517e0cd3a05a1",
+    "src/extensions/manager/setup_schema.rs": "51277feab2dc5968083f610a5a1ceb3327e6f44123aebf30d511de64c474877b",
     "src/extensions/manager/channel_readiness.rs": "5f67d78474f42c22051ce768a55503e218d3579d9ce3af51b75b399a7b34a3b7",
     "verus/endpoint_setup.rs": "0ef049a8b41d9c65072aefda7d11ac02aa20be45e9c12f2dd6db81f53d429095",
     "src/extensions/manager/setup_state.rs": "ea80295bf649da03309b3c0de0cc8307d9dd8407561efe55ed9c354280520d7d"

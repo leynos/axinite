@@ -2706,21 +2706,34 @@ function collectEndpointOperation(field, set, clear) {
   }
 }
 
+/** Categories whose write may have committed despite the failure. */
+const WRITE_UNCERTAIN_CATEGORIES = [
+  'state_unknown',
+  'write_indeterminate',
+  'grant_cleanup_failed',
+];
+
 /** Apply the server's verdict: close and continue, or keep the panel open. */
 function handleConfigureResponse(name, res, btns, overlay) {
   if (document.querySelector('.configure-overlay') !== overlay) {
     return;
   }
   if (!res.success) {
-    // Status may have changed even though the write was not acknowledged, so
-    // drop the entered values, reload the authoritative state, and make the
-    // user retry deliberately instead of resubmitting stale input.
-    clearConfigureInputs();
-    reloadConfigureStatus(name)
-      .finally(function() {
-        if (overlay) overlay.dataset.submitting = 'false';
-        setConfigureButtonsDisabled(btns, false);
-      });
+    if (WRITE_UNCERTAIN_CATEGORIES.indexOf(res.category) !== -1) {
+      // A write may have committed, so drop the entered values, reload the
+      // authoritative state, and make the user retry deliberately.
+      clearConfigureInputs();
+      reloadConfigureStatus(name)
+        .finally(function() {
+          if (overlay) overlay.dataset.submitting = 'false';
+          setConfigureButtonsDisabled(btns, false);
+        });
+    } else {
+      // The batch was rejected before any write, so keep the entered values
+      // for correction.
+      if (overlay) overlay.dataset.submitting = 'false';
+      setConfigureButtonsDisabled(btns, false);
+    }
     showToast(res.message || 'Configuration failed', 'error');
     return;
   }

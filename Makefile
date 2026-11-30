@@ -134,10 +134,6 @@ GITHUB_TOOL_WASM_TARGET := wasm32-wasip2
 # Linux D-Bus credential-store path (zbus -> secret-service); the advisory has
 # no patched release, so removal means dropping that integration. The crate is
 # not on the endpoint-setup path. Revisit when zbus_names is replaced.
-# RUSTSEC-2026-0620 affects curve25519-dalek 4.1.3 only through the AVX-512
-# backend, which 4.x exposes on nightly builds. This workspace builds on
-# stable Rust, so that backend is unavailable; the advisory lists compiling on
-# stable as the workaround. Revisit when a 5.x upgrade is compatible.
 AUDIT_FLAGS ?= \
 	--ignore RUSTSEC-2025-0141 \
 	--ignore RUSTSEC-2024-0370 \
@@ -145,8 +141,7 @@ AUDIT_FLAGS ?= \
 	--ignore RUSTSEC-2026-0398 \
 	--ignore RUSTSEC-2026-0403 \
 	--ignore RUSTSEC-2026-0410 \
-	--ignore RUSTSEC-2026-0371 \
-	--ignore RUSTSEC-2026-0620
+	--ignore RUSTSEC-2026-0371
 RUST_DECIMAL_AUDIT_FLAGS := \
 	--ignore RUSTSEC-2026-0235
 LIBSQL_AUDIT_FLAGS := \
