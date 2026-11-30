@@ -249,6 +249,17 @@ impl NativeDatabase for LibSqlBackend {
         libsql_migrations::run_incremental(&conn).await?;
         Ok(())
     }
+
+    #[expect(
+        clippy::field_reassign_with_default,
+        reason = "DatabaseHandles has feature-gated fields, so a struct update \
+                  is needless in single-backend builds"
+    )]
+    fn backend_handles(&self) -> crate::db::DatabaseHandles {
+        let mut handles = crate::db::DatabaseHandles::default();
+        handles.libsql_db = Some(Arc::clone(&self.db));
+        handles
+    }
 }
 
 #[cfg(test)]

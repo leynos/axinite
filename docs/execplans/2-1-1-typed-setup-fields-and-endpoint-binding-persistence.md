@@ -1025,6 +1025,37 @@ explicit operations; never imply that an error proves no commit occurred.
     clear per submitted entry so newer edits survive; the legacy panel refuses
     a second in-flight submission from an Enter key; and the mock backend
     rejects undeclared and wrong-kind setup names.
+- [x] 2026-11-30: A fourth local `coderabbit review --agent` on `8565d66d`
+  returned 24 findings (14 minor, 10 trivial, no major). Addressed the
+  behaviour-affecting ones and the hosted CI failures found on that head.
+  - **Injected databases.** `Database` gained `backend_handles`, implemented by
+    both backends, and `with_database` records them. Endpoint bindings are no
+    longer silently unavailable when a database is injected. A libSQL test
+    checks the shared handle is exposed.
+  - **OAuth and removal ordering.** OAuth grant cleanup, including its pending
+    marker, now runs before unregistering or deleting anything. A failed marker
+    read is treated as pending so the retry reports rather than activates.
+  - **Failure reporting.** Generated-secret logs distinguish `stored` from
+    `kept` and log errors; a failed endpoint outcome yields
+    `category = write_failed`; the legacy panel cannot be dismissed mid-submit;
+    Save is disabled while a submission is pending; a rejected batch keeps the
+    user's input; the mock rejects bare `?`/`#` and undeclared names.
+  - **Endpoint classification cleanup.** The IPv6 predicate is now just
+    "global unicast and not 6to4 or documentation", removing the unreachable
+    range branches; public IPv4/IPv6 acceptance cases were added.
+  - **CI fixes.** French message apostrophes use the typographic form required
+    by moz-fluent-lint. `fuzz/Cargo.lock` updates tokio 1.53.0 to 1.54.1 (the
+    `AsyncFd` advisory) and `tools-src/github/Cargo.lock` updates url 2.5.8 to
+    2.5.9 (the `blob:` stack-overflow advisory). `AUDIT_FLAGS` ignores
+    RUSTSEC-2026-0371 (unmaintained zbus_names, no patched release) and
+    RUSTSEC-2026-0620 (curve25519-dalek AVX-512 only, and stable builds cannot
+    select that backend). CodeScene's new-code findings were cleared by
+    extracting the setup-application constructors, the replacement-scenario
+    inputs, and the endpoint/mock helpers.
+  - **Deferred.** The `verus/endpoint_setup.rs` and
+    `extensions-preview.tsx` module sizes are pre-existing or proof-cohesion
+    constraints, not defects; the mock backend's Slack `authenticated` flag is
+    demo-fixture behaviour outside the setup contract.
 
 ## Surprises & discoveries
 

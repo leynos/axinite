@@ -68,8 +68,8 @@ handling must keep that contract green for both.
 
 Each mutation is a single statement — PostgreSQL uses `ON CONFLICT`, libSQL its
 own dialect of the same — so no explicit transaction is needed. A status read
-is one bounded `list` per scope; an unreadable store is reported as an error,
-never as "no binding".
+is one bounded `list_named` per scope, restricted to the declared endpoint
+names; an unreadable store is reported as an error, never as "no binding".
 
 ## Remote libSQL TLS transport
 

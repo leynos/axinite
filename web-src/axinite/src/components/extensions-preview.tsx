@@ -335,6 +335,38 @@ function clearedEndpointNames(clears: Record<string, boolean>): string[] {
     .map(([name]) => name);
 }
 
+/**
+ * Copy a draft map without the entries whose value still matches the
+ * submission. Entries the user changed while the request was in flight are
+ * kept.
+ */
+function withoutSubmittedEntries<T>(
+  current: Record<string, T>,
+  submitted: Record<string, T>
+) {
+  const next = { ...current };
+  for (const [key, value] of Object.entries(submitted)) {
+    if (next[key] === value) {
+      delete next[key];
+    }
+  }
+  return next;
+}
+
+/** Drop the submitted clear flags, keeping any toggled after submission. */
+function withoutSubmittedClears(
+  current: Record<string, boolean>,
+  submitted: Record<string, boolean>
+) {
+  const next = { ...current };
+  for (const [key, cleared] of Object.entries(submitted)) {
+    if (cleared) {
+      delete next[key];
+    }
+  }
+  return next;
+}
+
 type SecretFieldProps = {
   field: SecretFieldInfo;
   onSecretChange: (fieldName: string, value: string) => void;
@@ -937,33 +969,15 @@ export const ExtensionsPreview = () => {
 
   /** Clear the submitted entries that are still unchanged, keeping edits. */
   const clearSubmittedDraft = (draft: SetupDraft) => {
-    setSetupValues((current) => {
-      const next = { ...current };
-      for (const [key, value] of Object.entries(draft.secretValues)) {
-        if (next[key] === value) {
-          delete next[key];
-        }
-      }
-      return next;
-    });
-    setEndpointValues((current) => {
-      const next = { ...current };
-      for (const [key, value] of Object.entries(draft.endpointValues)) {
-        if (next[key] === value) {
-          delete next[key];
-        }
-      }
-      return next;
-    });
-    setEndpointClears((current) => {
-      const next = { ...current };
-      for (const [key, cleared] of Object.entries(draft.endpointClears)) {
-        if (cleared) {
-          delete next[key];
-        }
-      }
-      return next;
-    });
+    setSetupValues((current) =>
+      withoutSubmittedEntries(current, draft.secretValues)
+    );
+    setEndpointValues((current) =>
+      withoutSubmittedEntries(current, draft.endpointValues)
+    );
+    setEndpointClears((current) =>
+      withoutSubmittedClears(current, draft.endpointClears)
+    );
   };
 
   const setupMutation = createMutation(() => ({
@@ -987,7 +1001,11 @@ export const ExtensionsPreview = () => {
         return;
       }
       setSetupMessage(outcomeSummary(result, t));
-      clearSubmittedDraft(submission.draft);
+      // A rejected batch wrote nothing; keep the user's input. A partial
+      // result may have committed some fields, so clear only what was sent.
+      if (result.success || result.outcomes.length > 0) {
+        clearSubmittedDraft(submission.draft);
+      }
     },
     onError: (error, submission) => {
       refresh();
@@ -1144,7 +1162,9 @@ export const ExtensionsPreview = () => {
           <Show when={activeExtension()}>
             {(extension) => (
               <ConfigurePanel
-                canSave={activeSetup() !== undefined}
+                canSave={
+                  activeSetup() !== undefined && !setupMutation.isPending
+                }
                 endpointClears={endpointClears()}
                 endpoints={activeSetup()?.endpoints ?? []}
                 endpointValues={endpointValues()}

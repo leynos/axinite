@@ -98,6 +98,10 @@ impl AppBuilder {
 
     /// Inject a pre-created database, skipping `init_database()`.
     pub fn with_database(&mut self, db: Arc<dyn Database>) {
+        // Capture the backend handles so satellite stores such as endpoint
+        // bindings work on the injected-database path too. `init_database`
+        // returns early in this case.
+        self.handles = Some(db.backend_handles());
         self.db = Some(db);
     }
 

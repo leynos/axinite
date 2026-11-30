@@ -43,7 +43,14 @@ where
 
     scenario_persists_and_hides(&repository, &service, &reloaded, &owner).await;
     scenario_isolates_scopes(&reloaded, &scopes, &calendar).await;
-    scenario_replaces_and_clears(&repository, &crypto, &reloaded, &owner, &calendar).await;
+    scenario_replaces_and_clears(ReplacementInputs {
+        repository: &repository,
+        crypto: &crypto,
+        reloaded: &reloaded,
+        owner: &owner,
+        calendar: &calendar,
+    })
+    .await;
     let damage = DamageInputs {
         reloaded: &reloaded,
         owner: &owner,
@@ -111,14 +118,24 @@ async fn scenario_isolates_scopes(
     );
 }
 
+/// Inputs for the replacement scenario.
+struct ReplacementInputs<'a> {
+    repository: &'a Arc<dyn EndpointBindingRepository>,
+    crypto: &'a Arc<crate::secrets::SecretsCrypto>,
+    reloaded: &'a EndpointBindingService,
+    owner: &'a BindingScope,
+    calendar: &'a EndpointName,
+}
+
 /// Replacement updates in place, and a rejected replacement changes nothing.
-async fn scenario_replaces_and_clears(
-    repository: &Arc<dyn EndpointBindingRepository>,
-    crypto: &std::sync::Arc<crate::secrets::SecretsCrypto>,
-    reloaded: &EndpointBindingService,
-    owner: &BindingScope,
-    calendar: &EndpointName,
-) {
+async fn scenario_replaces_and_clears(inputs: ReplacementInputs<'_>) {
+    let ReplacementInputs {
+        repository,
+        crypto,
+        reloaded,
+        owner,
+        calendar,
+    } = inputs;
     configure(reloaded, owner, "calendar", "https://two.example.com/").await;
 
     // The adapter must actually store the replacement, not just report it.

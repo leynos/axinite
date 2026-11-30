@@ -92,11 +92,16 @@ export function setupRejection(category: string) {
  * address classifier, which the Rust unit tests own.
  */
 export function endpointUrlRejection(value: string): string | undefined {
-  if (value.trim() === "") {
-    return "endpoint_empty";
+  const syntax = urlSyntaxRejection(value);
+  if (syntax) {
+    return syntax;
   }
-  if ([...value].some((character) => /\s/.test(character) || character === "\\")) {
-    return "endpoint_invalid_character";
+  // URL strips a bare `?` or `#`; the planner still rejects the delimiter.
+  if (value.includes("?")) {
+    return "endpoint_query_not_allowed";
+  }
+  if (value.includes("#")) {
+    return "endpoint_fragment_not_allowed";
   }
   let url: URL;
   try {
@@ -104,6 +109,22 @@ export function endpointUrlRejection(value: string): string | undefined {
   } catch {
     return value.includes("://") ? "endpoint_malformed" : "endpoint_not_absolute";
   }
+  return parsedUrlRejection(url);
+}
+
+/** Reject empty values and characters the planner forbids before parsing. */
+function urlSyntaxRejection(value: string): string | undefined {
+  if (value.trim() === "") {
+    return "endpoint_empty";
+  }
+  if ([...value].some((character) => /\s/.test(character) || character === "\\")) {
+    return "endpoint_invalid_character";
+  }
+  return undefined;
+}
+
+/** Reject the URL components the planner forbids. */
+function parsedUrlRejection(url: URL): string | undefined {
   if (url.protocol !== "https:") {
     return "endpoint_insecure_scheme";
   }

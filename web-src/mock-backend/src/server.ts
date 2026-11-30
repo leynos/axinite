@@ -6,7 +6,11 @@
  * enables synthetic downtime without restarting any process.
  */
 
-import type { ChatSseEvent, LogEntry } from "../../axinite/src/lib/api/contracts";
+import type {
+  ChatSseEvent,
+  ExtensionSetupRequest,
+  LogEntry,
+} from "../../axinite/src/lib/api/contracts";
 import { isJsonObject, isString } from "../../axinite/src/lib/api/json-value";
 import { parseMockFeatureFlagEnvironment } from "./flag-environment";
 import { parsePort } from "./ports";
@@ -508,32 +512,8 @@ const routes: readonly Route[] = [
       const name = firstCapture(match);
       const set = body.endpoints?.set ?? {};
       const clear = body.endpoints?.clear ?? [];
-      if (clear.some((key) => key in set)) {
-        return jsonResponse(setupRejection("duplicate_operation"));
-      }
-      const schema = state.getExtensionSetup(name);
-      const declaredSecrets = new Set(schema.secrets.map((field) => field.name));
-      const declaredEndpoints = new Set(
-        schema.endpoints.map((field) => field.name)
-      );
-      const secretKeys = Object.keys(body.secrets);
-      const endpointKeys = [...Object.keys(set), ...clear];
-      if (
-        secretKeys.some((key) => declaredEndpoints.has(key)) ||
-        endpointKeys.some((key) => declaredSecrets.has(key))
-      ) {
-        return jsonResponse(setupRejection("wrong_field_kind"));
-      }
-      if (
-        secretKeys.some((key) => !declaredSecrets.has(key)) ||
-        endpointKeys.some((key) => !declaredEndpoints.has(key))
-      ) {
-        return jsonResponse(setupRejection("undeclared_field"));
-      }
-      for (const url of Object.values(set)) {
-        const category = endpointUrlRejection(url);
-        if (category) return jsonResponse(setupRejection(category));
-      }
+      const category = setupRequestRejection(state, name, body, set, clear);
+      if (category) return jsonResponse(setupRejection(category));
       return jsonResponse(
         state.submitExtensionSetup(name, body.secrets, body.endpoints)
       );
@@ -668,6 +648,45 @@ export type MockBackendServer = {
   /** Stops this owned server and disposes its restart fixture timers. */
   stop: () => Promise<void>;
 };
+
+/** The planner category for an otherwise well-formed setup request. */
+function setupRequestRejection(
+  state: MockBackendState,
+  name: string,
+  body: ExtensionSetupRequest,
+  set: Record<string, string>,
+  clear: string[]
+): string | undefined {
+  if (clear.some((key) => key in set)) {
+    return "duplicate_operation";
+  }
+  const schema = state.getExtensionSetup(name);
+  const declaredSecrets = new Set(schema.secrets.map((field) => field.name));
+  const declaredEndpoints = new Set(
+    schema.endpoints.map((field) => field.name)
+  );
+  const secretKeys = Object.keys(body.secrets);
+  const endpointKeys = [...Object.keys(set), ...clear];
+  if (
+    secretKeys.some((key) => declaredEndpoints.has(key)) ||
+    endpointKeys.some((key) => declaredSecrets.has(key))
+  ) {
+    return "wrong_field_kind";
+  }
+  if (
+    secretKeys.some((key) => !declaredSecrets.has(key)) ||
+    endpointKeys.some((key) => !declaredEndpoints.has(key))
+  ) {
+    return "undeclared_field";
+  }
+  for (const url of Object.values(set)) {
+    const category = endpointUrlRejection(url);
+    if (category) {
+      return category;
+    }
+  }
+  return undefined;
+}
 
 export function createMockBackendServer(
   port = DEFAULT_API_PORT,

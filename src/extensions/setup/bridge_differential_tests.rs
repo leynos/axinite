@@ -279,21 +279,32 @@ fn the_production_planner_agrees_with_the_reference() {
     }
 }
 
-/// Comparison sensitivity: a plan that routes an endpoint effect to the
-/// secret destination must not match the reference.
+/// Comparison sensitivity: `check_agreement` must reject a production plan
+/// that disagrees with the reference.
 ///
-/// The production-code mutation itself is exercised as a disposable patch and
-/// recorded in the ExecPlan; this keeps the comparison's sensitivity under
-/// test in CI.
+/// The production and reference are computed from different declaration
+/// kinds, so production accepts the endpoint operation while the reference
+/// rejects it as a wrong-kind submission. The production-code mutation itself
+/// is exercised as a disposable patch and recorded in the ExecPlan.
 #[test]
-fn the_comparison_detects_a_misrouted_destination() {
-    let declarations = vec![endpoint_field("calendar", "caldav", false)];
-    let operations = vec![endpoint_set("calendar", "https://mail.example.com/")];
-    let reference = reference_plan(&declarations, &operations).expect("accepted");
-    let misrouted = vec!["secret-set:calendar".to_string()];
-    assert_ne!(
-        misrouted, reference,
-        "a misrouted endpoint must disagree with the reference"
+#[should_panic(expected = "production accepted but reference rejects")]
+fn the_comparison_detects_a_disagreement() {
+    let production_declarations = vec![endpoint_field("calendar", "caldav", false)];
+    let reference_declarations = vec![secret_field("calendar", false)];
+    let production = plan_setup(
+        &production_declarations,
+        vec![endpoint_set("calendar", "https://mail.example.com/")],
+    );
+    let reference = reference_plan(
+        &reference_declarations,
+        &[endpoint_set("calendar", "https://mail.example.com/")],
+    );
+
+    check_agreement(
+        &production_declarations,
+        "sensitivity",
+        production,
+        reference,
     );
 }
 

@@ -11,6 +11,11 @@ use super::model::MAX_ENDPOINT_URL_BYTES;
 #[case("https://mail.example.com/jmap/", "https://mail.example.com/jmap/")]
 #[case("https://example.com", "https://example.com/")]
 #[case("https://example.com:8443/base", "https://example.com:8443/base")]
+#[case("https://8.8.8.8/jmap", "https://8.8.8.8/jmap")]
+#[case(
+    "https://[2606:4700:4700::1111]/jmap",
+    "https://[2606:4700:4700::1111]/jmap"
+)]
 fn accepts_and_canonicalizes_public_https(#[case] raw: &str, #[case] canonical: &str) {
     let parsed = validate_endpoint_url(raw).expect("valid endpoint");
 

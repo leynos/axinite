@@ -66,4 +66,15 @@ impl NativeDatabase for PgBackend {
     async fn run_migrations(&self) -> Result<(), DatabaseError> {
         self.store.run_migrations().await
     }
+
+    #[expect(
+        clippy::field_reassign_with_default,
+        reason = "DatabaseHandles has feature-gated fields, so a struct update \
+                  is needless in single-backend builds"
+    )]
+    fn backend_handles(&self) -> crate::db::DatabaseHandles {
+        let mut handles = crate::db::DatabaseHandles::default();
+        handles.pg_pool = Some(self.pool());
+        handles
+    }
 }

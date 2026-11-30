@@ -6,6 +6,7 @@ use chrono::Utc;
 use uuid::Uuid;
 
 use crate::db::libsql::LibSqlDatabase;
+use crate::db::libsql::helpers::fmt_ts;
 use crate::extensions::setup::{
     BindingRecord, BindingScope, BindingStoreError, NativeEndpointBindingRepository, StoredBinding,
 };
@@ -25,17 +26,14 @@ impl LibSqlEndpointBindingRepository {
     }
 
     async fn connect(&self) -> Result<libsql::Connection, BindingStoreError> {
-        self.db
-            .connect()
-            .await
-            .map_err(|_| BindingStoreError::Unavailable)
+        self.db.connect().await.map_err(unavailable)
     }
 }
 
 impl NativeEndpointBindingRepository for LibSqlEndpointBindingRepository {
     async fn upsert<'a>(&'a self, record: &'a BindingRecord) -> Result<(), BindingStoreError> {
         let conn = self.connect().await?;
-        let now = Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        let now = fmt_ts(&Utc::now());
 
         conn.execute(
             r#"
@@ -67,7 +65,7 @@ impl NativeEndpointBindingRepository for LibSqlEndpointBindingRepository {
             ],
         )
         .await
-        .map_err(|_| BindingStoreError::Unavailable)?;
+        .map_err(unavailable)?;
 
         Ok(())
     }
@@ -87,7 +85,7 @@ impl NativeEndpointBindingRepository for LibSqlEndpointBindingRepository {
                 libsql::params![scope.user_id(), scope.extension_name(), endpoint_name],
             )
             .await
-            .map_err(|_| BindingStoreError::Unavailable)?;
+            .map_err(unavailable)?;
 
         Ok(affected > 0)
     }
@@ -113,14 +111,10 @@ impl NativeEndpointBindingRepository for LibSqlEndpointBindingRepository {
                 libsql::params![scope.user_id(), scope.extension_name(), limit],
             )
             .await
-            .map_err(|_| BindingStoreError::Unavailable)?;
+            .map_err(unavailable)?;
 
         let mut bindings = Vec::new();
-        while let Some(row) = rows
-            .next()
-            .await
-            .map_err(|_| BindingStoreError::Unavailable)?
-        {
+        while let Some(row) = rows.next().await.map_err(unavailable)? {
             bindings.push(decode_row(&row)?);
         }
         Ok(bindings)
@@ -166,14 +160,10 @@ impl NativeEndpointBindingRepository for LibSqlEndpointBindingRepository {
         let mut rows = conn
             .query(&sql, libsql::params_from_iter(ordered))
             .await
-            .map_err(|_| BindingStoreError::Unavailable)?;
+            .map_err(unavailable)?;
 
         let mut bindings = Vec::new();
-        while let Some(row) = rows
-            .next()
-            .await
-            .map_err(|_| BindingStoreError::Unavailable)?
-        {
+        while let Some(row) = rows.next().await.map_err(unavailable)? {
             bindings.push(decode_row(&row)?);
         }
         Ok(bindings)
@@ -186,7 +176,7 @@ impl NativeEndpointBindingRepository for LibSqlEndpointBindingRepository {
             libsql::params![scope.user_id(), scope.extension_name()],
         )
         .await
-        .map_err(|_| BindingStoreError::Unavailable)
+        .map_err(unavailable)
     }
 }
 
@@ -218,4 +208,10 @@ fn decode_row(row: &libsql::Row) -> Result<StoredBinding, BindingStoreError> {
         encrypted_value,
         key_salt,
     })
+}
+
+/// Log a store failure and map it to the port's safe category.
+fn unavailable(error: impl std::fmt::Display) -> BindingStoreError {
+    tracing::warn!(error = %error, "endpoint-binding store operation failed");
+    BindingStoreError::Unavailable
 }

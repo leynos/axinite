@@ -19,6 +19,93 @@ pub struct SetupApplication {
 }
 
 impl SetupApplication {
+    /// The post-write state could not be read back.
+    pub(super) fn state_unknown(
+        name: &str,
+        outcomes: Vec<FieldOutcomeReport>,
+        credentials_changed: bool,
+        error: String,
+    ) -> Self {
+        Self {
+            outcomes,
+            snapshot: SetupSnapshot::unknown(),
+            readiness_known: false,
+            activated: false,
+            auth_url: None,
+            message: format!(
+                "Configuration partially saved for '{name}', but the stored \
+                 state could not be read back; reload to check it."
+            ),
+            credentials_changed,
+            error: Some(error),
+        }
+    }
+
+    /// At least one write outcome is ambiguous.
+    pub(super) fn partial(
+        name: &str,
+        outcomes: Vec<FieldOutcomeReport>,
+        snapshot: SetupSnapshot,
+        credentials_changed: bool,
+    ) -> Self {
+        Self {
+            outcomes,
+            snapshot,
+            readiness_known: true,
+            activated: false,
+            auth_url: None,
+            message: format!(
+                "Configuration partially saved for '{name}'. Some fields were not \
+                 acknowledged; check them before retrying."
+            ),
+            credentials_changed,
+            error: None,
+        }
+    }
+
+    /// The previous OAuth grant could not be cleared.
+    pub(super) fn grant_cleanup_failed(
+        name: &str,
+        outcomes: Vec<FieldOutcomeReport>,
+        snapshot: SetupSnapshot,
+        credentials_changed: bool,
+        error: String,
+    ) -> Self {
+        Self {
+            outcomes,
+            snapshot,
+            readiness_known: true,
+            activated: false,
+            auth_url: None,
+            message: format!(
+                "Configuration saved for '{name}', but {error}; retry before authenticating."
+            ),
+            credentials_changed,
+            error: Some(error),
+        }
+    }
+
+    /// The submission completed and its activation result is recorded.
+    pub(super) fn completed(
+        outcomes: Vec<FieldOutcomeReport>,
+        snapshot: SetupSnapshot,
+        message: String,
+        activated: bool,
+        auth_url: Option<String>,
+        credentials_changed: bool,
+    ) -> Self {
+        Self {
+            outcomes,
+            snapshot,
+            readiness_known: true,
+            activated,
+            auth_url,
+            message,
+            credentials_changed,
+            error: None,
+        }
+    }
+
     /// Per-field outcomes in execution order.
     pub fn outcomes(&self) -> &[FieldOutcomeReport] {
         &self.outcomes
@@ -79,6 +166,13 @@ impl SetupApplication {
             .any(|report| report.outcome() == FieldOutcome::Indeterminate)
         {
             return Some("write_indeterminate");
+        }
+        if self
+            .outcomes
+            .iter()
+            .any(|report| report.outcome() == FieldOutcome::Failed)
+        {
+            return Some("write_failed");
         }
         if self.error.is_some() {
             return Some("grant_cleanup_failed");

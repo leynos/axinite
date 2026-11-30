@@ -52,6 +52,10 @@ impl ExtensionManager {
     /// Remove a WASM tool: unregister it, revoke credentials and hooks, and
     /// delete its files.
     async fn remove_wasm_tool(&self, name: &str) -> Result<String, ExtensionError> {
+        // Clean bindings before any irreversible step. A failure must leave
+        // the extension installed and identifiable so removal can be retried.
+        self.cleanup_endpoint_bindings(name).await?;
+
         // Unregister from tool registry
         self.tool_registry.unregister(name).await;
 
@@ -75,13 +79,6 @@ impl ExtensionManager {
                 "Removed plugin hooks for WASM tool"
             );
         }
-
-        // Remove this extension's encrypted endpoint bindings before deleting
-        // the files. Left behind, they would be reused if the same name were
-        // reinstalled; deleting the files first would make a cleanup failure
-        // unrecoverable, because the retry could no longer identify the
-        // extension's kind.
-        self.cleanup_endpoint_bindings(name).await?;
 
         // Delete files
         let wasm_path = self.wasm_tools_dir.join(format!("{}.wasm", name));
@@ -125,6 +122,10 @@ impl ExtensionManager {
     /// Remove a WASM channel: deactivate it, revoke credentials, and delete
     /// its files.
     async fn remove_wasm_channel(&self, name: &str) -> Result<String, ExtensionError> {
+        // Clean bindings before deactivation or file deletion. A failure must
+        // leave the extension installed and identifiable for a retry.
+        self.cleanup_endpoint_bindings(name).await?;
+
         // Remove from active set and persist
         self.active_channel_names.write().await.remove(name);
         self.persist_active_channels().await;
@@ -138,9 +139,6 @@ impl ExtensionManager {
         // Revoke credential mappings before deleting the capabilities file
         self.revoke_credential_mappings(&cap_path, name).await;
 
-        // Clean bindings first so a failure leaves the files in place and the
-        // removal can be retried.
-        self.cleanup_endpoint_bindings(name).await?;
         Self::delete_extension_files(&wasm_path, &cap_path).await?;
 
         Ok(format!(
@@ -241,7 +239,9 @@ impl ExtensionManager {
         self.secrets
             .exists(&self.user_id, &oauth_purge_marker(name))
             .await
-            .unwrap_or(false)
+            // An unreadable store is treated as pending: the retry will fail
+            // the purge and report it rather than activate with a stale grant.
+            .unwrap_or(true)
     }
 
     /// Record that the grant purge must be retried.

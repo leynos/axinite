@@ -250,9 +250,18 @@ impl ExtensionManager {
                 }
                 state => state,
             },
-            None if snapshot.secret_statuses().is_empty() => ToolAuthState::NoAuth,
-            None if snapshot.secrets_ready() => ToolAuthState::Ready,
-            None => ToolAuthState::NeedsSetup,
+            None => declared_credentials_state(&snapshot),
         }
+    }
+}
+
+/// Credential state from declarations alone.
+fn declared_credentials_state(snapshot: &super::setup_schema::SetupSnapshot) -> ToolAuthState {
+    if snapshot.secret_statuses().is_empty() {
+        ToolAuthState::NoAuth
+    } else if snapshot.secrets_ready() {
+        ToolAuthState::Ready
+    } else {
+        ToolAuthState::NeedsSetup
     }
 }

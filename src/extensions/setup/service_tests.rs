@@ -11,7 +11,9 @@ use super::binding_test_support::{
     MemoryRepository, configure, contains, crypto, endpoint, endpoint_parts, scope, secret,
     status_of, test_crypto, url,
 };
-use super::model::{ENDPOINT_ENVELOPE_VERSION, EndpointKind, EndpointName};
+use super::model::{
+    ENDPOINT_ENVELOPE_VERSION, ENDPOINT_VALIDATION_POLICY_VERSION, EndpointKind, EndpointName,
+};
 use super::service::{BindingIdentity, BindingServiceError, EndpointBindingService, EndpointState};
 
 #[tokio::test]
@@ -366,11 +368,12 @@ async fn replacement_persists_the_identity_versions() {
     let scope = scope("user", "ext");
     let field = endpoint("calendar", "jmap", false);
     let (name, _) = endpoint_parts(&field);
+    let non_current_policy = ENDPOINT_VALIDATION_POLICY_VERSION.saturating_add(1);
     let identity = BindingIdentity {
         name: name.clone(),
         kind: EndpointKind::parse("jmap").expect("valid kind"),
         envelope_version: ENDPOINT_ENVELOPE_VERSION,
-        policy_version: 2,
+        policy_version: non_current_policy,
     };
 
     service
@@ -380,7 +383,7 @@ async fn replacement_persists_the_identity_versions() {
 
     let stored = repository.stored().await;
     assert_eq!(
-        stored[0].1.validation_policy_version, 2,
+        stored[0].1.validation_policy_version, non_current_policy,
         "the row records the authenticated identity, not the current constant"
     );
     assert_eq!(

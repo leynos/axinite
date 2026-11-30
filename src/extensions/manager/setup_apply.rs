@@ -15,7 +15,7 @@ use crate::secrets::CreateSecretParams;
 
 use super::ExtensionManager;
 use super::setup_result::SetupApplication;
-use super::setup_schema::{SetupSnapshot, setup_rejection};
+use super::setup_schema::setup_rejection;
 
 /// What happened to one declared field during a submission.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -144,19 +144,12 @@ impl ExtensionManager {
         let snapshot = match self.setup_snapshot(name).await {
             Ok(snapshot) => snapshot,
             Err(error) => {
-                return Ok(SetupApplication {
-                    outcomes: execution.outcomes,
-                    snapshot: SetupSnapshot::unknown(),
-                    readiness_known: false,
-                    activated: false,
-                    auth_url: None,
-                    message: format!(
-                        "Configuration partially saved for '{name}', but the stored \
-                         state could not be read back; reload to check it."
-                    ),
-                    credentials_changed: execution.wrote_secret,
-                    error: Some(error.to_string()),
-                });
+                return Ok(SetupApplication::state_unknown(
+                    name,
+                    execution.outcomes,
+                    execution.wrote_secret,
+                    error.to_string(),
+                ));
             }
         };
 
@@ -167,52 +160,38 @@ impl ExtensionManager {
             .iter()
             .any(|r| r.outcome().is_ambiguous())
         {
-            return Ok(SetupApplication {
-                outcomes: execution.outcomes,
+            return Ok(SetupApplication::partial(
+                name,
+                execution.outcomes,
                 snapshot,
-                readiness_known: true,
-                activated: false,
-                auth_url: None,
-                message: format!(
-                    "Configuration partially saved for '{name}'. Some fields were not \
-                     acknowledged; check them before retrying."
-                ),
-                credentials_changed: execution.wrote_secret,
-                error: None,
-            });
+                execution.wrote_secret,
+            ));
         }
 
         // A failed grant purge must stop authentication from starting with a
         // token issued for the old credential.
         if let Some(error) = grant_cleanup_error {
-            return Ok(SetupApplication {
-                outcomes: execution.outcomes,
+            return Ok(SetupApplication::grant_cleanup_failed(
+                name,
+                execution.outcomes,
                 snapshot,
-                readiness_known: true,
-                activated: false,
-                auth_url: None,
-                message: format!(
-                    "Configuration saved for '{name}', but {error}; retry before authenticating."
-                ),
-                credentials_changed: execution.wrote_secret,
-                error: Some(error),
-            });
+                execution.wrote_secret,
+                error,
+            ));
         }
 
         let (message, activated, auth_url) = self
             .finish_setup(name, &snapshot, execution.wrote_secret)
             .await;
 
-        Ok(SetupApplication {
-            outcomes: execution.outcomes,
+        Ok(SetupApplication::completed(
+            execution.outcomes,
             snapshot,
-            readiness_known: true,
+            message,
             activated,
             auth_url,
-            message,
-            credentials_changed: execution.wrote_secret,
-            error: None,
-        })
+            execution.wrote_secret,
+        ))
     }
 
     /// Purge a tool's OAuth grant when the submission wrote a credential.

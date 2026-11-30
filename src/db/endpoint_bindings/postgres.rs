@@ -18,10 +18,7 @@ impl PostgresEndpointBindingRepository {
     }
 
     async fn client(&self) -> Result<deadpool_postgres::Client, BindingStoreError> {
-        self.pool
-            .get()
-            .await
-            .map_err(|_| BindingStoreError::Unavailable)
+        self.pool.get().await.map_err(unavailable)
     }
 }
 
@@ -110,7 +107,7 @@ impl NativeEndpointBindingRepository for PostgresEndpointBindingRepository {
                 ],
             )
             .await
-            .map_err(|_| BindingStoreError::Unavailable)?;
+            .map_err(unavailable)?;
 
         Ok(())
     }
@@ -130,7 +127,7 @@ impl NativeEndpointBindingRepository for PostgresEndpointBindingRepository {
                 &[&scope.user_id(), &scope.extension_name(), &endpoint_name],
             )
             .await
-            .map_err(|_| BindingStoreError::Unavailable)?;
+            .map_err(unavailable)?;
 
         Ok(affected > 0)
     }
@@ -163,7 +160,7 @@ impl NativeEndpointBindingRepository for PostgresEndpointBindingRepository {
                 &[&scope.user_id(), &scope.extension_name()],
             )
             .await
-            .map_err(|_| BindingStoreError::Unavailable)
+            .map_err(unavailable)
     }
 }
 
@@ -176,10 +173,7 @@ async fn query_bindings(
     sql: &str,
     params: &[&(dyn tokio_postgres::types::ToSql + Sync)],
 ) -> Result<Vec<StoredBinding>, BindingStoreError> {
-    let rows = client
-        .query(sql, params)
-        .await
-        .map_err(|_| BindingStoreError::Unavailable)?;
+    let rows = client.query(sql, params).await.map_err(unavailable)?;
     decode_rows(&rows)
 }
 
@@ -220,4 +214,10 @@ fn decode_row(row: &tokio_postgres::Row) -> Result<StoredBinding, BindingStoreEr
         encrypted_value,
         key_salt,
     })
+}
+
+/// Log a store failure and map it to the port's safe category.
+fn unavailable(error: impl std::fmt::Display) -> BindingStoreError {
+    tracing::warn!(error = %error, "endpoint-binding store operation failed");
+    BindingStoreError::Unavailable
 }

@@ -128,31 +128,37 @@ export function isToggleRequest(value: unknown): value is ToggleRequest {
 export function isExtensionSetupRequest(
   value: unknown
 ): value is ExtensionSetupRequest {
-  if (!isJsonObject(value) || !isStringRecord(value["secrets"])) {
-    return false;
-  }
-  // The gateway DTO rejects unknown members; the mock must not accept a body
-  // the real server would answer with `malformed_request`.
-  if (Object.keys(value).some((key) => key !== "secrets" && key !== "endpoints")) {
-    return false;
-  }
-  const endpoints = value["endpoints"];
-  if (endpoints === undefined) {
-    return true;
-  }
-  if (!isJsonObject(endpoints)) {
-    return false;
-  }
   if (
-    Object.keys(endpoints).some((key) => key !== "set" && key !== "clear")
+    !isJsonObject(value) ||
+    !isStringRecord(value["secrets"]) ||
+    !hasOnlySetupMembers(value)
   ) {
     return false;
   }
-  const set = endpoints["set"];
-  if (set !== undefined && !isStringRecord(set)) {
+  const endpoints = value["endpoints"];
+  return endpoints === undefined || isEndpointOperations(endpoints);
+}
+
+/** The gateway DTO rejects unknown top-level members. */
+function hasOnlySetupMembers(value: JsonObject): boolean {
+  return Object.keys(value).every(
+    (key) => key === "secrets" || key === "endpoints"
+  );
+}
+
+/** The gateway DTO rejects unknown endpoint-operation members. */
+function isEndpointOperations(value: JsonValue | undefined): boolean {
+  if (
+    !isJsonObject(value) ||
+    Object.keys(value).some((key) => key !== "set" && key !== "clear")
+  ) {
     return false;
   }
-  return isOptionalStringList(endpoints["clear"]);
+  const set = value["set"];
+  return (
+    (set === undefined || isStringRecord(set)) &&
+    isOptionalStringList(value["clear"])
+  );
 }
 
 /** Whether a value is absent or an array of strings. */

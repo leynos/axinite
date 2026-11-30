@@ -234,3 +234,15 @@ async fn test_connect_retry_succeeds_on_valid_db() {
         );
     }
 }
+
+#[tokio::test]
+async fn backend_handles_expose_the_shared_libsql_database() {
+    let backend = LibSqlBackend::new_memory().await.unwrap();
+
+    let handles = backend.backend_handles();
+
+    assert!(
+        handles.libsql_db.is_some(),
+        "an injected libSQL backend must still expose its shared handle"
+    );
+}

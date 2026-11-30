@@ -53,6 +53,13 @@ pub trait Database:
     /// Typical call sites run migrations immediately after constructing the
     /// backend and before exposing it to the rest of the application.
     fn run_migrations<'a>(&'a self) -> DbFuture<'a, Result<(), DatabaseError>>;
+
+    /// Backend-specific handles for satellite stores.
+    ///
+    /// The generic trait object does not expose the connection pool or shared
+    /// libSQL handle. Embedders that inject a database need those handles to
+    /// build the endpoint-binding service, so the backend reports them here.
+    fn backend_handles(&self) -> crate::db::DatabaseHandles;
 }
 
 /// Native async sibling trait for concrete database implementations.
@@ -86,6 +93,11 @@ pub trait NativeDatabase:
     /// for the backend instance, which should not be used afterwards. Typical
     /// call sites run this once immediately after backend construction.
     fn run_migrations<'a>(&'a self) -> impl Future<Output = Result<(), DatabaseError>> + Send + 'a;
+
+    /// Native form of [`Database::backend_handles`].
+    fn backend_handles(&self) -> crate::db::DatabaseHandles {
+        crate::db::DatabaseHandles::default()
+    }
 }
 
 /// Parameters for atomically persisting a terminal event and terminal status.

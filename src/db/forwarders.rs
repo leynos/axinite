@@ -211,11 +211,26 @@ impl_db_forwarders! {
 
 // ---- Database ----
 
-impl_db_forwarders! {
-    dyn = Database,
-    native = NativeDatabase,
-    methods = {
-        fn persist_terminal_result_and_status(params: TerminalJobPersistence<'a>) -> Result<(), DatabaseError>;
-        fn run_migrations() -> Result<(), DatabaseError>;
+// Written out rather than generated: the dyn trait has a synchronous
+// `backend_handles` method, which the async forwarder macro cannot express.
+impl<T> Database for T
+where
+    T: NativeDatabase + Send + Sync,
+{
+    fn persist_terminal_result_and_status<'a>(
+        &'a self,
+        params: TerminalJobPersistence<'a>,
+    ) -> DbFuture<'a, Result<(), DatabaseError>> {
+        Box::pin(<T as NativeDatabase>::persist_terminal_result_and_status(
+            self, params,
+        ))
+    }
+
+    fn run_migrations<'a>(&'a self) -> DbFuture<'a, Result<(), DatabaseError>> {
+        Box::pin(<T as NativeDatabase>::run_migrations(self))
+    }
+
+    fn backend_handles(&self) -> crate::db::DatabaseHandles {
+        <T as NativeDatabase>::backend_handles(self)
     }
 }

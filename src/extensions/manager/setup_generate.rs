@@ -56,16 +56,25 @@ impl ExtensionManager {
         // A conditional write keeps a concurrent explicit submission: if a value
         // appeared after the snapshot, the generated one must not overwrite it.
         let outcome = match self.secrets.create_if_absent(&self.user_id, params).await {
-            Ok(Some(_)) => FieldOutcome::Stored,
+            Ok(Some(_)) => {
+                tracing::info!(
+                    "Auto-generated secret '{}' for channel '{}'",
+                    name.as_str(),
+                    provider
+                );
+                FieldOutcome::Stored
+            }
             Ok(None) => FieldOutcome::Kept,
-            Err(_) => FieldOutcome::Indeterminate,
+            Err(error) => {
+                tracing::warn!(
+                    channel = provider,
+                    error = %error,
+                    "Failed to auto-generate a channel secret"
+                );
+                FieldOutcome::Indeterminate
+            }
         };
         execution.record(FieldKey::Secret(name.clone()), outcome);
-        tracing::info!(
-            "Auto-generated secret '{}' for channel '{}'",
-            name.as_str(),
-            provider
-        );
     }
 }
 

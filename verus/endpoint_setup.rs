@@ -17,8 +17,10 @@
 //!   changes only the keys named by those effects, and clearing is
 //!   idempotent.
 //! - **P3 projection and readiness.** The public summary ignores payload
-//!   atoms, and readiness holds exactly when authentication holds and every
-//!   declared field is either available or optionally missing.
+//!   atoms, and the readiness lemmas cover the singleton and two-field shapes
+//!   used by the witnesses: authentication plus every declared field either
+//!   available or optionally missing. Arbitrary sequences are covered by the
+//!   recursive `ready` definition, not by a separate quantifier lemma.
 //!
 //! Run with `make verus VERUS_PROOF_FILE=verus/endpoint_setup.rs`.
 

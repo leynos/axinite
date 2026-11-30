@@ -2606,7 +2606,11 @@ function renderConfigureModal(name, setup) {
   const overlay = document.createElement('div');
   overlay.className = 'configure-overlay';
   overlay.addEventListener('click', (e) => {
-    if (e.target === overlay) closeConfigureModal();
+    // Do not dismiss the panel while a submission is awaiting its outcome;
+    // the completion would be discarded and the user would never see it.
+    if (e.target === overlay && overlay.dataset.submitting !== 'true') {
+      closeConfigureModal();
+    }
   });
 
   const modal = document.createElement('div');
