@@ -3,6 +3,15 @@
 use super::setup_apply::{FieldOutcome, FieldOutcomeReport};
 use super::setup_schema::SetupSnapshot;
 
+/// Inputs for a failed OAuth-grant cleanup result.
+pub(super) struct GrantCleanupFailure {
+    pub outcomes: Vec<FieldOutcomeReport>,
+    pub snapshot: SetupSnapshot,
+    pub credentials_changed: bool,
+    pub name: String,
+    pub error: String,
+}
+
 /// Result of executing one setup submission.
 #[derive(Clone, Debug)]
 pub struct SetupApplication {
@@ -64,24 +73,19 @@ impl SetupApplication {
     }
 
     /// The previous OAuth grant could not be cleared.
-    pub(super) fn grant_cleanup_failed(
-        name: &str,
-        outcomes: Vec<FieldOutcomeReport>,
-        snapshot: SetupSnapshot,
-        credentials_changed: bool,
-        error: String,
-    ) -> Self {
+    pub(super) fn grant_cleanup_failed(input: GrantCleanupFailure) -> Self {
         Self {
-            outcomes,
-            snapshot,
+            outcomes: input.outcomes,
+            snapshot: input.snapshot,
             readiness_known: true,
             activated: false,
             auth_url: None,
             message: format!(
-                "Configuration saved for '{name}', but {error}; retry before authenticating."
+                "Configuration saved for '{}', but {}; retry before authenticating.",
+                input.name, input.error
             ),
-            credentials_changed,
-            error: Some(error),
+            credentials_changed: input.credentials_changed,
+            error: Some(input.error),
         }
     }
 

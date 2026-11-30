@@ -14,7 +14,7 @@ use crate::extensions::{ExtensionError, ExtensionKind};
 use crate::secrets::CreateSecretParams;
 
 use super::ExtensionManager;
-use super::setup_result::SetupApplication;
+use super::setup_result::{GrantCleanupFailure, SetupApplication};
 use super::setup_schema::setup_rejection;
 
 /// What happened to one declared field during a submission.
@@ -172,11 +172,13 @@ impl ExtensionManager {
         // token issued for the old credential.
         if let Some(error) = grant_cleanup_error {
             return Ok(SetupApplication::grant_cleanup_failed(
-                name,
-                execution.outcomes,
-                snapshot,
-                execution.wrote_secret,
-                error,
+                GrantCleanupFailure {
+                    outcomes: execution.outcomes,
+                    snapshot,
+                    credentials_changed: execution.wrote_secret,
+                    name: name.to_string(),
+                    error,
+                },
             ));
         }
 

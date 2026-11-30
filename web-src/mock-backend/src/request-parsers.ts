@@ -128,15 +128,22 @@ export function isToggleRequest(value: unknown): value is ToggleRequest {
 export function isExtensionSetupRequest(
   value: unknown
 ): value is ExtensionSetupRequest {
-  if (
-    !isJsonObject(value) ||
-    !isStringRecord(value["secrets"]) ||
-    !hasOnlySetupMembers(value)
-  ) {
+  if (!isExtensionSetupEnvelope(value)) {
     return false;
   }
   const endpoints = value["endpoints"];
   return endpoints === undefined || isEndpointOperations(endpoints);
+}
+
+/** The gateway DTO's required members and unknown-member rejection. */
+function isExtensionSetupEnvelope(value: unknown): value is JsonObject {
+  if (!isJsonObject(value)) {
+    return false;
+  }
+  if (!isStringRecord(value["secrets"])) {
+    return false;
+  }
+  return hasOnlySetupMembers(value);
 }
 
 /** The gateway DTO rejects unknown top-level members. */
@@ -148,17 +155,17 @@ function hasOnlySetupMembers(value: JsonObject): boolean {
 
 /** The gateway DTO rejects unknown endpoint-operation members. */
 function isEndpointOperations(value: JsonValue | undefined): boolean {
-  if (
-    !isJsonObject(value) ||
-    Object.keys(value).some((key) => key !== "set" && key !== "clear")
-  ) {
+  if (!isJsonObject(value)) {
+    return false;
+  }
+  if (Object.keys(value).some((key) => key !== "set" && key !== "clear")) {
+    return false;
+  }
+  if (!isOptionalStringList(value["clear"])) {
     return false;
   }
   const set = value["set"];
-  return (
-    (set === undefined || isStringRecord(set)) &&
-    isOptionalStringList(value["clear"])
-  );
+  return set === undefined || isStringRecord(set);
 }
 
 /** Whether a value is absent or an array of strings. */
