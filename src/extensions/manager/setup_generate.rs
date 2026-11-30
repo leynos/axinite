@@ -29,30 +29,15 @@ impl ExtensionManager {
             return;
         };
         for secret_def in &cap_file.setup.required_secrets {
-            let Some(auto) = &secret_def.auto_generate else {
+            let Some((field, length)) = auto_generated_secret(secret_def, &snapshot, name) else {
                 continue;
             };
-            if auto.length == 0 || auto.length > MAX_GENERATED_SECRET_BYTES {
-                tracing::warn!(
-                    channel = name,
-                    declared = auto.length,
-                    max = MAX_GENERATED_SECRET_BYTES,
-                    "Ignoring an out-of-range auto_generate length"
-                );
-                continue;
-            }
             if execution.stopped {
                 return;
             }
-            let Ok(field) = CredentialName::parse(secret_def.name.clone()) else {
-                continue;
-            };
-            if snapshot.secret_provided(&field) != Some(false) {
-                continue;
-            }
             let generated = GeneratedSecret {
                 name: &field,
-                length: auto.length,
+                length,
             };
             self.generate_secret(name, &generated, execution).await;
         }
@@ -97,6 +82,35 @@ impl ExtensionManager {
 struct GeneratedSecret<'a> {
     name: &'a CredentialName,
     length: usize,
+}
+
+/// The credential a manifest asks the host to generate, when it is still
+/// absent and its declared length is usable.
+fn auto_generated_secret(
+    secret_def: &crate::channels::wasm::SecretSetupSchema,
+    snapshot: &super::setup_schema::SetupSnapshot,
+    channel: &str,
+) -> Option<(CredentialName, usize)> {
+    let auto = secret_def.auto_generate.as_ref()?;
+    if !valid_generated_length(auto.length) {
+        tracing::warn!(
+            channel = channel,
+            declared = auto.length,
+            max = MAX_GENERATED_SECRET_BYTES,
+            "Ignoring an out-of-range auto_generate length"
+        );
+        return None;
+    }
+    let field = CredentialName::parse(secret_def.name.clone()).ok()?;
+    if snapshot.secret_provided(&field) != Some(false) {
+        return None;
+    }
+    Some((field, auto.length))
+}
+
+/// Whether a manifest-declared generated-secret length is usable.
+fn valid_generated_length(length: usize) -> bool {
+    (1..=MAX_GENERATED_SECRET_BYTES).contains(&length)
 }
 
 /// Generate `length` random bytes, hex-encoded.

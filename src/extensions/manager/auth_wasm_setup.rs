@@ -38,10 +38,14 @@ impl ExtensionManager {
                 continue;
             };
             let lower = secret.name.as_str().to_lowercase();
-            if lower.ends_with("client_id") || lower == "client_id" {
-                client_id_entry = Some((secret.name.as_str().to_string(), secret.optional));
-            } else if lower.ends_with("client_secret") || lower == "client_secret" {
-                client_secret_entry = Some((secret.name.as_str().to_string(), secret.optional));
+            match oauth_entry_kind(&lower) {
+                Some(true) => {
+                    client_id_entry = Some((secret.name.as_str().to_string(), secret.optional));
+                }
+                Some(false) => {
+                    client_secret_entry = Some((secret.name.as_str().to_string(), secret.optional));
+                }
+                None => {}
             }
         }
         (client_id_entry, client_secret_entry)
@@ -94,5 +98,18 @@ impl ExtensionManager {
             }
         }
         false
+    }
+}
+
+/// Which OAuth client entry a lower-cased name addresses, if any.
+///
+/// `Some(true)` is `client_id`, `Some(false)` is `client_secret`.
+fn oauth_entry_kind(lower: &str) -> Option<bool> {
+    if lower.ends_with("client_id") {
+        Some(true)
+    } else if lower.ends_with("client_secret") {
+        Some(false)
+    } else {
+        None
     }
 }

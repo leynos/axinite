@@ -2713,28 +2713,40 @@ const WRITE_UNCERTAIN_CATEGORIES = [
   'grant_cleanup_failed',
 ];
 
+
+/** Report one rejected or partially applied configure submission. */
+function handleConfigureFailureResponse(name, res, btns, overlay) {
+  if (WRITE_UNCERTAIN_CATEGORIES.indexOf(res.category) !== -1) {
+    reloadAfterUncertainWrite(name, btns, overlay);
+  } else {
+    keepConfigureInputs(btns, overlay);
+  }
+  showToast(res.message || 'Configuration failed', 'error');
+}
+
+/** Drop the input, reload status, and re-enable once the reload settles. */
+function reloadAfterUncertainWrite(name, btns, overlay) {
+  clearConfigureInputs();
+  reloadConfigureStatus(name)
+    .finally(function() {
+      if (overlay) overlay.dataset.submitting = 'false';
+      setConfigureButtonsDisabled(btns, false);
+    });
+}
+
+/** Keep entered values after a rejection that wrote nothing. */
+function keepConfigureInputs(btns, overlay) {
+  if (overlay) overlay.dataset.submitting = 'false';
+  setConfigureButtonsDisabled(btns, false);
+}
+
 /** Apply the server's verdict: close and continue, or keep the panel open. */
 function handleConfigureResponse(name, res, btns, overlay) {
   if (document.querySelector('.configure-overlay') !== overlay) {
     return;
   }
   if (!res.success) {
-    if (WRITE_UNCERTAIN_CATEGORIES.indexOf(res.category) !== -1) {
-      // A write may have committed, so drop the entered values, reload the
-      // authoritative state, and make the user retry deliberately.
-      clearConfigureInputs();
-      reloadConfigureStatus(name)
-        .finally(function() {
-          if (overlay) overlay.dataset.submitting = 'false';
-          setConfigureButtonsDisabled(btns, false);
-        });
-    } else {
-      // The batch was rejected before any write, so keep the entered values
-      // for correction.
-      if (overlay) overlay.dataset.submitting = 'false';
-      setConfigureButtonsDisabled(btns, false);
-    }
-    showToast(res.message || 'Configuration failed', 'error');
+    handleConfigureFailureResponse(name, res, btns, overlay);
     return;
   }
   closeConfigureModal();
