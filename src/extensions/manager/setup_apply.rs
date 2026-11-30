@@ -76,6 +76,8 @@ impl FieldOutcomeReport {
 pub(super) struct Execution {
     pub(super) outcomes: Vec<FieldOutcomeReport>,
     pub(super) wrote_secret: bool,
+    /// A credential write failed in a way that may still have committed.
+    pub(super) possibly_wrote_secret: bool,
     pub(super) stopped: bool,
 }
 
@@ -84,11 +86,17 @@ impl Execution {
         Self {
             outcomes: Vec::new(),
             wrote_secret: false,
+            possibly_wrote_secret: false,
             stopped: false,
         }
     }
 
     pub(super) fn record(&mut self, field: FieldKey, outcome: FieldOutcome) {
+        if outcome == FieldOutcome::Stored && matches!(field, FieldKey::Secret(_)) {
+            // Generated channel secrets are recorded here too; a stored
+            // credential is a credential change regardless of who wrote it.
+            self.wrote_secret = true;
+        }
         if outcome.is_ambiguous() {
             self.stopped = true;
         }
@@ -122,8 +130,12 @@ impl ExtensionManager {
         // A written credential invalidates any existing OAuth grant, even
         // when this submission ends ambiguously or the read-back fails. An
         // endpoint-only edit leaves the grant alone.
+        let purge_pending = self.oauth_purge_pending(name).await;
         let grant_cleanup_error = self
-            .purge_grant_after_credential(name, execution.wrote_secret)
+            .purge_grant_after_credential(
+                name,
+                execution.wrote_secret || execution.possibly_wrote_secret || purge_pending,
+            )
             .await;
 
         // Re-read from the stores. If that fails, the recorded outcomes are
@@ -270,13 +282,14 @@ impl ExtensionManager {
         let params = CreateSecretParams::new(field.as_str(), secret.value)
             .with_provider(provider.to_string());
         let outcome = match self.secrets.create(&self.user_id, params).await {
-            Ok(_) => {
-                execution.wrote_secret = true;
-                FieldOutcome::Stored
-            }
+            Ok(_) => FieldOutcome::Stored,
             // The store may have committed before the acknowledgement was
-            // lost, so the outcome is not reported as a definite failure.
-            Err(_) => FieldOutcome::Indeterminate,
+            // lost, so the outcome is not reported as a definite failure and
+            // the OAuth grant must still be treated as stale.
+            Err(_) => {
+                execution.possibly_wrote_secret = true;
+                FieldOutcome::Indeterminate
+            }
         };
         execution.record(FieldKey::Secret(field.clone()), outcome);
     }

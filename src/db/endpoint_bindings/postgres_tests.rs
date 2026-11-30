@@ -33,6 +33,9 @@ async fn endpoint_binding_table_has_only_ciphertext_value_columns() {
     let Some(database) = try_test_pg_db().await.expect("Postgres test harness") else {
         return;
     };
+    NativeDatabase::run_migrations(&*database)
+        .await
+        .expect("migrations");
     let client = database.pool().get().await.expect("pooled client");
 
     let rows = client

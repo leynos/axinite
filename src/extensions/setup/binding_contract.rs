@@ -43,7 +43,7 @@ where
 
     scenario_persists_and_hides(&repository, &service, &reloaded, &owner).await;
     scenario_isolates_scopes(&reloaded, &scopes, &calendar).await;
-    scenario_replaces_and_clears(&reloaded, &owner, &calendar).await;
+    scenario_replaces_and_clears(&repository, &crypto, &reloaded, &owner, &calendar).await;
     let damage = DamageInputs {
         reloaded: &reloaded,
         owner: &owner,
@@ -113,11 +113,41 @@ async fn scenario_isolates_scopes(
 
 /// Replacement updates in place, and a rejected replacement changes nothing.
 async fn scenario_replaces_and_clears(
+    repository: &Arc<dyn EndpointBindingRepository>,
+    crypto: &std::sync::Arc<crate::secrets::SecretsCrypto>,
     reloaded: &EndpointBindingService,
     owner: &BindingScope,
     calendar: &EndpointName,
 ) {
     configure(reloaded, owner, "calendar", "https://two.example.com/").await;
+
+    // The adapter must actually store the replacement, not just report it.
+    let rows = repository
+        .list(owner, MAX_BINDING_BATCH)
+        .await
+        .expect("list rows");
+    let row = rows
+        .iter()
+        .find(|row| row.endpoint_name == calendar.as_str())
+        .expect("replacement row");
+    let identity = super::service::BindingIdentity {
+        name: calendar.clone(),
+        kind: EndpointKind::parse(&row.endpoint_kind).expect("stored kind"),
+        envelope_version: row.envelope_version,
+        policy_version: row.validation_policy_version,
+    };
+    let plaintext = crypto
+        .decrypt_endpoint_binding(
+            &row.encrypted_value,
+            &row.key_salt,
+            &identity.associated_data(owner),
+        )
+        .expect("replacement decrypts");
+    assert_eq!(
+        plaintext.expose(),
+        "https://two.example.com/",
+        "the adapter must persist the replaced value"
+    );
     assert_eq!(
         reloaded
             .statuses(owner, &[])

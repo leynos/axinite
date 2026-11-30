@@ -191,3 +191,96 @@ async fn a_failed_oauth_purge_is_reported_without_activation() {
             .contains("retry before authenticating")
     );
 }
+
+/// A tool with an auth section and a required non-OAuth secret.
+const AUTH_API_KEY_MANIFEST: &str = r#"{
+  "auth": {
+    "secret_name": "api_token",
+    "display_name": "Example"
+  },
+  "setup": {
+    "fields": [
+      {"type": "secret", "name": "api_key", "prompt": "API key"}
+    ]
+  }
+}"#;
+
+#[tokio::test]
+async fn a_token_does_not_satisfy_an_unrelated_required_secret() {
+    let fixture = build_fixture("jmap", AUTH_API_KEY_MANIFEST);
+    fixture
+        .secrets
+        .create("test", CreateSecretParams::new("api_token", "token-value"))
+        .await
+        .expect("store the token");
+
+    assert_eq!(
+        fixture.manager.check_tool_auth_status("jmap").await,
+        ToolAuthState::NeedsSetup,
+        "api_key is a setup obligation, not an intermediate OAuth field"
+    );
+    assert!(
+        !fixture
+            .manager
+            .setup_readiness("jmap")
+            .await
+            .expect("readiness")
+    );
+
+    fixture
+        .secrets
+        .create("test", CreateSecretParams::new("api_key", "key-value"))
+        .await
+        .expect("store the API key");
+    assert_eq!(
+        fixture.manager.check_tool_auth_status("jmap").await,
+        ToolAuthState::Ready
+    );
+    assert!(
+        fixture
+            .manager
+            .setup_readiness("jmap")
+            .await
+            .expect("readiness")
+    );
+}
+
+#[tokio::test]
+async fn a_pending_grant_purge_is_retried_on_the_next_submission() {
+    let fixture = build_fixture_with(
+        "jmap",
+        OAUTH_TOOL_MANIFEST,
+        Some(Arc::new(FailingSecretsStore::failing_deletes_once())),
+    );
+
+    let first = fixture
+        .manager
+        .apply_setup("jmap", vec![secret_op("token", "s3cret")])
+        .await
+        .expect("the first submission reports its result");
+    assert!(!first.succeeded(), "the purge failure is reported");
+    assert!(
+        fixture.manager.oauth_purge_pending("jmap").await,
+        "the pending purge is durable"
+    );
+
+    // A later submission that writes no credential must still retry the purge
+    // before activating.
+    let second = fixture
+        .manager
+        .apply_setup("jmap", vec![secret_op("token", "   ")])
+        .await
+        .expect("the retry submission reports its result");
+    assert!(second.succeeded(), "the retried purge succeeds");
+    // The fixture's no-op activation always fails, so the proof that the
+    // purge was retried is the cleared marker plus a fully successful result.
+    assert!(
+        second
+            .message()
+            .starts_with("Configuration saved for 'jmap'.")
+    );
+    assert!(
+        !fixture.manager.oauth_purge_pending("jmap").await,
+        "the marker is cleared after a successful purge"
+    );
+}

@@ -71,7 +71,13 @@ impl NativeSecretsStore for InMemorySecretsStore {
         // Hold the write lock across the check and the insert so the pair is
         // atomic with respect to other in-memory writers.
         let mut secrets = self.secrets.write().await;
-        if secrets.contains_key(&key) {
+        // Only a live row blocks creation; an expired row is replaced.
+        let live = secrets.get(&key).is_some_and(|existing| {
+            existing
+                .expires_at
+                .is_none_or(|expires| expires > Utc::now())
+        });
+        if live {
             return Ok(None);
         }
 

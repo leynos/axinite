@@ -104,7 +104,14 @@ impl NativeSecretsStore for PostgresSecretsStore {
                     r#"
                 INSERT INTO secrets (id, user_id, name, encrypted_value, key_salt, provider, expires_at, created_at, updated_at)
                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8)
-                ON CONFLICT (user_id, name) DO NOTHING
+                ON CONFLICT (user_id, name) DO UPDATE SET
+                    encrypted_value = EXCLUDED.encrypted_value,
+                    key_salt = EXCLUDED.key_salt,
+                    provider = EXCLUDED.provider,
+                    expires_at = EXCLUDED.expires_at,
+                    updated_at = EXCLUDED.updated_at
+                WHERE secrets.expires_at IS NOT NULL
+                  AND secrets.expires_at <= NOW()
                 RETURNING {SECRET_COLUMNS}
                 "#
                 ),

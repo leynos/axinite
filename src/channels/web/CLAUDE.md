@@ -106,8 +106,11 @@ The setup contract is typed and live in `src/channels/web/types/setup.rs`;
   secret keeps the stored value; a `clear` name is idempotent.
 - The response is `ExtensionSetupSubmitResponse`: per-field `outcomes`
   (`stored`, `kept`, `cleared`, `failed`, `indeterminate`, `skipped`),
-  recomputed `endpoints`, `blockers`, `ready`, an optional `category` for a
-  rejected batch, and the activation result.
+  recomputed `endpoints`, `blockers`, `ready`, and the activation result. A
+  rejected or failed submission carries a stable `category`: a planner or
+  `malformed_request` category, `state_unknown` when the read-back failed,
+  `write_indeterminate` when a write may have committed, or
+  `grant_cleanup_failed` when the previous OAuth grant could not be cleared.
 
 Nothing in this module may serialize an endpoint value. A rejected or failed
 submission reports a stable category and is answered with HTTP 200 and

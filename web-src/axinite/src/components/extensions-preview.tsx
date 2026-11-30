@@ -926,61 +926,78 @@ export const ExtensionsPreview = () => {
     endpointClears: Record<string, boolean>;
   };
 
-  /** Clear the drafts that still match the submission, keeping newer edits. */
-  const clearSubmittedDraft = (draft: SetupDraft | undefined) => {
-    if (!draft) {
-      return;
-    }
-    if (setupValues() === draft.secretValues) {
-      setSetupValues({});
-    }
-    if (endpointValues() === draft.endpointValues) {
-      setEndpointValues({});
-    }
-    if (endpointClears() === draft.endpointClears) {
-      setEndpointClears({});
-    }
+  type SetupSubmission = { name: string; draft: SetupDraft };
+
+  /** Capture the current drafts as one immutable submission payload. */
+  const captureDraft = (): SetupDraft => ({
+    secretValues: setupValues(),
+    endpointValues: endpointValues(),
+    endpointClears: endpointClears(),
+  });
+
+  /** Clear the submitted entries that are still unchanged, keeping edits. */
+  const clearSubmittedDraft = (draft: SetupDraft) => {
+    setSetupValues((current) => {
+      const next = { ...current };
+      for (const [key, value] of Object.entries(draft.secretValues)) {
+        if (next[key] === value) {
+          delete next[key];
+        }
+      }
+      return next;
+    });
+    setEndpointValues((current) => {
+      const next = { ...current };
+      for (const [key, value] of Object.entries(draft.endpointValues)) {
+        if (next[key] === value) {
+          delete next[key];
+        }
+      }
+      return next;
+    });
+    setEndpointClears((current) => {
+      const next = { ...current };
+      for (const [key, cleared] of Object.entries(draft.endpointClears)) {
+        if (cleared) {
+          delete next[key];
+        }
+      }
+      return next;
+    });
   };
 
   const setupMutation = createMutation(() => ({
-    onMutate: () => ({
-      draft: {
-        secretValues: setupValues(),
-        endpointValues: endpointValues(),
-        endpointClears: endpointClears(),
-      },
-    }),
-    mutationFn: (name: string) => {
-      // `onMutate` runs immediately before this, with no signal update in
-      // between, so reading the drafts again yields the same objects.
+    // The draft is captured when the user saves, so a mutation paused
+    // offline resumes with the values that were actually submitted.
+    mutationFn: ({ name, draft }: SetupSubmission) => {
       const request: ExtensionSetupRequest = {
-        secrets: setupValues(),
+        secrets: draft.secretValues,
         endpoints: {
-          set: endpointSetValues(endpointValues(), endpointClears()),
-          clear: clearedEndpointNames(endpointClears()),
+          set: endpointSetValues(draft.endpointValues, draft.endpointClears),
+          clear: clearedEndpointNames(draft.endpointClears),
         },
       };
       return submitExtensionSetup(name, request);
     },
-    onSuccess: (result, name, context) => {
+    onSuccess: (result, submission) => {
       // Refresh even when the user moved on, so re-opening the extension
       // shows the saved state rather than stale pre-save data.
       refresh();
-      if (configuringName() !== name) {
+      if (configuringName() !== submission.name) {
         return;
       }
       setSetupMessage(outcomeSummary(result, t));
-      clearSubmittedDraft(context.draft);
+      clearSubmittedDraft(submission.draft);
     },
-    onError: (error, name, context) => {
+    onError: (error, submission) => {
       refresh();
-      if (configuringName() !== name) {
+      if (configuringName() !== submission.name) {
         return;
       }
       // A transport error leaves the stored state unknown. Clear only the
       // drafts that were submitted; edits made while the request was in
       // flight are the user's and are kept.
-      clearSubmittedDraft(context?.draft);
+      clearSubmittedDraft(submission.draft);
       setSetupMessage(
         error instanceof Error
           ? t("extensions-setup-outcome-unknown-detail", {
@@ -1145,7 +1162,12 @@ export const ExtensionsPreview = () => {
                     [fieldName]: checked,
                   }))
                 }
-                onSave={() => setupMutation.mutate(extension().name)}
+                onSave={() =>
+                  setupMutation.mutate({
+                    name: extension().name,
+                    draft: captureDraft(),
+                  })
+                }
                 onSecretChange={(fieldName, value) =>
                   setSetupValues((current) => ({
                     ...current,

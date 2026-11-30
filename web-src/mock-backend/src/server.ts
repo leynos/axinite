@@ -505,21 +505,37 @@ const routes: readonly Route[] = [
       // The Rust handler reads the body itself and answers a malformed or
       // unknown-member request with HTTP 200 and a safe category.
       if (!body) return jsonResponse(setupRejection("malformed_request"));
+      const name = firstCapture(match);
       const set = body.endpoints?.set ?? {};
       const clear = body.endpoints?.clear ?? [];
-      if (clear.some((name) => name in set)) {
+      if (clear.some((key) => key in set)) {
         return jsonResponse(setupRejection("duplicate_operation"));
+      }
+      const schema = state.getExtensionSetup(name);
+      const declaredSecrets = new Set(schema.secrets.map((field) => field.name));
+      const declaredEndpoints = new Set(
+        schema.endpoints.map((field) => field.name)
+      );
+      const secretKeys = Object.keys(body.secrets);
+      const endpointKeys = [...Object.keys(set), ...clear];
+      if (
+        secretKeys.some((key) => declaredEndpoints.has(key)) ||
+        endpointKeys.some((key) => declaredSecrets.has(key))
+      ) {
+        return jsonResponse(setupRejection("wrong_field_kind"));
+      }
+      if (
+        secretKeys.some((key) => !declaredSecrets.has(key)) ||
+        endpointKeys.some((key) => !declaredEndpoints.has(key))
+      ) {
+        return jsonResponse(setupRejection("undeclared_field"));
       }
       for (const url of Object.values(set)) {
         const category = endpointUrlRejection(url);
         if (category) return jsonResponse(setupRejection(category));
       }
       return jsonResponse(
-        state.submitExtensionSetup(
-          firstCapture(match),
-          body.secrets,
-          body.endpoints
-        )
+        state.submitExtensionSetup(name, body.secrets, body.endpoints)
       );
     },
   },

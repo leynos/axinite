@@ -104,7 +104,7 @@ pub async fn extensions_setup_submit_handler(
                 message: application.message().to_string(),
                 activated: application.activated(),
                 auth_url: application.auth_url().map(String::from),
-                category: None,
+                category: application.category().map(String::from),
                 ready,
                 outcomes: application
                     .outcomes()

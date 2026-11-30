@@ -238,3 +238,33 @@ async fn create_if_absent_inserts_a_missing_value() {
         .unwrap();
     assert_eq!(stored.expose(), "fresh");
 }
+
+#[tokio::test]
+async fn create_if_absent_replaces_an_expired_value() {
+    let store = test_store();
+    let past = chrono::Utc::now() - chrono::Duration::seconds(60);
+    NativeSecretsStore::create(
+        &store,
+        "user1",
+        CreateSecretParams::new("token", "expired").with_expiry(past),
+    )
+    .await
+    .unwrap();
+
+    let created = NativeSecretsStore::create_if_absent(
+        &store,
+        "user1",
+        CreateSecretParams::new("token", "fresh"),
+    )
+    .await
+    .unwrap();
+
+    assert!(
+        created.is_some(),
+        "an expired row must not block a new value"
+    );
+    let stored = NativeSecretsStore::get_decrypted(&store, "user1", "token")
+        .await
+        .unwrap();
+    assert_eq!(stored.expose(), "fresh");
+}

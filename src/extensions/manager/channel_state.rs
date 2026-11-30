@@ -240,7 +240,16 @@ impl ExtensionManager {
             return ToolAuthState::NeedsSetup;
         }
         match &cap_file.auth {
-            Some(auth) => self.auth_section_state(auth).await,
+            Some(auth) => match self.auth_section_state(auth).await {
+                // The token covers OAuth client fields, not an unrelated
+                // required setup secret.
+                ToolAuthState::Ready
+                    if !super::setup_schema::non_oauth_credentials_ready(&snapshot) =>
+                {
+                    ToolAuthState::NeedsSetup
+                }
+                state => state,
+            },
             None if snapshot.secret_statuses().is_empty() => ToolAuthState::NoAuth,
             None if snapshot.secrets_ready() => ToolAuthState::Ready,
             None => ToolAuthState::NeedsSetup,

@@ -999,6 +999,32 @@ explicit operations; never imply that an error proves no commit occurred.
     lifetime, and the approved plan state; the mock backend rejects unknown
     members, invalid endpoint URLs, and duplicate set/clear operations with the
     Rust response contract.
+- [x] 2026-11-30: A third local `coderabbit review --agent` on `fa9e66a3`
+  returned 16 findings (3 major, 12 minor, 1 trivial). Repaired them.
+  - **Major — non-OAuth credentials.** A valid access token now satisfies only
+    OAuth client fields. Any other required declared secret (for example an
+    API key) remains a setup obligation in `check_tool_auth_status`,
+    `setup_readiness`, and activation readiness. A test covers both the
+    missing and stored API-key cases.
+  - **Major — durable purge intent.** A failed OAuth purge records a
+    `<tool>_oauth_purge_pending` marker. Every later submission checks it and
+    retries the purge before activation, clearing the marker on success. A
+    one-shot delete failure test proves the retry and the cleared marker.
+  - **Major — paused-save drafts.** The Solid mutation variable now carries
+    the extension name and an immutable draft captured at save time, so a
+    mutation paused offline cannot resume with another extension's values.
+  - **Minor fixes.** Failed-but-not-rejected submissions report a stable
+    category (`state_unknown`, `write_indeterminate`, or
+    `grant_cleanup_failed`); the PostgreSQL schema test runs migrations first;
+    a generated secret sets the credential-changed flag; a write that may have
+    committed also forces a grant purge; a tool whose capabilities cannot be
+    loaded is not ready; the whole `2001::/23` IETF block is rejected; the
+    backend binding contract decrypts the replaced row; `.gitattributes` pins
+    LF for the mapped files; conditional creation replaces expired rows in
+    memory, PostgreSQL, and libSQL; the Hindi kept label is corrected; drafts
+    clear per submitted entry so newer edits survive; the legacy panel refuses
+    a second in-flight submission from an Enter key; and the mock backend
+    rejects undeclared and wrong-kind setup names.
 
 ## Surprises & discoveries
 

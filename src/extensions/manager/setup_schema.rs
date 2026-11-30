@@ -67,16 +67,21 @@ impl ExtensionManager {
 
     /// Whether a tool's credential requirement is met.
     ///
-    /// An auth section is token-authoritative: the access token decides, and
-    /// intermediate client credentials do not newly block it. Without one,
-    /// every required declared secret must be stored.
+    /// An auth section is token-authoritative only for *OAuth* credentials:
+    /// the access token satisfies the intermediate client fields, but any
+    /// unrelated required setup secret (for example an API key) must still be
+    /// stored. Without an auth section, every required declared secret must be
+    /// stored.
     async fn tool_credentials_ready(&self, name: &str, snapshot: &SetupSnapshot) -> bool {
         match self.load_tool_capabilities(name).await {
             Some(cap_file) => match &cap_file.auth {
-                Some(auth) => auth_satisfied(self.auth_section_state(auth).await),
+                Some(auth) => {
+                    auth_satisfied(self.auth_section_state(auth).await)
+                        && non_oauth_credentials_ready(snapshot)
+                }
                 None => snapshot.secrets_ready(),
             },
-            None => snapshot.secrets_ready(),
+            None => false,
         }
     }
 
@@ -109,10 +114,14 @@ impl ExtensionManager {
     }
 
     /// Whether a tool's declared credentials are present for activation.
+    ///
+    /// An auth section means the access token is not required before its OAuth
+    /// flow starts, but non-OAuth required secrets still are.
     async fn tool_credentials_present(&self, name: &str, snapshot: &SetupSnapshot) -> bool {
         match self.load_tool_capabilities(name).await {
-            Some(cap_file) if cap_file.auth.is_some() => true,
-            _ => snapshot.secrets_ready(),
+            Some(cap_file) if cap_file.auth.is_some() => non_oauth_credentials_ready(snapshot),
+            Some(_) => snapshot.secrets_ready(),
+            None => false,
         }
     }
 
@@ -228,6 +237,23 @@ impl ExtensionManager {
 /// is satisfied. `NeedsAuth` and `NeedsSetup` are not.
 fn auth_satisfied(state: ToolAuthState) -> bool {
     matches!(state, ToolAuthState::Ready | ToolAuthState::NoAuth)
+}
+
+/// Whether every required declared secret that the auth section does not cover
+/// is stored.
+///
+/// OAuth client fields are intermediate and may be resolved by the auth flow;
+/// other required secrets remain setup obligations even when a token exists.
+pub(super) fn non_oauth_credentials_ready(snapshot: &SetupSnapshot) -> bool {
+    snapshot.declarations().iter().all(|field| match field {
+        SetupField::Secret(secret)
+            if !secret.optional
+                && !super::oauth_flow::is_oauth_client_field(secret.name.as_str()) =>
+        {
+            snapshot.secret_provided(&secret.name) == Some(true)
+        }
+        _ => true,
+    })
 }
 
 /// Drop declarations for OAuth client fields the host supplies itself.

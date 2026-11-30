@@ -252,9 +252,14 @@ fn is_srv6(segments: [u16; 8]) -> bool {
 
 // Global unicast is 2000::/3 (2000:: through 3fff::). Everything else is
 // reserved by the IANA registry, including deprecated site-local fec0::/10
-// and the unassigned 4000::/3 and 8000::/3 blocks.
+// and the unassigned 4000::/3 and 8000::/3 blocks. The 2001::/23 IETF
+// protocol-assignment block is rejected as a whole: most of it is not
+// globally reachable, and the few anycast exceptions are not worth a
+// confidentiality exception.
 fn is_reserved_ipv6(segments: [u16; 8]) -> bool {
-    segments[0] & 0xe000 != 0x2000
+    let not_global_unicast = segments[0] & 0xe000 != 0x2000;
+    let ietf_assignments = segments[0] == 0x2001 && segments[1] < 0x0200;
+    not_global_unicast || ietf_assignments
 }
 
 // Unique local fc00::/7 and link-local fe80::/10.

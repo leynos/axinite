@@ -63,6 +63,7 @@ fn accepts_and_canonicalizes_public_https(#[case] raw: &str, #[case] canonical: 
 #[case("https://[fec0::1]/jmap", EndpointRejection::NonPublicAddress)]
 #[case("https://[4000::1]/jmap", EndpointRejection::NonPublicAddress)]
 #[case("https://[8000::1]/jmap", EndpointRejection::NonPublicAddress)]
+#[case("https://[2001:100::1]/jmap", EndpointRejection::NonPublicAddress)]
 #[case("https://home.arpa/jmap", EndpointRejection::LocalHostname)]
 #[case("https://home.arpa./jmap", EndpointRejection::LocalHostname)]
 #[case("https://example.com\\@evil.com", EndpointRejection::InvalidCharacter)]

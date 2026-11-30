@@ -153,7 +153,14 @@ impl NativeSecretsStore for LibSqlSecretsStore {
                 r#"
                 INSERT INTO secrets (id, user_id, name, encrypted_value, key_salt, provider, expires_at, created_at, updated_at)
                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)
-                ON CONFLICT (user_id, name) DO NOTHING
+                ON CONFLICT (user_id, name) DO UPDATE SET
+                    encrypted_value = excluded.encrypted_value,
+                    key_salt = excluded.key_salt,
+                    provider = excluded.provider,
+                    expires_at = excluded.expires_at,
+                    updated_at = excluded.updated_at
+                WHERE secrets.expires_at IS NOT NULL
+                  AND secrets.expires_at <= excluded.updated_at
                 "#,
                 libsql::params![
                     id.to_string(),

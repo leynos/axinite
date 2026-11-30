@@ -2653,11 +2653,15 @@ function renderConfigureModal(name, setup) {
 }
 
 function submitConfigureModal(name, fields) {
-  const payload = collectConfigurePayload(fields);
-  const btns = document.querySelectorAll('.configure-actions button');
   // Bind the completion to the panel that submitted it; a late response for
   // one extension must not close or rewrite another extension's panel.
   const overlay = document.querySelector('.configure-overlay');
+  if (!overlay || overlay.dataset.submitting === 'true') {
+    return;
+  }
+  overlay.dataset.submitting = 'true';
+  const payload = collectConfigurePayload(fields);
+  const btns = document.querySelectorAll('.configure-actions button');
   setConfigureButtonsDisabled(btns, true);
 
   apiFetch('/api/extensions/' + encodeURIComponent(name) + '/setup', {
@@ -2709,7 +2713,10 @@ function handleConfigureResponse(name, res, btns, overlay) {
     // user retry deliberately instead of resubmitting stale input.
     clearConfigureInputs();
     reloadConfigureStatus(name)
-      .finally(function() { setConfigureButtonsDisabled(btns, false); });
+      .finally(function() {
+        if (overlay) overlay.dataset.submitting = 'false';
+        setConfigureButtonsDisabled(btns, false);
+      });
     showToast(res.message || 'Configuration failed', 'error');
     return;
   }
@@ -2737,7 +2744,10 @@ function handleConfigureFailure(name, err, btns, overlay) {
   // rather than resubmitting secrets.
   clearConfigureInputs();
   reloadConfigureStatus(name)
-    .finally(function() { setConfigureButtonsDisabled(btns, false); });
+    .finally(function() {
+      if (overlay) overlay.dataset.submitting = 'false';
+      setConfigureButtonsDisabled(btns, false);
+    });
   showToast(
     'Outcome unknown: ' + err.message + '. Reloading the stored state; check it before retrying.',
     'error'

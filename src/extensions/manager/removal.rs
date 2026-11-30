@@ -216,22 +216,51 @@ impl ExtensionManager {
             return Ok(());
         };
         if auth_cfg.oauth.is_none() {
+            self.clear_oauth_purge_pending(name).await;
             return Ok(());
         }
         let secret_name = &auth_cfg.secret_name;
         let scopes = format!("{secret_name}_scopes");
         let refresh = format!("{secret_name}_refresh_token");
         for target in [secret_name.as_str(), scopes.as_str(), refresh.as_str()] {
-            self.secrets
-                .delete(&self.user_id, target)
-                .await
-                .map_err(|_| {
-                    ExtensionError::Other(
-                        "the previous OAuth grant could not be cleared".to_string(),
-                    )
-                })?;
+            if self.secrets.delete(&self.user_id, target).await.is_err() {
+                // Record that a purge is still owed, so a later submission
+                // retries it before activating with a stale grant.
+                self.record_oauth_purge_pending(name).await;
+                return Err(ExtensionError::Other(
+                    "the previous OAuth grant could not be cleared".to_string(),
+                ));
+            }
         }
+        self.clear_oauth_purge_pending(name).await;
         Ok(())
+    }
+
+    /// Whether a previous credential write still owes an OAuth grant purge.
+    pub(super) async fn oauth_purge_pending(&self, name: &str) -> bool {
+        self.secrets
+            .exists(&self.user_id, &oauth_purge_marker(name))
+            .await
+            .unwrap_or(false)
+    }
+
+    /// Record that the grant purge must be retried.
+    ///
+    /// Best effort: if the store cannot create the marker either, the caller
+    /// still reports the purge failure and the user retries.
+    async fn record_oauth_purge_pending(&self, name: &str) {
+        let marker = oauth_purge_marker(name);
+        let params = crate::secrets::CreateSecretParams::new(marker.as_str(), "pending")
+            .with_provider(name.to_string());
+        let _ = self.secrets.create(&self.user_id, params).await;
+    }
+
+    /// Clear a satisfied purge marker.
+    async fn clear_oauth_purge_pending(&self, name: &str) {
+        let _ = self
+            .secrets
+            .delete(&self.user_id, &oauth_purge_marker(name))
+            .await;
     }
 
     /// Read a capabilities.json file and revoke owner-scoped credential
@@ -293,4 +322,9 @@ impl ExtensionManager {
         }
         removed
     }
+}
+
+/// Secret name recording an OAuth grant purge that must be retried.
+fn oauth_purge_marker(name: &str) -> String {
+    format!("{name}_oauth_purge_pending")
 }

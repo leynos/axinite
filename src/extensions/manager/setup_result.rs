@@ -1,6 +1,6 @@
 //! The result of executing one setup submission.
 
-use super::setup_apply::FieldOutcomeReport;
+use super::setup_apply::{FieldOutcome, FieldOutcomeReport};
 use super::setup_schema::SetupSnapshot;
 
 /// Result of executing one setup submission.
@@ -62,6 +62,28 @@ impl SetupApplication {
     /// Human-readable, value-free result message.
     pub fn message(&self) -> &str {
         &self.message
+    }
+
+    /// The stable, value-free category for a submission that did not fully
+    /// succeed, or `None` when it did.
+    pub fn category(&self) -> Option<&'static str> {
+        if self.succeeded() {
+            return None;
+        }
+        if !self.readiness_known {
+            return Some("state_unknown");
+        }
+        if self
+            .outcomes
+            .iter()
+            .any(|report| report.outcome() == FieldOutcome::Indeterminate)
+        {
+            return Some("write_indeterminate");
+        }
+        if self.error.is_some() {
+            return Some("grant_cleanup_failed");
+        }
+        None
     }
 
     /// Whether the submission wrote at least one credential.
