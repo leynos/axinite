@@ -1056,6 +1056,19 @@ explicit operations; never imply that an error proves no commit occurred.
     `extensions-preview.tsx` module sizes are pre-existing or proof-cohesion
     constraints, not defects; the mock backend's Slack `authenticated` flag is
     demo-fixture behaviour outside the setup contract.
+- [x] 2026-11-30: Final local and hosted gate evidence at `da57f281`. Scrutineer
+  ran all nine targets sequentially on the committed tree: `make check-fmt`,
+  `make lint` (four Clippy lanes, both Whitaker lanes, Interrogate 100%),
+  `make typecheck`, `make markdownlint`, `make nixie`, `make test` (4778
+  passed, 12 skipped), the endpoint proof (28 verified, 0 errors),
+  `make frontend-verify`, and `make rust-audit` (19 manifests, 0
+  vulnerabilities, 9 allowed warnings). Hosted CI reports 45 passing checks and
+  no failures, including `CodeScene Code Health Review`, `Dependency Audit`,
+  `Frontend verification`, `Tests (default)`, and `E2E Tests`. The local
+  CodeRabbit CLI could not review this head: the plan's 10 included reviews
+  were exhausted (two rate-limit responses). The hosted CodeRabbit review
+  request remains queued; it is the remaining reviewer. Logs:
+  `/tmp/{check-fmt,lint,typecheck,markdownlint,nixie,test,verus,frontend-verify,rust-audit}-<worktree>-2-1-1-round6.out`.
 
 ## Surprises & discoveries
 
