@@ -14,7 +14,7 @@ use crate::extensions::{ExtensionError, ExtensionKind};
 use crate::secrets::CreateSecretParams;
 
 use super::ExtensionManager;
-use super::setup_result::{GrantCleanupFailure, SetupApplication};
+use super::setup_result::{CompletedSetup, GrantCleanupFailure, SetupApplication};
 use super::setup_schema::setup_rejection;
 
 /// What happened to one declared field during a submission.
@@ -186,14 +186,14 @@ impl ExtensionManager {
             .finish_setup(name, &snapshot, execution.wrote_secret)
             .await;
 
-        Ok(SetupApplication::completed(
-            execution.outcomes,
+        Ok(SetupApplication::completed(CompletedSetup {
+            outcomes: execution.outcomes,
             snapshot,
             message,
             activated,
             auth_url,
-            execution.wrote_secret,
-        ))
+            credentials_changed: execution.wrote_secret,
+        }))
     }
 
     /// Purge a tool's OAuth grant when the submission wrote a credential.

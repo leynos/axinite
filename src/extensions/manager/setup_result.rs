@@ -3,6 +3,16 @@
 use super::setup_apply::{FieldOutcome, FieldOutcomeReport};
 use super::setup_schema::SetupSnapshot;
 
+/// Inputs for a completed submission result.
+pub(super) struct CompletedSetup {
+    pub outcomes: Vec<FieldOutcomeReport>,
+    pub snapshot: SetupSnapshot,
+    pub message: String,
+    pub activated: bool,
+    pub auth_url: Option<String>,
+    pub credentials_changed: bool,
+}
+
 /// Inputs for a failed OAuth-grant cleanup result.
 pub(super) struct GrantCleanupFailure {
     pub outcomes: Vec<FieldOutcomeReport>,
@@ -90,22 +100,15 @@ impl SetupApplication {
     }
 
     /// The submission completed and its activation result is recorded.
-    pub(super) fn completed(
-        outcomes: Vec<FieldOutcomeReport>,
-        snapshot: SetupSnapshot,
-        message: String,
-        activated: bool,
-        auth_url: Option<String>,
-        credentials_changed: bool,
-    ) -> Self {
+    pub(super) fn completed(input: CompletedSetup) -> Self {
         Self {
-            outcomes,
-            snapshot,
+            outcomes: input.outcomes,
+            snapshot: input.snapshot,
             readiness_known: true,
-            activated,
-            auth_url,
-            message,
-            credentials_changed,
+            activated: input.activated,
+            auth_url: input.auth_url,
+            message: input.message,
+            credentials_changed: input.credentials_changed,
             error: None,
         }
     }

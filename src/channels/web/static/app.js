@@ -2796,16 +2796,7 @@ function reloadConfigureStatus(name) {
   setConfigureInputsDisabled(true);
   return apiFetch('/api/extensions/' + encodeURIComponent(name) + '/setup')
     .then(function(setup) {
-      if (document.querySelector('.configure-overlay') !== overlay) {
-        return;
-      }
-      const secrets = setup.secrets || [];
-      const endpoints = setup.endpoints || [];
-      if (secrets.length > 0 || endpoints.length > 0) {
-        renderConfigureModal(name, setup);
-      } else {
-        setConfigureInputsDisabled(false);
-      }
+      renderReloadedSetup(overlay, name, setup);
     })
     .catch(function() {
       // The toast already told the user the outcome is uncertain.
@@ -2813,6 +2804,20 @@ function reloadConfigureStatus(name) {
         setConfigureInputsDisabled(false);
       }
     });
+}
+
+/** Re-render the reloaded schema only if its own panel is still open. */
+function renderReloadedSetup(overlay, name, setup) {
+  if (document.querySelector('.configure-overlay') !== overlay) {
+    return;
+  }
+  const secrets = setup.secrets || [];
+  const endpoints = setup.endpoints || [];
+  if (secrets.length > 0 || endpoints.length > 0) {
+    renderConfigureModal(name, setup);
+  } else {
+    setConfigureInputsDisabled(false);
+  }
 }
 
 /** Enable or disable every configure action button. */
