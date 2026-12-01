@@ -1144,8 +1144,18 @@ explicit operations; never imply that an error proves no commit occurred.
     `make frontend-check`, `make frontend-test` (626 tests), and
     `make frontend-build` pass; `test_endpoint_setup.py` passes 9/9 against a
     rebuilt binary. `cs delta` reports no new function-level findings; the
-    legacy `app.js` file-level metrics remain degraded as on `main`. The full
-    deterministic gate set and the hosted re-review are still outstanding.
+    legacy `app.js` file-level metrics remain degraded as on `main`.
+- [x] 2026-12-01: Final gate evidence at `52d79678`, produced by the scrutineer
+  on the clean committed tree: `make check-fmt`; `make lint` (four Clippy
+  lanes, both Whitaker lanes, Interrogate 1810/1810); `make typecheck` (four
+  lanes); `make markdownlint`; `make nixie`; `make test` (4802 passed, 12
+  skipped); `make verus` (4 verified, 0 errors) and the endpoint proof (28
+  verified, 0 errors); `make frontend-verify`; `make rust-audit` (0
+  vulnerabilities); `make test-workflow-contracts` (2123 passed, 11 skipped);
+  `make test-github-tool`; `make test-libsql-transport`; the metrics-gated
+  telemetry tests (2 passed); and E2E (44 passed, 1 skipped, including the 9
+  endpoint scenarios). Logs: `/tmp/*-ab69994d-2-1-1-final4.out`. The inline
+  review replies and the hosted re-review remain.
 
 ## Surprises & discoveries
 
