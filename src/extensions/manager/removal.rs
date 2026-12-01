@@ -218,7 +218,9 @@ impl ExtensionManager {
             return Ok(());
         };
         if auth_cfg.oauth.is_none() {
-            self.clear_oauth_purge_pending(name).await;
+            // No grant can be stale, so a marker that cannot be cleared is
+            // only a future no-op, not a reason to block activation.
+            let _ = self.clear_oauth_purge_pending(name).await;
             return Ok(());
         }
         // Record the obligation before the first destructive step. If the marker
@@ -240,7 +242,10 @@ impl ExtensionManager {
                 ));
             }
         }
-        self.clear_oauth_purge_pending(name).await;
+        // The grant is gone, but leaving its retry marker behind would make
+        // a later endpoint-only submission purge again. Report it so the
+        // caller blocks activation and the user retries.
+        self.clear_oauth_purge_pending(name).await?;
         Ok(())
     }
 
@@ -280,7 +285,7 @@ impl ExtensionManager {
     }
 
     /// Clear a satisfied purge marker.
-    async fn clear_oauth_purge_pending(&self, name: &str) {
+    async fn clear_oauth_purge_pending(&self, name: &str) -> Result<(), ExtensionError> {
         if self
             .secrets
             .delete(&self.user_id, &oauth_purge_marker(name))
@@ -292,7 +297,11 @@ impl ExtensionManager {
                 extension = name,
                 "Failed to clear the OAuth purge marker"
             );
+            return Err(ExtensionError::Other(
+                "the OAuth grant was cleared but its retry marker remains".to_string(),
+            ));
         }
+        Ok(())
     }
 
     /// Read a capabilities.json file and revoke owner-scoped credential

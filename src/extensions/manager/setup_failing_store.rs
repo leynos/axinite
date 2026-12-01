@@ -17,6 +17,7 @@ pub(crate) struct FailingSecretsStore {
     fail_creates: bool,
     fail_deletes: bool,
     fail_deletes_once: AtomicBool,
+    fail_marker_deletes: bool,
     delete_attempts: AtomicUsize,
     create_attempts: AtomicUsize,
 }
@@ -31,6 +32,7 @@ impl FailingSecretsStore {
             fail_creates: false,
             fail_deletes: false,
             fail_deletes_once: AtomicBool::new(false),
+            fail_marker_deletes: false,
             delete_attempts: AtomicUsize::new(0),
             create_attempts: AtomicUsize::new(0),
         }
@@ -46,6 +48,7 @@ impl FailingSecretsStore {
             fail_creates: true,
             fail_deletes: false,
             fail_deletes_once: AtomicBool::new(false),
+            fail_marker_deletes: false,
             delete_attempts: AtomicUsize::new(0),
             create_attempts: AtomicUsize::new(0),
         }
@@ -60,6 +63,22 @@ impl FailingSecretsStore {
             fail_creates: false,
             fail_deletes: true,
             fail_deletes_once: AtomicBool::new(false),
+            fail_marker_deletes: false,
+            delete_attempts: AtomicUsize::new(0),
+            create_attempts: AtomicUsize::new(0),
+        }
+    }
+
+    /// A store whose OAuth purge-marker delete fails but grant deletes work.
+    pub(crate) fn failing_marker_deletes() -> Self {
+        let crypto = crypto(TEST_CRYPTO_KEY);
+        Self {
+            inner: InMemorySecretsStore::new(crypto),
+            fail_reads: false,
+            fail_creates: false,
+            fail_deletes: false,
+            fail_deletes_once: AtomicBool::new(false),
+            fail_marker_deletes: true,
             delete_attempts: AtomicUsize::new(0),
             create_attempts: AtomicUsize::new(0),
         }
@@ -74,6 +93,7 @@ impl FailingSecretsStore {
             fail_creates: false,
             fail_deletes: false,
             fail_deletes_once: AtomicBool::new(true),
+            fail_marker_deletes: false,
             delete_attempts: AtomicUsize::new(0),
             create_attempts: AtomicUsize::new(0),
         }
@@ -87,6 +107,17 @@ impl FailingSecretsStore {
     /// How many create calls the store received.
     pub(crate) fn create_attempts(&self) -> usize {
         self.create_attempts.load(Ordering::SeqCst)
+    }
+
+    /// Whether this delete should be refused, consuming the once-only flag.
+    fn should_fail_delete(&self, name: &str) -> bool {
+        if self.fail_deletes {
+            return true;
+        }
+        if self.fail_deletes_once.swap(false, Ordering::SeqCst) {
+            return true;
+        }
+        self.fail_marker_deletes && name.ends_with("_oauth_purge_pending")
     }
 }
 
@@ -162,7 +193,7 @@ impl crate::secrets::NativeSecretsStore for FailingSecretsStore {
 
     async fn delete(&self, user_id: &str, name: &str) -> Result<bool, crate::secrets::SecretError> {
         self.delete_attempts.fetch_add(1, Ordering::SeqCst);
-        if self.fail_deletes || self.fail_deletes_once.swap(false, Ordering::SeqCst) {
+        if self.should_fail_delete(name) {
             return Err(crate::secrets::SecretError::Database(
                 "test backend unavailable".to_string(),
             ));

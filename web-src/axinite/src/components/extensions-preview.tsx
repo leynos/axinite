@@ -290,19 +290,25 @@ function endpointPlaceholder(field: EndpointFieldInfo, t: TranslateFn): string {
   return field.prompt;
 }
 
-/** Endpoint replacements to submit: non-empty and not marked for clearing. */
-function endpointSetValues(
+/**
+ * Endpoint replacements to submit: non-empty and not marked for clearing.
+ *
+ * Built with `Object.fromEntries` so a manifest-declared name such as
+ * `__proto__` becomes an own data property instead of invoking the prototype
+ * setter.
+ */
+export function endpointSetValues(
   values: Record<string, string>,
   clears: Record<string, boolean>
 ) {
-  const set: Record<string, string> = {};
+  const set: Array<[string, string]> = [];
   for (const [name, value] of Object.entries(values)) {
     const trimmed = value.trim();
     if (trimmed.length > 0 && clears[name] !== true) {
-      set[name] = trimmed;
+      set.push([name, trimmed]);
     }
   }
-  return set;
+  return Object.fromEntries(set);
 }
 
 /**
