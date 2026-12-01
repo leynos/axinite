@@ -114,6 +114,10 @@ fn valid_generated_length(length: usize) -> bool {
 }
 
 /// Generate `length` random bytes, hex-encoded.
+///
+/// `OsRng` is deliberately the setup path's only entropy call: the value is
+/// opaque to callers and never compared in tests, so an injected source would
+/// add a port without buying determinism.
 fn random_hex(length: usize) -> String {
     let mut bytes = vec![0u8; length];
     OsRng.fill_bytes(&mut bytes);

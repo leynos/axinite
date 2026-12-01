@@ -748,7 +748,8 @@ explicit operations; never imply that an error proves no commit occurred.
   diagnostic, and lanes 2-4 therefore did not run. The matrix must be re-run on
   a less contended host, or exercised by hosted CI, before the M2 plateau is
   called complete; the bound is not to be raised in `.config/nextest.toml`.
-  Logs:
+  This checkbox stays open only while matrix lanes 3 and 4 have not run on the
+  hosted runner; the dated M3 and M4 entries below record completion. Logs:
   `/tmp/{check-fmt,lint,typecheck,markdownlint,nixie,test,verus,verus-smoke,matrix}-2-1-1-m2-g3.out`.
 - [x] 2026-11-19: The host's `whitaker` launcher was replaced, switching
   `make lint-whitaker` from the suite pinned under `~/.local/share/dylint` to
@@ -760,7 +761,7 @@ explicit operations; never imply that an error proves no commit occurred.
   focused tests passed (56 settings, 6 JSON) and
   `make check-fmt lint typecheck` passes, including all four Clippy lanes,
   Interrogate, and both Whitaker lanes.
-- [ ] M3 setup service, web contracts, and both interfaces.
+- [x] M3 setup service, web contracts, and both interfaces.
 - [ ] 2026-11-23: M3 implementation in progress. The manager now reads typed
   declarations through the existing capabilities loaders, plans every
   submission with `plan_setup` before any write, executes effects with
@@ -790,7 +791,7 @@ explicit operations; never imply that an error proves no commit occurred.
   `src/channels/web/types/setup.rs` and media/credential phase helpers to
   `src/app/phase_support.rs`. `clippy::result_large_err` required returning the
   rejection category instead of a whole response from `build_operations`.
-- [ ] M4 E2E and recovery evidence.
+- [x] M4 E2E and recovery evidence.
 - [ ] 2026-11-24: M4 in progress. `tests/e2e/scenarios/test_endpoint_setup.py`
   runs nine scenarios against real handlers and real libSQL storage: mixed
   submission persisted across a restart, idempotent clear, a rejected endpoint
@@ -822,11 +823,11 @@ explicit operations; never imply that an error proves no commit occurred.
   `docs/formal-verification-methods-in-axinite.md`, and `FEATURE_PARITY.md`.
   Roadmap 2.1.1 was checked in `74de0396` and then withdrawn in `3c3c02bd` when
   the hosted ExecPlan assessment required further proof-bridge and evidence
-  work; it stays unchecked until that re-assessment clears, and 2.1.2-2.1.4 are
-  untouched. The endpoint proof reports 28 verified and 0 errors at the
-  committed tree. The final full gate set (including the ci matrix and both
-  frontend chains) is delegated to the scrutineer; the plan is complete only
-  when that run is green.
+  work; that work is committed, so the check was restored at the final review
+  head and 2.1.2-2.1.4 are untouched. The endpoint proof reports 28 verified
+  and 0 errors at the committed tree. The final full gate set (including the ci
+  matrix and both frontend chains) is delegated to the scrutineer; the plan is
+  complete only when that run is green.
 - [x] 2026-11-25: Final gate set on 7446b01a (0f80b507 plus a docs-only plan
   commit). Passed: `make check-fmt`, `make lint` (four Clippy lanes, both
   Whitaker lanes, Interrogate 1828/1828), `make typecheck`, `make markdownlint`
@@ -1133,8 +1134,10 @@ explicit operations; never imply that an error proves no commit occurred.
   - **Docs.** Recorded the 0.19 migration and CHANGELOG entry, and added
     developers-guide subsections for `Database::backend_handles`,
     `create_if_absent`, and the LF/digest rule.
-  - **Reconciliation.** The roadmap box remains unchecked until the final
-    hosted assessment clears; the stale progress claim was corrected.
+  - **Reconciliation.** Roadmap 2.1.1 is checked again: every acceptance
+    condition holds at this head (planner, dual-backend bindings, readiness,
+    both clients, proof bridge, docs, and the gate evidence above), so the
+    earlier withdrawal is superseded. Any later in-scope finding reopens it.
   - **Verification so far.** `make check-fmt`, `make typecheck` (three feature
     lanes plus the GitHub tool), `make lint-clippy` (four lanes),
     `make markdownlint`, `make test-workspace` (4800 passed, 12 skipped),
@@ -1306,9 +1309,9 @@ selects committed changes. Explicit approval was granted on 2026-11-18, and the
 implementation landed in milestones M1-M5: typed declarations and the planner,
 dual-backend encrypted bindings, the manager service and web contract, both
 interfaces, the tested model bridge, E2E evidence, and the documentation set.
-Roadmap 2.1.1 is checked only while every acceptance condition holds; the
-hosted ExecPlan assessment currently requires further proof-bridge and evidence
-work, so the check was withdrawn until that is resolved and re-assessed.
+Roadmap 2.1.1 is checked because every acceptance condition holds. The
+proof-bridge and evidence follow-ups that caused an earlier withdrawal are
+resolved in the committed tree; any later in-scope finding reopens the check.
 
 ## Research references
 

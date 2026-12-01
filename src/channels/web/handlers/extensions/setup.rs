@@ -15,7 +15,7 @@ use crate::channels::web::types::{
     SecretFieldInfo, SetupBlockerInfo, SetupOutcomeInfo, SseEvent,
 };
 use crate::extensions::setup::{CredentialName, EndpointName, SetupField, SetupOperation};
-use crate::extensions::{ExtensionError, ExtensionManager};
+use crate::extensions::{ExtensionError, ExtensionManager, SetupApplication};
 
 pub async fn extensions_setup_handler(
     State(state): State<Arc<GatewayState>>,
@@ -72,64 +72,74 @@ pub async fn extensions_setup_submit_handler(
 
     // Deserialize here rather than through `Json`, whose rejection text can
     // quote the submitted value. Every failure below is value-free.
-    let req: ExtensionSetupRequest = match serde_json::from_slice(&body) {
-        Ok(req) => req,
-        Err(_) => return Ok(Json(rejected_without_snapshot("malformed_request"))),
-    };
-
-    let operations = match build_operations(&req) {
+    let operations = match decode_setup_request(&body) {
         Ok(operations) => operations,
         Err(category) => return Ok(Json(rejected_without_snapshot(category))),
     };
 
     match ext_mgr.apply_setup(&name, operations).await {
         Ok(application) => {
-            let succeeded = application.succeeded();
-            // A partial or unreadable result must not look like a completed
-            // auth flow to other clients.
-            if succeeded {
-                broadcast(&state, &name, true, application.message());
-            } else {
-                broadcast(&state, &name, false, application.message());
-            }
-            // Recompute readiness from the stores, including auth, rather
-            // than trusting the post-write snapshot alone.
-            let ready = application.readiness_known()
-                && match ext_mgr
-                    .setup_readiness_from(&name, application.snapshot())
-                    .await
-                {
-                    Ok(ready) => ready,
-                    Err(error) => {
-                        tracing::warn!(
-                            extension = %name,
-                            error = %error,
-                            "Failed to recompute extension readiness after setup"
-                        );
-                        false
-                    }
-                };
-            Ok(Json(ExtensionSetupSubmitResponse {
-                success: succeeded,
-                message: application.message().to_string(),
-                activated: application.activated(),
-                auth_url: application.auth_url().map(String::from),
-                category: application.category().map(String::from),
-                ready,
-                outcomes: application
-                    .outcomes()
-                    .iter()
-                    .map(|report| SetupOutcomeInfo {
-                        field: report.field().as_str().to_string(),
-                        kind: report.field().kind().to_string(),
-                        outcome: report.outcome().as_str().to_string(),
-                    })
-                    .collect(),
-                endpoints: endpoint_fields(application.snapshot()),
-                blockers: blocker_fields(application.snapshot()),
-            }))
+            publish_setup_outcome(&state, &name, &application);
+            Ok(Json(
+                project_setup_success(ext_mgr, &name, application).await,
+            ))
         }
         Err(error) => Ok(Json(rejection(ext_mgr, &name, &error).await)),
+    }
+}
+
+/// Decode the body into typed operations, rejecting an unparsable request.
+fn decode_setup_request(body: &[u8]) -> Result<Vec<SetupOperation>, &'static str> {
+    let req: ExtensionSetupRequest =
+        serde_json::from_slice(body).map_err(|_| "malformed_request")?;
+    build_operations(&req)
+}
+
+/// Tell other clients that the submission settled, successfully or not.
+fn publish_setup_outcome(state: &GatewayState, name: &str, application: &SetupApplication) {
+    // A partial or unreadable result must not look like a completed auth flow.
+    broadcast(state, name, application.succeeded(), application.message());
+}
+
+/// Project a completed command, recomputing readiness from the stores.
+async fn project_setup_success(
+    ext_mgr: &Arc<ExtensionManager>,
+    name: &str,
+    application: SetupApplication,
+) -> ExtensionSetupSubmitResponse {
+    let ready = application.readiness_known()
+        && match ext_mgr
+            .setup_readiness_from(name, application.snapshot())
+            .await
+        {
+            Ok(ready) => ready,
+            Err(error) => {
+                tracing::warn!(
+                    extension = %name,
+                    error = %error,
+                    "Failed to recompute extension readiness after setup"
+                );
+                false
+            }
+        };
+    ExtensionSetupSubmitResponse {
+        success: application.succeeded(),
+        message: application.message().to_string(),
+        activated: application.activated(),
+        auth_url: application.auth_url().map(String::from),
+        category: application.category().map(String::from),
+        ready,
+        outcomes: application
+            .outcomes()
+            .iter()
+            .map(|report| SetupOutcomeInfo {
+                field: report.field().as_str().to_string(),
+                kind: report.field().kind().to_string(),
+                outcome: report.outcome().as_str().to_string(),
+            })
+            .collect(),
+        endpoints: endpoint_fields(application.snapshot()),
+        blockers: blocker_fields(application.snapshot()),
     }
 }
 

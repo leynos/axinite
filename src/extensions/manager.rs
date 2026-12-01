@@ -357,11 +357,15 @@ mod setup_bdd;
 #[cfg(test)]
 mod setup_channel_auth_tests;
 #[cfg(test)]
+mod setup_credential_expiry_tests;
+#[cfg(test)]
 pub(crate) mod setup_failing_store;
 #[cfg(test)]
 mod setup_fixture;
 #[cfg(test)]
 mod setup_readiness_tests;
+#[cfg(all(test, feature = "metrics"))]
+mod setup_telemetry_tests;
 #[cfg(test)]
 mod setup_tests;
 #[cfg(test)]

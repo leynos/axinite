@@ -23,12 +23,16 @@ pub(super) async fn validate_telegram_bot_token(token: &str) -> Result<(), Exten
         .await
         .map_err(request_error)?;
     if !resp.status().is_success() {
-        return Err(ExtensionError::Other(format!(
-            "Invalid bot token (Telegram API returned {})",
-            resp.status()
-        )));
+        return Err(invalid_status_error(resp.status()));
     }
     Ok(())
+}
+
+/// Reject a non-success response without quoting the token or request URL.
+fn invalid_status_error(status: reqwest::StatusCode) -> ExtensionError {
+    ExtensionError::Other(format!(
+        "Invalid bot token (Telegram API returned {status})"
+    ))
 }
 
 /// Format a failed request without the URL that embeds the token.
@@ -43,7 +47,26 @@ fn request_error(error: reqwest::Error) -> ExtensionError {
 mod tests {
     //! Error-formatting tests for the token-bearing request URL.
 
-    use super::request_error;
+    use super::{invalid_status_error, request_error};
+
+    #[test]
+    fn an_invalid_token_error_carries_only_the_status() {
+        let sentinel = "123456:AA-sentinel-token";
+        let formatted = invalid_status_error(reqwest::StatusCode::UNAUTHORIZED).to_string();
+
+        assert!(
+            !formatted.contains(sentinel),
+            "the token must not be included"
+        );
+        assert!(
+            !formatted.contains("api.telegram.org"),
+            "the URL must not be included"
+        );
+        assert!(
+            formatted.contains("401"),
+            "the status stays available for diagnosis"
+        );
+    }
 
     #[tokio::test]
     async fn a_failed_request_error_omits_the_token_and_url() {

@@ -14,6 +14,7 @@ use crate::testing::credentials::TEST_CRYPTO_KEY;
 pub(crate) struct FailingSecretsStore {
     inner: InMemorySecretsStore,
     fail_reads: bool,
+    fail_creates: bool,
     fail_deletes: bool,
     fail_deletes_once: AtomicBool,
     delete_attempts: AtomicUsize,
@@ -27,6 +28,22 @@ impl FailingSecretsStore {
         Self {
             inner: InMemorySecretsStore::new(crypto),
             fail_reads: true,
+            fail_creates: false,
+            fail_deletes: false,
+            fail_deletes_once: AtomicBool::new(false),
+            delete_attempts: AtomicUsize::new(0),
+            create_attempts: AtomicUsize::new(0),
+        }
+    }
+
+    /// A store whose writes fail, modelling a refused credential write.
+    #[cfg(feature = "metrics")]
+    pub(crate) fn failing_creates() -> Self {
+        let crypto = crypto(TEST_CRYPTO_KEY);
+        Self {
+            inner: InMemorySecretsStore::new(crypto),
+            fail_reads: false,
+            fail_creates: true,
             fail_deletes: false,
             fail_deletes_once: AtomicBool::new(false),
             delete_attempts: AtomicUsize::new(0),
@@ -40,6 +57,7 @@ impl FailingSecretsStore {
         Self {
             inner: InMemorySecretsStore::new(crypto),
             fail_reads: false,
+            fail_creates: false,
             fail_deletes: true,
             fail_deletes_once: AtomicBool::new(false),
             delete_attempts: AtomicUsize::new(0),
@@ -53,6 +71,7 @@ impl FailingSecretsStore {
         Self {
             inner: InMemorySecretsStore::new(crypto),
             fail_reads: false,
+            fail_creates: false,
             fail_deletes: false,
             fail_deletes_once: AtomicBool::new(true),
             delete_attempts: AtomicUsize::new(0),
@@ -78,6 +97,11 @@ impl crate::secrets::NativeSecretsStore for FailingSecretsStore {
         params: crate::secrets::CreateSecretParams,
     ) -> Result<crate::secrets::Secret, crate::secrets::SecretError> {
         self.create_attempts.fetch_add(1, Ordering::SeqCst);
+        if self.fail_creates {
+            return Err(crate::secrets::SecretError::Database(
+                "test backend unavailable".to_string(),
+            ));
+        }
         crate::secrets::NativeSecretsStore::create(&self.inner, user_id, params).await
     }
 
@@ -86,6 +110,11 @@ impl crate::secrets::NativeSecretsStore for FailingSecretsStore {
         user_id: &str,
         params: crate::secrets::CreateSecretParams,
     ) -> Result<Option<crate::secrets::Secret>, crate::secrets::SecretError> {
+        if self.fail_creates {
+            return Err(crate::secrets::SecretError::Database(
+                "test backend unavailable".to_string(),
+            ));
+        }
         crate::secrets::NativeSecretsStore::create_if_absent(&self.inner, user_id, params).await
     }
 
