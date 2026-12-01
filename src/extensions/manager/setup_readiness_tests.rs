@@ -314,7 +314,7 @@ async fn removal_without_binding_storage_succeeds_without_endpoints() {
 }
 
 /// A channel manifest whose generated-secret length is far out of range.
-const HUGE_AUTO_SECRET_MANIFEST: &str = r#"{
+pub(super) const HUGE_AUTO_SECRET_MANIFEST: &str = r#"{
   "name": "demo-channel",
   "setup": {
     "required_secrets": [

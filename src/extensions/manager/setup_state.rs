@@ -36,6 +36,31 @@ impl From<EndpointState> for BlockerReason {
     }
 }
 
+/// The authentication requirement read from a tool's capabilities.
+///
+/// Stored in the snapshot so readiness and listing do not re-read the
+/// manifest and cannot disagree with the declarations from the same read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AuthRequirement {
+    /// Secret name holding the access token.
+    pub secret_name: String,
+    /// Environment variable consulted before the user is prompted.
+    pub env_var: Option<String>,
+    /// Whether the tool offers an OAuth flow.
+    pub has_oauth: bool,
+}
+
+impl AuthRequirement {
+    /// Build the requirement from a capabilities auth section.
+    pub fn from_schema(auth: &crate::tools::wasm::AuthCapabilitySchema) -> Self {
+        Self {
+            secret_name: auth.secret_name.clone(),
+            env_var: auth.env_var.clone(),
+            has_oauth: auth.oauth.is_some(),
+        }
+    }
+}
+
 /// One declaration that currently blocks readiness.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SetupBlocker {
@@ -80,6 +105,7 @@ pub struct SetupSnapshot {
     pub(super) declarations: Vec<SetupField>,
     pub(super) secrets: Vec<SecretStatus>,
     pub(super) endpoints: Vec<EndpointStatus>,
+    pub(super) auth: Option<AuthRequirement>,
 }
 
 impl SetupSnapshot {
@@ -91,6 +117,11 @@ impl SetupSnapshot {
     /// Stored state of every declared credential.
     pub fn secret_statuses(&self) -> &[SecretStatus] {
         &self.secrets
+    }
+
+    /// The tool authentication requirement, when one is declared.
+    pub fn auth(&self) -> Option<&AuthRequirement> {
+        self.auth.as_ref()
     }
 
     /// Stored state of every declared endpoint, in declaration order.
@@ -123,6 +154,7 @@ impl SetupSnapshot {
             declarations: Vec::new(),
             secrets: Vec::new(),
             endpoints: Vec::new(),
+            auth: None,
         }
     }
 

@@ -820,10 +820,13 @@ explicit operations; never imply that an error proves no commit occurred.
   `src/tools/README.md`, `src/db/CLAUDE.md`, `src/channels/web/CLAUDE.md`, ADR
   0016 (now accepted, with its implementation record),
   `docs/formal-verification-methods-in-axinite.md`, and `FEATURE_PARITY.md`.
-  Roadmap 2.1.1 is checked; 2.1.2-2.1.4 are untouched. The endpoint proof
-  reports 28 verified and 0 errors at the committed tree. The final full gate
-  set (including the ci matrix and both frontend chains) is delegated to the
-  scrutineer; the plan is complete only when that run is green.
+  Roadmap 2.1.1 was checked in `74de0396` and then withdrawn in `3c3c02bd` when
+  the hosted ExecPlan assessment required further proof-bridge and evidence
+  work; it stays unchecked until that re-assessment clears, and 2.1.2-2.1.4 are
+  untouched. The endpoint proof reports 28 verified and 0 errors at the
+  committed tree. The final full gate set (including the ci matrix and both
+  frontend chains) is delegated to the scrutineer; the plan is complete only
+  when that run is green.
 - [x] 2026-11-25: Final gate set on 7446b01a (0f80b507 plus a docs-only plan
   commit). Passed: `make check-fmt`, `make lint` (four Clippy lanes, both
   Whitaker lanes, Interrogate 1828/1828), `make typecheck`, `make markdownlint`
@@ -1109,6 +1112,37 @@ explicit operations; never imply that an error proves no commit occurred.
     is a wire-contract change for both clients; the E2E conftest server-env
     duplication predates this plan; and extracting the setup panel from the
     1,200-line `extensions-preview.tsx` is a separate refactor.
+- [x] 2026-12-01: A hosted CodeRabbit re-review of `0bd8cec0` requested changes
+  again. Repaired the remaining findings and re-ran the affected gates before
+  the full gate hand-off.
+  - **Readiness and auth reads.** `SetupSnapshot` now carries one
+    `AuthRequirement` observed with the declarations, `check_*_auth_status`
+    return `Result`, and an unreadable store is an error rather than a state;
+    `channel_readiness.rs` was folded into the snapshot path.
+  - **Concurrency and cleanup.** A per-(user, extension) setup lock now spans
+    submission and removal cleanup; the CLI grant purge attempts all three
+    entries, reports an aggregate failure with rerun guidance, and removal
+    records a retry marker before its first delete.
+  - **Observability.** `setup_telemetry` records bounded operation/outcome
+    labels and logs failure boundaries without extension values.
+  - **Tests and clients.** Added the shared conditional-create contract for
+    both persistent stores, channel/tool auth branch tests, a Telegram
+    request-error test, unparsable-manifest and no-write query tests, Solid
+    `auth_url` opening, fenced-code markdown preservation, and legacy
+    partial-outcome reconciliation.
+  - **Docs.** Recorded the 0.19 migration and CHANGELOG entry, and added
+    developers-guide subsections for `Database::backend_handles`,
+    `create_if_absent`, and the LF/digest rule.
+  - **Reconciliation.** The roadmap box remains unchecked until the final
+    hosted assessment clears; the stale progress claim was corrected.
+  - **Verification so far.** `make check-fmt`, `make typecheck` (three feature
+    lanes plus the GitHub tool), `make lint-clippy` (four lanes),
+    `make markdownlint`, `make test-workspace` (4800 passed, 12 skipped),
+    `make frontend-check`, `make frontend-test` (626 tests), and
+    `make frontend-build` pass; `test_endpoint_setup.py` passes 9/9 against a
+    rebuilt binary. `cs delta` reports no new function-level findings; the
+    legacy `app.js` file-level metrics remain degraded as on `main`. The full
+    deterministic gate set and the hosted re-review are still outstanding.
 
 ## Surprises & discoveries
 

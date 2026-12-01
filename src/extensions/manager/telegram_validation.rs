@@ -21,11 +21,7 @@ pub(super) async fn validate_telegram_bot_token(token: &str) -> Result<(), Exten
         .get(&url)
         .send()
         .await
-        // The request URL embeds the token; strip it before the error is
-        // formatted or logged.
-        .map_err(|e| {
-            ExtensionError::Other(format!("Failed to validate bot token: {}", e.without_url()))
-        })?;
+        .map_err(request_error)?;
     if !resp.status().is_success() {
         return Err(ExtensionError::Other(format!(
             "Invalid bot token (Telegram API returned {})",
@@ -33,4 +29,44 @@ pub(super) async fn validate_telegram_bot_token(token: &str) -> Result<(), Exten
         )));
     }
     Ok(())
+}
+
+/// Format a failed request without the URL that embeds the token.
+fn request_error(error: reqwest::Error) -> ExtensionError {
+    ExtensionError::Other(format!(
+        "Failed to validate bot token: {}",
+        error.without_url()
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    //! Error-formatting tests for the token-bearing request URL.
+
+    use super::request_error;
+
+    #[tokio::test]
+    async fn a_failed_request_error_omits_the_token_and_url() {
+        let sentinel = "123456:AA-sentinel-token";
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_millis(500))
+            .build()
+            .expect("client");
+        let error = client
+            .get(format!("http://127.0.0.1:1/bot{sentinel}/getMe"))
+            .send()
+            .await
+            .expect_err("connection refused");
+
+        let formatted = request_error(error).to_string();
+
+        assert!(
+            !formatted.contains(sentinel),
+            "the token must not be logged"
+        );
+        assert!(
+            !formatted.contains("127.0.0.1"),
+            "the URL must not be logged"
+        );
+    }
 }

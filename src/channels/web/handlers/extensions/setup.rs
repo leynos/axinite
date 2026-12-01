@@ -221,7 +221,14 @@ async fn rejection(
             };
             (ready, endpoint_fields(&snapshot), blocker_fields(&snapshot))
         }
-        Err(_) => (false, Vec::new(), Vec::new()),
+        Err(error) => {
+            tracing::warn!(
+                extension = %name,
+                error = %error,
+                "Failed to read the setup snapshot for a rejected submission"
+            );
+            (false, Vec::new(), Vec::new())
+        }
     };
     ExtensionSetupSubmitResponse {
         success: false,

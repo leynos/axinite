@@ -20,6 +20,7 @@ import {
   onCleanup,
   Show,
 } from "solid-js";
+import { isHttpUrl, openExternalUrl } from "@/components/chat-cards";
 import { ExtensionPairing } from "@/components/extension-pairing";
 import { WasmChannelStepper } from "@/components/wasm-channel-stepper";
 import type {
@@ -1076,6 +1077,46 @@ export const ExtensionsPreview = () => {
     );
   };
 
+  const setupPanelIsCurrent = (submission: SetupSubmission) =>
+    configuringName() === submission.name &&
+    setupPanelGeneration === submission.generation;
+
+  const applySetupSuccess = (
+    result: ExtensionSetupSubmitResponse,
+    submission: SetupSubmission
+  ) => {
+    // Refresh even when the user moved on, so re-opening the extension
+    // shows the saved state rather than stale pre-save data.
+    refresh();
+    if (!setupPanelIsCurrent(submission)) return;
+    setSetupMessage(outcomeSummary(result, t));
+    if (result.auth_url && isHttpUrl(result.auth_url)) {
+      openExternalUrl(result.auth_url);
+    }
+    // A rejected batch wrote nothing; keep the user's input. A partial
+    // result may have committed some fields, so clear only the ones the
+    // server settled.
+    if (result.success) {
+      clearSubmittedDraft(submission.draft);
+    } else if (result.outcomes.length > 0) {
+      clearSettledDraft(submission.draft, result.outcomes);
+    }
+  };
+
+  const applySetupError = (error: Error, submission: SetupSubmission) => {
+    refresh();
+    if (!setupPanelIsCurrent(submission)) return;
+    // A transport error leaves the stored state unknown. Clear only the
+    // drafts that were submitted; edits made while the request was in
+    // flight are the user's and are kept.
+    clearSubmittedDraft(submission.draft);
+    setSetupMessage(
+      t("extensions-setup-outcome-unknown-detail", {
+        detail: error.message,
+      })
+    );
+  };
+
   const setupMutation = createMutation(() => ({
     // The draft is captured when the user saves, so a mutation paused
     // offline resumes with the values that were actually submitted.
@@ -1089,46 +1130,8 @@ export const ExtensionsPreview = () => {
       };
       return submitExtensionSetup(name, request);
     },
-    onSuccess: (result, submission) => {
-      // Refresh even when the user moved on, so re-opening the extension
-      // shows the saved state rather than stale pre-save data.
-      refresh();
-      if (
-        configuringName() !== submission.name ||
-        setupPanelGeneration !== submission.generation
-      ) {
-        return;
-      }
-      setSetupMessage(outcomeSummary(result, t));
-      // A rejected batch wrote nothing; keep the user's input. A partial
-      // result may have committed some fields, so clear only the ones the
-      // server settled.
-      if (result.success) {
-        clearSubmittedDraft(submission.draft);
-      } else if (result.outcomes.length > 0) {
-        clearSettledDraft(submission.draft, result.outcomes);
-      }
-    },
-    onError: (error, submission) => {
-      refresh();
-      if (
-        configuringName() !== submission.name ||
-        setupPanelGeneration !== submission.generation
-      ) {
-        return;
-      }
-      // A transport error leaves the stored state unknown. Clear only the
-      // drafts that were submitted; edits made while the request was in
-      // flight are the user's and are kept.
-      clearSubmittedDraft(submission.draft);
-      setSetupMessage(
-        error instanceof Error
-          ? t("extensions-setup-outcome-unknown-detail", {
-              detail: error.message,
-            })
-          : t("extensions-setup-outcome-unknown")
-      );
-    },
+    onSuccess: applySetupSuccess,
+    onError: applySetupError,
   }));
 
   const addMcpServer = () => {

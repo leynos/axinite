@@ -14,7 +14,9 @@ use crate::tools::wasm::CapabilitiesFile;
 
 use super::ExtensionManager;
 
-pub use super::setup_state::{BlockerReason, SecretStatus, SetupBlocker, SetupSnapshot};
+pub use super::setup_state::{
+    AuthRequirement, BlockerReason, SecretStatus, SetupBlocker, SetupSnapshot,
+};
 
 impl ExtensionManager {
     /// Read the declarations and stored state for one installed extension.
@@ -23,13 +25,18 @@ impl ExtensionManager {
     /// never inferred from an unreadable store.
     pub async fn setup_snapshot(&self, name: &str) -> Result<SetupSnapshot, ExtensionError> {
         let kind = self.determine_installed_kind(name).await?;
-        let declarations = self.setup_declarations(name, kind).await?;
+        let (declarations, auth) = match kind {
+            ExtensionKind::WasmChannel => (self.channel_declarations(name).await?, None),
+            ExtensionKind::WasmTool => self.tool_declarations_and_auth(name).await?,
+            _ => (Vec::new(), None),
+        };
         let secrets = self.secret_statuses(&declarations).await?;
         let endpoints = self.endpoint_state_list(name, &declarations).await?;
         Ok(SetupSnapshot {
             declarations,
             secrets,
             endpoints,
+            auth,
         })
     }
 
@@ -59,7 +66,7 @@ impl ExtensionManager {
         }
         let kind = self.determine_installed_kind(name).await?;
         Ok(match kind {
-            ExtensionKind::WasmTool => self.tool_credentials_ready(name, snapshot).await,
+            ExtensionKind::WasmTool => self.tool_credentials_ready(snapshot).await?,
             ExtensionKind::WasmChannel => snapshot.secrets_ready(),
             _ => true,
         })
@@ -67,25 +74,21 @@ impl ExtensionManager {
 
     /// Whether a tool's credential requirement is met.
     ///
+    /// The auth requirement comes from the same snapshot as the declarations.
     /// An auth section is token-authoritative only for *OAuth* credentials:
     /// the access token satisfies the intermediate client fields, but any
     /// unrelated required setup secret (for example an API key) must still be
     /// stored. Without an auth section, every required declared secret must be
     /// stored.
-    async fn tool_credentials_ready(&self, name: &str, snapshot: &SetupSnapshot) -> bool {
-        match self.load_tool_capabilities(name).await {
-            Some(cap_file) => match &cap_file.auth {
-                Some(auth) => {
-                    auth_satisfied(self.auth_section_state(auth).await)
-                        && non_oauth_credentials_ready(snapshot)
-                }
-                None => snapshot.secrets_ready(),
-            },
-            // A missing capabilities file yields empty declarations, so
-            // there is no credential requirement. An unparsable file is an
-            // error in `tool_declarations` before this point.
-            None => snapshot.secrets_ready(),
-        }
+    async fn tool_credentials_ready(
+        &self,
+        snapshot: &SetupSnapshot,
+    ) -> Result<bool, ExtensionError> {
+        let Some(auth) = snapshot.auth() else {
+            return Ok(snapshot.secrets_ready());
+        };
+        Ok(auth_satisfied(self.auth_requirement_state(auth).await?)
+            && non_oauth_credentials_ready(snapshot))
     }
 
     /// Whether activation's declaration gate is met.
@@ -110,23 +113,10 @@ impl ExtensionManager {
         }
         let kind = self.determine_installed_kind(name).await?;
         Ok(match kind {
-            ExtensionKind::WasmTool => self.tool_credentials_present(name, snapshot).await,
+            ExtensionKind::WasmTool => tool_credentials_present(snapshot),
             ExtensionKind::WasmChannel => snapshot.secrets_ready(),
             _ => true,
         })
-    }
-
-    /// Whether a tool's declared credentials are present for activation.
-    ///
-    /// An auth section means the access token is not required before its OAuth
-    /// flow starts, but non-OAuth required secrets still are.
-    async fn tool_credentials_present(&self, name: &str, snapshot: &SetupSnapshot) -> bool {
-        match self.load_tool_capabilities(name).await {
-            Some(cap_file) if cap_file.auth.is_some() => non_oauth_credentials_ready(snapshot),
-            Some(_) => snapshot.secrets_ready(),
-            // Missing file: empty declarations, hence no requirement.
-            None => snapshot.secrets_ready(),
-        }
     }
 
     /// Build the setup snapshot and then plan the operations against it.
@@ -147,7 +137,7 @@ impl ExtensionManager {
     ) -> Result<Vec<SetupField>, ExtensionError> {
         match kind {
             ExtensionKind::WasmChannel => self.channel_declarations(name).await,
-            ExtensionKind::WasmTool => self.tool_declarations(name).await,
+            ExtensionKind::WasmTool => Ok(self.tool_declarations_and_auth(name).await?.0),
             _ => Ok(Vec::new()),
         }
     }
@@ -159,9 +149,16 @@ impl ExtensionManager {
         normalize_channel_setup(&cap_file.setup).map_err(setup_rejection)
     }
 
-    /// Declarations for a tool, excluding OAuth client fields the host
-    /// resolves automatically.
-    async fn tool_declarations(&self, name: &str) -> Result<Vec<SetupField>, ExtensionError> {
+    /// Declarations and auth requirement for a tool, read from one manifest
+    /// observation.
+    ///
+    /// Declarations exclude OAuth client fields the host resolves
+    /// automatically. Readiness reads the auth requirement from this same
+    /// result rather than re-reading the manifest.
+    async fn tool_declarations_and_auth(
+        &self,
+        name: &str,
+    ) -> Result<(Vec<SetupField>, Option<AuthRequirement>), ExtensionError> {
         let cap_path = self
             .wasm_tools_dir
             .join(format!("{name}.capabilities.json"));
@@ -175,14 +172,15 @@ impl ExtensionManager {
                     "Capabilities file for '{name}' cannot be parsed"
                 )));
             }
-            return Ok(Vec::new());
+            return Ok((Vec::new(), None));
         };
+        let auth = cap_file.auth.as_ref().map(AuthRequirement::from_schema);
         let Some(setup) = &cap_file.setup else {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), auth));
         };
         let declarations = normalize_tool_setup(&setup.required_secrets, &setup.fields)
             .map_err(setup_rejection)?;
-        Ok(filter_auto_resolved(declarations, &cap_file))
+        Ok((filter_auto_resolved(declarations, &cap_file), auth))
     }
 
     async fn secret_statuses(
@@ -194,15 +192,23 @@ impl ExtensionManager {
             let SetupField::Secret(secret) = field else {
                 continue;
             };
-            // A store failure is not an absent credential: reporting it as
-            // absent would let an optional secret produce a "ready" snapshot.
-            let provided = self
+            // A live lookup, not mere row existence: an expired credential is
+            // absent, while any other store failure remains an error.
+            let provided = match self
                 .secrets
-                .exists(&self.user_id, &secret.name.destination())
+                .get(&self.user_id, &secret.name.destination())
                 .await
-                .map_err(|_| {
-                    ExtensionError::Other("Credential storage is unavailable".to_string())
-                })?;
+            {
+                Ok(_) => true,
+                Err(
+                    crate::secrets::SecretError::NotFound(_) | crate::secrets::SecretError::Expired,
+                ) => false,
+                Err(_) => {
+                    return Err(ExtensionError::Other(
+                        "Credential storage is unavailable".to_string(),
+                    ));
+                }
+            };
             statuses.push(SecretStatus {
                 name: secret.name.clone(),
                 provided,
@@ -228,10 +234,52 @@ impl ExtensionManager {
             ));
         };
         let scope = BindingScope::new(&self.user_id, name);
-        service
-            .statuses(&scope, declarations)
+        service.statuses(&scope, declarations).await.map_err(|e| {
+            super::setup_telemetry::record("binding_store", "unavailable");
+            ExtensionError::Other(e.to_string())
+        })
+    }
+
+    /// Auth readiness for a tool's declared requirement.
+    ///
+    /// A store read failure is an error, not "no token": an unreadable backend
+    /// must not report Ready from an environment token.
+    pub(super) async fn auth_requirement_state(
+        &self,
+        auth: &AuthRequirement,
+    ) -> Result<ToolAuthState, ExtensionError> {
+        let stored = self
+            .secrets
+            .exists(&self.user_id, &auth.secret_name)
             .await
-            .map_err(|e| ExtensionError::Other(e.to_string()))
+            .map_err(|_| ExtensionError::Other("Credential storage is unavailable".to_string()))?;
+        let has_token = stored
+        || auth.env_var.as_ref().is_some_and(|v| {
+            {
+                #[expect(clippy::disallowed_methods, reason = "FIXME: migrate to EnvContext, see https://github.com/leynos/axinite/issues/333")]
+                std::env::var(v)
+            }
+            .is_ok()
+        });
+        Ok(if has_token {
+            ToolAuthState::Ready
+        } else if auth.has_oauth {
+            ToolAuthState::NeedsAuth
+        } else {
+            ToolAuthState::NeedsSetup
+        })
+    }
+}
+
+/// Whether a tool's declared credentials are present for activation.
+///
+/// An auth section means the access token is not required before its OAuth
+/// flow starts, but non-OAuth required secrets still are.
+fn tool_credentials_present(snapshot: &SetupSnapshot) -> bool {
+    if snapshot.auth().is_some() {
+        non_oauth_credentials_ready(snapshot)
+    } else {
+        snapshot.secrets_ready()
     }
 }
 

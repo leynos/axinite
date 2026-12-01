@@ -483,11 +483,12 @@ browser, to live events, or to the agent.
   endpoint that has nothing stored is not an error.
 - Needs attention: an endpoint whose stored binding no longer matches its
   declaration, or whose stored value cannot be authenticated, is shown as
-  needing attention. Replacing or clearing it is the only way to resolve that
-  state; a stale or damaged binding always blocks setup readiness, even when
-  the field is optional. If the secret or endpoint store itself cannot be read,
-  restore storage or key availability and retry — do not replace a binding that
-  may still be valid.
+  needing attention. Replacing or clearing the binding restores readiness, and
+  restoring the declaration it was stored under can restore compatibility
+  without touching it; a stale or damaged binding always blocks setup
+  readiness, even when the field is optional. If the secret or endpoint store
+  itself cannot be read, restore storage or key availability and retry — do not
+  replace a binding that may still be valid.
 - Validation happens before anything is written. Accepted URLs must be
   absolute `https` URLs without credentials, query strings, fragments, local
   hostnames, or non-public addresses; a rejected submission changes nothing.
@@ -498,6 +499,12 @@ browser, to live events, or to the agent.
 - Activation waits for readiness. An extension activates only once every
   required field is satisfied; a tool's OAuth grant is kept when an
   endpoint-only edit is saved and is discarded only when a credential changed.
+
+The `axinite tool setup` command prompts for declared credentials only.
+Confidential endpoint declarations are configured in the web interface; the
+command names them and does not claim setup is complete. Saving a credential
+from the command clears that tool's previous OAuth grant, so the next
+authenticated use starts a fresh flow.
 
 Endpoint bindings are encrypted with the deployment's master key
 (`SECRETS_MASTER_KEY`, or the OS keychain) and stored in the database, so they

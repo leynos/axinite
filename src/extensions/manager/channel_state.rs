@@ -73,23 +73,17 @@ impl ExtensionManager {
     /// Determine the auth readiness of a WASM channel.
     ///
     /// Channels have no auth section, so declarations decide. Endpoints are
-    /// always checked, and a secret-store read failure blocks readiness rather
+    /// always checked, and a secret-store read failure is propagated rather
     /// than masquerading as an absent optional value.
-    pub(super) async fn check_channel_auth_status(&self, name: &str) -> ToolAuthState {
-        let Ok(snapshot) = self.setup_snapshot(name).await else {
-            return ToolAuthState::NeedsSetup;
-        };
+    pub(super) async fn check_channel_auth_status(
+        &self,
+        name: &str,
+    ) -> Result<ToolAuthState, crate::extensions::ExtensionError> {
+        let snapshot = self.setup_snapshot(name).await?;
         if !snapshot.endpoints_ready() {
-            return ToolAuthState::NeedsSetup;
+            return Ok(ToolAuthState::NeedsSetup);
         }
-        if snapshot.secret_statuses().is_empty() {
-            return ToolAuthState::NoAuth;
-        }
-        if snapshot.secrets_ready() {
-            ToolAuthState::Ready
-        } else {
-            ToolAuthState::NeedsSetup
-        }
+        Ok(declared_credentials_state(&snapshot))
     }
     /// Configure the channel runtime infrastructure for hot-activating WASM channels.
     ///
@@ -229,29 +223,26 @@ impl ExtensionManager {
     /// declarations are still authoritative for the rest: a valid token must
     /// not mask a missing or damaged endpoint, and a store read failure blocks
     /// readiness.
-    pub(super) async fn check_tool_auth_status(&self, name: &str) -> ToolAuthState {
-        let Some(cap_file) = self.load_tool_capabilities(name).await else {
-            return ToolAuthState::NoAuth;
-        };
-        let Ok(snapshot) = self.setup_snapshot(name).await else {
-            return ToolAuthState::NeedsSetup;
-        };
+    pub(super) async fn check_tool_auth_status(
+        &self,
+        name: &str,
+    ) -> Result<ToolAuthState, crate::extensions::ExtensionError> {
+        let snapshot = self.setup_snapshot(name).await?;
         if !snapshot.endpoints_ready() {
-            return ToolAuthState::NeedsSetup;
+            return Ok(ToolAuthState::NeedsSetup);
         }
-        match &cap_file.auth {
-            Some(auth) => match self.auth_section_state(auth).await {
-                // The token covers OAuth client fields, not an unrelated
-                // required setup secret.
-                ToolAuthState::Ready
-                    if !super::setup_schema::non_oauth_credentials_ready(&snapshot) =>
-                {
-                    ToolAuthState::NeedsSetup
-                }
-                state => state,
-            },
-            None => declared_credentials_state(&snapshot),
+        let Some(auth) = snapshot.auth() else {
+            return Ok(declared_credentials_state(&snapshot));
+        };
+        let state = self.auth_requirement_state(auth).await?;
+        // The token covers OAuth client fields, not an unrelated required
+        // setup secret.
+        if state == ToolAuthState::Ready
+            && !super::setup_schema::non_oauth_credentials_ready(&snapshot)
+        {
+            return Ok(ToolAuthState::NeedsSetup);
         }
+        Ok(state)
     }
 }
 

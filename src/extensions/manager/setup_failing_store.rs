@@ -4,52 +4,70 @@
 //! an unavailable backend. Kept in its own module so `setup_tests` stays
 //! within the repository's size budget.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use crate::extensions::setup::binding_test_support::crypto;
 use crate::secrets::InMemorySecretsStore;
 use crate::testing::credentials::TEST_CRYPTO_KEY;
 
 /// A secrets store with injectable read or delete failures.
-pub(super) struct FailingSecretsStore {
+pub(crate) struct FailingSecretsStore {
     inner: InMemorySecretsStore,
     fail_reads: bool,
     fail_deletes: bool,
     fail_deletes_once: AtomicBool,
+    delete_attempts: AtomicUsize,
+    create_attempts: AtomicUsize,
 }
 
 impl FailingSecretsStore {
     /// A store whose `exists` reads fail.
-    pub(super) fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let crypto = crypto(TEST_CRYPTO_KEY);
         Self {
             inner: InMemorySecretsStore::new(crypto),
             fail_reads: true,
             fail_deletes: false,
             fail_deletes_once: AtomicBool::new(false),
+            delete_attempts: AtomicUsize::new(0),
+            create_attempts: AtomicUsize::new(0),
         }
     }
 
     /// A store whose deletes fail, modelling an unavailable grant cleanup.
-    pub(super) fn failing_deletes() -> Self {
+    pub(crate) fn failing_deletes() -> Self {
         let crypto = crypto(TEST_CRYPTO_KEY);
         Self {
             inner: InMemorySecretsStore::new(crypto),
             fail_reads: false,
             fail_deletes: true,
             fail_deletes_once: AtomicBool::new(false),
+            delete_attempts: AtomicUsize::new(0),
+            create_attempts: AtomicUsize::new(0),
         }
     }
 
     /// A store whose first delete fails and later deletes succeed.
-    pub(super) fn failing_deletes_once() -> Self {
+    pub(crate) fn failing_deletes_once() -> Self {
         let crypto = crypto(TEST_CRYPTO_KEY);
         Self {
             inner: InMemorySecretsStore::new(crypto),
             fail_reads: false,
             fail_deletes: false,
             fail_deletes_once: AtomicBool::new(true),
+            delete_attempts: AtomicUsize::new(0),
+            create_attempts: AtomicUsize::new(0),
         }
+    }
+
+    /// How many delete calls the store received.
+    pub(crate) fn delete_attempts(&self) -> usize {
+        self.delete_attempts.load(Ordering::SeqCst)
+    }
+
+    /// How many create calls the store received.
+    pub(crate) fn create_attempts(&self) -> usize {
+        self.create_attempts.load(Ordering::SeqCst)
     }
 }
 
@@ -59,6 +77,7 @@ impl crate::secrets::NativeSecretsStore for FailingSecretsStore {
         user_id: &str,
         params: crate::secrets::CreateSecretParams,
     ) -> Result<crate::secrets::Secret, crate::secrets::SecretError> {
+        self.create_attempts.fetch_add(1, Ordering::SeqCst);
         crate::secrets::NativeSecretsStore::create(&self.inner, user_id, params).await
     }
 
@@ -75,6 +94,11 @@ impl crate::secrets::NativeSecretsStore for FailingSecretsStore {
         user_id: &str,
         name: &str,
     ) -> Result<crate::secrets::Secret, crate::secrets::SecretError> {
+        if self.fail_reads {
+            return Err(crate::secrets::SecretError::Database(
+                "test backend unavailable".to_string(),
+            ));
+        }
         crate::secrets::NativeSecretsStore::get(&self.inner, user_id, name).await
     }
 
@@ -83,6 +107,11 @@ impl crate::secrets::NativeSecretsStore for FailingSecretsStore {
         user_id: &str,
         name: &str,
     ) -> Result<crate::secrets::DecryptedSecret, crate::secrets::SecretError> {
+        if self.fail_reads {
+            return Err(crate::secrets::SecretError::Database(
+                "test backend unavailable".to_string(),
+            ));
+        }
         crate::secrets::NativeSecretsStore::get_decrypted(&self.inner, user_id, name).await
     }
 
@@ -103,6 +132,7 @@ impl crate::secrets::NativeSecretsStore for FailingSecretsStore {
     }
 
     async fn delete(&self, user_id: &str, name: &str) -> Result<bool, crate::secrets::SecretError> {
+        self.delete_attempts.fetch_add(1, Ordering::SeqCst);
         if self.fail_deletes || self.fail_deletes_once.swap(false, Ordering::SeqCst) {
             return Err(crate::secrets::SecretError::Database(
                 "test backend unavailable".to_string(),

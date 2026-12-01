@@ -125,10 +125,11 @@ impl ExtensionManager {
                 (message, true, auth_url)
             }
             Err(e) => {
-                tracing::debug!(
-                    "Auto-activation of tool '{}' after setup failed: {}",
-                    name,
-                    e
+                tracing::warn!(
+                    operation = "activate_tool_after_setup",
+                    extension = name,
+                    error = %e,
+                    "Auto-activation of a tool after setup failed"
                 );
                 (format!("Configuration saved for '{}'.", name), false, None)
             }

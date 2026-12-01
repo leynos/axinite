@@ -274,4 +274,6 @@ pub use self::libsql::LibSqlSecretsStore;
 pub mod in_memory;
 
 #[cfg(test)]
+mod conditional_tests;
+#[cfg(test)]
 mod tests;

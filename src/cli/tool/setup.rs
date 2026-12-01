@@ -257,15 +257,26 @@ async fn purge_cli_oauth_grant(
     };
     let scopes = format!("{secret_name}_scopes");
     let refresh = format!("{secret_name}_refresh_token");
-    for target in [secret_name, scopes.as_str(), refresh.as_str()] {
-        store.delete(user_id, target).await.map_err(|error| {
-            anyhow::anyhow!(
-                "Failed to clear the previous OAuth grant for '{}': {error}",
-                tool_name
-            )
-        })?;
+    let mut failures = Vec::new();
+    // Delete the refresh token and scopes before the main token, and attempt
+    // every deletion even after a failure: a leftover refresh token or scope
+    // set is the stale-grant risk, and a rerun can finish the purge.
+    for target in [refresh.as_str(), scopes.as_str(), secret_name] {
+        if let Err(error) = store.delete(user_id, target).await {
+            failures.push(format!("{target}: {error}"));
+        }
     }
-    Ok(())
+    if failures.is_empty() {
+        return Ok(());
+    }
+    anyhow::bail!(
+        "The new credential was saved, but the previous OAuth grant for '{}' \
+         could not be fully cleared ({}); rerun 'axinite tool setup {}' to \
+         retry the purge.",
+        tool_name,
+        failures.join("; "),
+        tool_name
+    )
 }
 
 /// Tell the user which endpoint declarations the CLI cannot configure.
@@ -303,89 +314,5 @@ async fn prompt_declared_secrets(
 }
 
 #[cfg(test)]
-mod tests {
-    //! Setup-schema classification and OAuth-cleanup tests.
-
-    use super::{classify_setup_fields, purge_cli_oauth_grant};
-    use crate::secrets::{
-        CreateSecretParams, InMemorySecretsStore, NativeSecretsStore, SecretsCrypto,
-    };
-    use crate::testing::credentials::TEST_CRYPTO_KEY;
-    use crate::tools::wasm::CapabilitiesFile;
-
-    #[test]
-    fn a_typed_only_manifest_is_not_mistaken_for_no_setup() {
-        let caps = CapabilitiesFile::from_json(
-            r#"{
-              "setup": {
-                "fields": [
-                  {"type": "secret", "name": "token", "prompt": "API token"},
-                  {"type": "endpoint", "name": "calendar", "kind": "caldav", "prompt": "Calendar URL"}
-                ]
-              }
-            }"#,
-        )
-        .expect("valid capabilities");
-
-        let setup = caps.setup.as_ref().expect("setup section");
-        let (secrets, endpoints) = classify_setup_fields(setup).expect("classifies");
-
-        assert_eq!(secrets.len(), 1, "the typed secret is declared");
-        assert_eq!(endpoints.len(), 1, "the typed endpoint is declared");
-    }
-
-    #[test]
-    fn a_legacy_manifest_is_classified_as_secrets_only() {
-        let caps = CapabilitiesFile::from_json(
-            r#"{
-              "setup": {
-                "required_secrets": [
-                  {"name": "token", "prompt": "API token"}
-                ]
-              }
-            }"#,
-        )
-        .expect("valid capabilities");
-
-        let setup = caps.setup.as_ref().expect("setup section");
-        let (secrets, endpoints) = classify_setup_fields(setup).expect("classifies");
-
-        assert_eq!(secrets.len(), 1);
-        assert!(endpoints.is_empty());
-    }
-
-    #[tokio::test]
-    async fn a_credential_change_clears_the_previous_oauth_grant() {
-        let crypto = SecretsCrypto::new(secrecy::SecretString::from(TEST_CRYPTO_KEY.to_string()))
-            .expect("test key");
-        let store = InMemorySecretsStore::new(std::sync::Arc::new(crypto));
-        NativeSecretsStore::create(
-            &store,
-            "user",
-            CreateSecretParams::new("google_oauth_token", "old-token"),
-        )
-        .await
-        .expect("store the token");
-
-        purge_cli_oauth_grant(&store, "user", "tool", Some("google_oauth_token"))
-            .await
-            .expect("purge");
-
-        assert!(
-            !NativeSecretsStore::exists(&store, "user", "google_oauth_token")
-                .await
-                .expect("readable")
-        );
-    }
-
-    #[tokio::test]
-    async fn a_tool_without_oauth_skips_the_purge() {
-        let crypto = SecretsCrypto::new(secrecy::SecretString::from(TEST_CRYPTO_KEY.to_string()))
-            .expect("test key");
-        let store = InMemorySecretsStore::new(std::sync::Arc::new(crypto));
-
-        purge_cli_oauth_grant(&store, "user", "tool", None)
-            .await
-            .expect("no-op");
-    }
-}
+#[path = "setup_tests.rs"]
+mod tests;

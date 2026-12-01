@@ -55,7 +55,11 @@ async fn a_valid_token_keeps_intermediate_credentials_optional() {
         .expect("store the token");
 
     assert_eq!(
-        fixture.manager.check_tool_auth_status("jmap").await,
+        fixture
+            .manager
+            .check_tool_auth_status("jmap")
+            .await
+            .expect("auth status"),
         ToolAuthState::Ready,
         "the token is authoritative; client_id must not newly block it"
     );
@@ -79,7 +83,11 @@ async fn a_valid_token_cannot_bypass_a_missing_required_endpoint() {
         .expect("store the token");
 
     assert_eq!(
-        fixture.manager.check_tool_auth_status("jmap").await,
+        fixture
+            .manager
+            .check_tool_auth_status("jmap")
+            .await
+            .expect("auth status"),
         ToolAuthState::NeedsSetup,
         "endpoint declarations are always checked"
     );
@@ -100,10 +108,13 @@ async fn an_unreadable_optional_secret_blocks_readiness() {
         Some(Arc::new(FailingSecretsStore::new())),
     );
 
-    assert_eq!(
-        fixture.manager.check_tool_auth_status("jmap").await,
-        ToolAuthState::NeedsSetup,
-        "a failed optional-secret read must not look ready"
+    assert!(
+        fixture
+            .manager
+            .check_tool_auth_status("jmap")
+            .await
+            .is_err(),
+        "a failed optional-secret read is an error, not a state"
     );
     assert!(
         fixture.manager.setup_readiness("jmap").await.is_err(),
@@ -215,7 +226,11 @@ async fn a_token_does_not_satisfy_an_unrelated_required_secret() {
         .expect("store the token");
 
     assert_eq!(
-        fixture.manager.check_tool_auth_status("jmap").await,
+        fixture
+            .manager
+            .check_tool_auth_status("jmap")
+            .await
+            .expect("auth status"),
         ToolAuthState::NeedsSetup,
         "api_key is a setup obligation, not an intermediate OAuth field"
     );
@@ -233,7 +248,11 @@ async fn a_token_does_not_satisfy_an_unrelated_required_secret() {
         .await
         .expect("store the API key");
     assert_eq!(
-        fixture.manager.check_tool_auth_status("jmap").await,
+        fixture
+            .manager
+            .check_tool_auth_status("jmap")
+            .await
+            .expect("auth status"),
         ToolAuthState::Ready
     );
     assert!(

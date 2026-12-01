@@ -5152,6 +5152,48 @@ reinterpreting it.
 4. Add cases to `src/extensions/setup/binding_contract.rs` so both backends
    execute the same assertions.
 
+### Wiring satellite stores from one database handle set
+
+`Database::backend_handles` returns a `DatabaseHandles` value carrying the
+backend-specific handles — a `PgPool` or a shared libSQL database. The app
+builder captures it once, both after `init_database` and when a caller injects
+a database through `with_database`, and `init_secrets` passes the same value to
+both `create_secrets_store` and `build_endpoint_bindings`. A new satellite
+store must therefore take `DatabaseHandles` rather than downcast the database
+trait object, and a request without handles must degrade explicitly (no secrets
+store, no endpoint service) rather than panic. Every `Database` wrapper must
+forward `backend_handles` to the database it wraps; `src/db/forwarders.rs` and
+the capturing test double already do, and `src/app/tests.rs` covers the
+injected-database path.
+
+### Conditional credential creation
+
+`SecretsStore::create_if_absent` writes a credential only when its key has no
+live row, and returns `None` when an existing row was left untouched. The
+default implementation is a check-then-create for simple stores; the PostgreSQL
+and libSQL stores override it with one conditional statement
+(`ON CONFLICT … DO NOTHING`, or an expiry-aware `DO UPDATE … WHERE`) so the
+presence check and the write cannot interleave with a concurrent writer. A row
+whose expiry has passed is not live and is replaced. Auto-generated setup
+credentials depend on this contract: re-applying setup must not rotate a value
+the user already has, but must replace an expired one. A new backend
+implementation must satisfy the same three rules, which
+`src/secrets/store/conditional_tests.rs` runs against both persistent backends.
+
+### Source-drift digests and line endings
+
+`verus/bridge/endpoint_setup.bridge.json` records SHA-256 digests of the
+production files its refinement mapping names, and
+`mapped_sources_match_the_reviewed_bridge_record` fails when a digest no longer
+matches. Regenerate the digests in the same commit as any mapped-file change,
+after reviewing the representation mapping in `verus/README.md` and re-running
+the proof; a refreshed digest on its own is not refinement evidence, which is
+why the record also names the mapping each digest belongs to. The mapped files
+are pinned to LF in `.gitattributes` because the digest is computed over the
+checked-out bytes: a CRLF checkout would change every digest and fail the drift
+check for a reason unrelated to the change. Add a mapped path to
+`.gitattributes` whenever it is added to `MAPPED_FILES`.
+
 ### Tests and fixtures
 
 - `src/extensions/manager/setup_tests.rs` installs a synthetic tool manifest

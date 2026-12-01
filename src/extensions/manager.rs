@@ -8,7 +8,6 @@ mod auth_channel;
 mod auth_mcp;
 mod auth_wasm;
 mod auth_wasm_setup;
-mod channel_readiness;
 mod channel_state;
 mod extension_info;
 mod install;
@@ -25,6 +24,7 @@ mod setup_provider;
 mod setup_result;
 mod setup_schema;
 mod setup_state;
+mod setup_telemetry;
 mod telegram_validation;
 mod upgrade;
 mod wasm_install;
@@ -135,6 +135,10 @@ pub struct ExtensionManager {
     /// Relay config captured at startup. Used by `auth_channel_relay` and
     /// `activate_channel_relay` instead of re-reading env vars.
     relay_config: Option<crate::config::RelayConfig>,
+    /// Per-(user, extension) locks guarding setup writes against removal
+    /// cleanup, so a submission cannot write a binding after its scope is
+    /// cleared.
+    pub(super) setup_locks: tokio::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
 }
 
 /// Dependency bundle for [`ExtensionManager::new`].
@@ -288,6 +292,7 @@ impl ExtensionManager {
             activation_errors: shared_state.activation_errors,
             sse_sender: shared_state.sse_sender,
             pending_oauth_flows: crate::cli::oauth_defaults::new_pending_oauth_registry(),
+            setup_locks: tokio::sync::Mutex::new(HashMap::new()),
             gateway_token: config.gateway_token,
             relay_config: config.relay_config,
         }
@@ -350,7 +355,9 @@ fn combine_install_errors(
 #[cfg(test)]
 mod setup_bdd;
 #[cfg(test)]
-mod setup_failing_store;
+mod setup_channel_auth_tests;
+#[cfg(test)]
+pub(crate) mod setup_failing_store;
 #[cfg(test)]
 mod setup_fixture;
 #[cfg(test)]

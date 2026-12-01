@@ -15,6 +15,7 @@ const ALLOWED_ELEMENTS = new Set([
   "strong",
   "em",
   "code",
+  "pre",
   "h1",
   "h2",
   "h3",
@@ -101,5 +102,14 @@ describe("renderMarkdown", () => {
       }),
       { numRuns: 300, seed: 20_261_011 }
     );
+  });
+
+  it("renders fenced code verbatim without list or heading parsing", () => {
+    const html = renderMarkdown("```\n- delete\n# heading\n```");
+
+    expect(html).toContain("<pre><code>");
+    expect(html).toContain("- delete");
+    expect(html).not.toContain("<li>");
+    expect(html).not.toContain("<h1>");
   });
 });

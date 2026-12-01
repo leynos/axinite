@@ -50,6 +50,7 @@ export function renderMarkdown(source: string): string {
   const lines = escaped.split("\n");
   const html: string[] = [];
   let block: BlockKind = "none";
+  let inCodeBlock = false;
   let paragraphBuffer: string[] = [];
 
   function closeBlock(): void {
@@ -120,6 +121,25 @@ export function renderMarkdown(source: string): string {
   for (const raw of lines) {
     const line = raw.trimEnd();
 
+    // Fenced code first: its contents are verbatim, so a line such as
+    // `- delete` must not become a list item.
+    if (line.startsWith("```")) {
+      if (inCodeBlock) {
+        html.push("</code></pre>");
+        inCodeBlock = false;
+      } else {
+        flushParagraph();
+        closeBlock();
+        html.push("<pre><code>");
+        inCodeBlock = true;
+      }
+      continue;
+    }
+    if (inCodeBlock) {
+      html.push(line);
+      continue;
+    }
+
     if (handleTableRow(line)) continue;
 
     // Heading
@@ -162,6 +182,9 @@ export function renderMarkdown(source: string): string {
     paragraphBuffer.push(inlineMarkup(line));
   }
 
+  if (inCodeBlock) {
+    html.push("</code></pre>");
+  }
   flushParagraph();
   closeBlock();
 

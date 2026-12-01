@@ -2718,10 +2718,82 @@ const WRITE_UNCERTAIN_CATEGORIES = [
 function handleConfigureFailureResponse(name, res, btns, overlay) {
   if (WRITE_UNCERTAIN_CATEGORIES.indexOf(res.category) !== -1) {
     reloadAfterUncertainWrite(name, btns, overlay);
+  } else if (Array.isArray(res.outcomes) && res.outcomes.length > 0) {
+    reloadAfterPartialWrite(name, res.outcomes, btns, overlay);
   } else {
     keepConfigureInputs(btns, overlay);
   }
   showToast(res.message || 'Configuration failed', 'error');
+}
+
+/** Clear settled drafts, reload status, and keep unresolved values. */
+function reloadAfterPartialWrite(name, outcomes, btns, overlay) {
+  const preserved = collectUnsettledConfigureValues(outcomes);
+  clearSettledConfigureInputs(outcomes);
+  reloadConfigureStatus(name, preserved)
+    .finally(function() {
+      if (overlay) overlay.dataset.submitting = 'false';
+      setConfigureButtonsDisabled(btns, false);
+    });
+}
+
+/** Whether an outcome means the field's operation completed. */
+function outcomeSettled(outcome) {
+  return outcome === 'stored' || outcome === 'kept' || outcome === 'cleared';
+}
+
+/** The input name one outcome addresses. */
+function outcomeInputName(outcome) {
+  return outcome.kind === 'endpoint' ? 'endpoint:' + outcome.field : outcome.field;
+}
+
+/** Empty the inputs whose operations the server settled. */
+function clearSettledConfigureInputs(outcomes) {
+  const modal = document.querySelector('.configure-modal');
+  if (!modal) return;
+  for (const outcome of outcomes) {
+    if (!outcomeSettled(outcome.outcome)) continue;
+    const input = modal.querySelector(
+      'input[name="' + CSS.escape(outcomeInputName(outcome)) + '"]'
+    );
+    if (input) input.value = '';
+  }
+}
+
+/** Names of the fields whose operations the server settled. */
+function settledOutcomeNames(outcomes) {
+  const settled = new Set();
+  for (const outcome of outcomes) {
+    if (outcomeSettled(outcome.outcome)) {
+      settled.add(outcomeInputName(outcome));
+    }
+  }
+  return settled;
+}
+
+/** Values of fields the server did not settle, keyed by input name. */
+function collectUnsettledConfigureValues(outcomes) {
+  const settled = settledOutcomeNames(outcomes);
+  const values = {};
+  const inputs = document.querySelectorAll('.configure-modal input');
+  inputs.forEach(function(input) {
+    if (input.type === 'checkbox') return;
+    if (!input.value) return;
+    if (settled.has(input.name)) return;
+    values[input.name] = input.value;
+  });
+  return values;
+}
+
+/** Put unresolved values back after the panel is rebuilt. */
+function restoreConfigureValues(values) {
+  if (!values) return;
+  const modal = document.querySelector('.configure-modal');
+  if (!modal) return;
+  for (const [name, value] of Object.entries(values)) {
+    const input = modal.querySelector('input[name="' + CSS.escape(name) + '"]');
+    if (input) input.value = value;
+  }
 }
 
 /** Drop the input, reload status, and re-enable once the reload settles. */
@@ -2808,7 +2880,7 @@ function clearConfigureInputs() {
  * The panel is rebuilt in place, so the user sees the stored state and can
  * decide whether to replace or clear a value before retrying.
  */
-function reloadConfigureStatus(name) {
+function reloadConfigureStatus(name, preservedValues) {
   // Remember which panel this reload belongs to. If the user closed it or
   // opened another extension while the request was in flight, re-rendering
   // would discard the newer panel's entered values.
@@ -2821,7 +2893,7 @@ function reloadConfigureStatus(name) {
   setConfigureInputsDisabled(true);
   return apiFetch('/api/extensions/' + encodeURIComponent(name) + '/setup')
     .then(function(setup) {
-      renderReloadedSetup(overlay, name, setup);
+      renderReloadedSetup(overlay, name, setup, preservedValues);
     })
     .catch(function() {
       // The toast already told the user the outcome is uncertain.
@@ -2832,7 +2904,7 @@ function reloadConfigureStatus(name) {
 }
 
 /** Re-render the reloaded schema only if its own panel is still open. */
-function renderReloadedSetup(overlay, name, setup) {
+function renderReloadedSetup(overlay, name, setup, preservedValues) {
   if (document.querySelector('.configure-overlay') !== overlay) {
     return;
   }
@@ -2840,6 +2912,7 @@ function renderReloadedSetup(overlay, name, setup) {
   const endpoints = setup.endpoints || [];
   if (secrets.length > 0 || endpoints.length > 0) {
     renderConfigureModal(name, setup);
+    restoreConfigureValues(preservedValues);
   } else {
     setConfigureInputsDisabled(false);
   }

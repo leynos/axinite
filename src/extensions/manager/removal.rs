@@ -52,6 +52,11 @@ impl ExtensionManager {
     /// Remove a WASM tool: unregister it, revoke credentials and hooks, and
     /// delete its files.
     async fn remove_wasm_tool(&self, name: &str) -> Result<String, ExtensionError> {
+        // Hold the setup lock across cleanup and file deletion so no
+        // submission can write a binding after its scope is cleared.
+        let lock = self.setup_lock(name).await;
+        let _guard = lock.lock().await;
+
         // Clean bindings before any irreversible step. A failure must leave
         // the extension installed and identifiable so removal can be retried.
         self.cleanup_endpoint_bindings(name).await?;
@@ -66,19 +71,7 @@ impl ExtensionManager {
         self.revoke_credential_mappings(&cap_path, name).await;
 
         // Unregister hooks registered from this plugin source.
-        let removed_hooks = self
-            .unregister_hook_prefix(&format!("plugin.tool:{}::", name))
-            .await
-            + self
-                .unregister_hook_prefix(&format!("plugin.dev_tool:{}::", name))
-                .await;
-        if removed_hooks > 0 {
-            tracing::info!(
-                extension = name,
-                removed_hooks = removed_hooks,
-                "Removed plugin hooks for WASM tool"
-            );
-        }
+        self.unregister_wasm_tool_hooks(name).await;
 
         // Delete files
         let wasm_path = self.wasm_tools_dir.join(format!("{}.wasm", name));
@@ -115,6 +108,12 @@ impl ExtensionManager {
             .await
             .map(|_removed| ())
             .map_err(|e| {
+                tracing::warn!(
+                    operation = "cleanup_endpoint_bindings",
+                    extension = name,
+                    error = %e,
+                    "Endpoint binding cleanup failed"
+                );
                 ExtensionError::Other(format!("endpoint binding cleanup failed for '{name}': {e}"))
             })
     }
@@ -122,6 +121,11 @@ impl ExtensionManager {
     /// Remove a WASM channel: deactivate it, revoke credentials, and delete
     /// its files.
     async fn remove_wasm_channel(&self, name: &str) -> Result<String, ExtensionError> {
+        // Hold the setup lock across cleanup and file deletion so no
+        // submission can write a binding after its scope is cleared.
+        let lock = self.setup_lock(name).await;
+        let _guard = lock.lock().await;
+
         // Clean bindings before deactivation or file deletion. A failure must
         // leave the extension installed and identifiable for a retry.
         self.cleanup_endpoint_bindings(name).await?;
@@ -226,6 +230,11 @@ impl ExtensionManager {
         let refresh = format!("{secret_name}_refresh_token");
         for target in [secret_name.as_str(), scopes.as_str(), refresh.as_str()] {
             if self.secrets.delete(&self.user_id, target).await.is_err() {
+                tracing::warn!(
+                    operation = "purge_tool_oauth_tokens",
+                    extension = name,
+                    "Failed to delete an OAuth grant entry"
+                );
                 return Err(ExtensionError::Other(
                     "the previous OAuth grant could not be cleared".to_string(),
                 ));
@@ -242,7 +251,15 @@ impl ExtensionManager {
             .await
             // An unreadable store is treated as pending: the retry will fail
             // the purge and report it rather than activate with a stale grant.
-            .unwrap_or(true)
+            .unwrap_or_else(|error| {
+                tracing::warn!(
+                    operation = "oauth_purge_pending",
+                    extension = name,
+                    error = %error,
+                    "Failed to read the OAuth purge marker"
+                );
+                true
+            })
     }
 
     /// Record that the grant purge must be retried.
@@ -253,15 +270,29 @@ impl ExtensionManager {
         let marker = oauth_purge_marker(name);
         let params = crate::secrets::CreateSecretParams::new(marker.as_str(), "pending")
             .with_provider(name.to_string());
-        let _ = self.secrets.create(&self.user_id, params).await;
+        if self.secrets.create(&self.user_id, params).await.is_err() {
+            tracing::warn!(
+                operation = "record_oauth_purge_pending",
+                extension = name,
+                "Failed to record the pending OAuth grant purge"
+            );
+        }
     }
 
     /// Clear a satisfied purge marker.
     async fn clear_oauth_purge_pending(&self, name: &str) {
-        let _ = self
+        if self
             .secrets
             .delete(&self.user_id, &oauth_purge_marker(name))
-            .await;
+            .await
+            .is_err()
+        {
+            tracing::warn!(
+                operation = "clear_oauth_purge_pending",
+                extension = name,
+                "Failed to clear the OAuth purge marker"
+            );
+        }
     }
 
     /// Read a capabilities.json file and revoke owner-scoped credential
@@ -305,6 +336,23 @@ impl ExtensionManager {
                 owner = name,
                 secrets = ?secret_names,
                 "Revoked credential mappings for removed extension"
+            );
+        }
+    }
+
+    /// Unregister hooks registered from a WASM tool's plugin source.
+    async fn unregister_wasm_tool_hooks(&self, name: &str) {
+        let removed_hooks = self
+            .unregister_hook_prefix(&format!("plugin.tool:{}::", name))
+            .await
+            + self
+                .unregister_hook_prefix(&format!("plugin.dev_tool:{}::", name))
+                .await;
+        if removed_hooks > 0 {
+            tracing::info!(
+                extension = name,
+                removed_hooks = removed_hooks,
+                "Removed plugin hooks for WASM tool"
             );
         }
     }
