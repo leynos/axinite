@@ -211,8 +211,8 @@ impl_db_forwarders! {
 
 // ---- Database ----
 
-// Written out rather than generated: the dyn trait has a synchronous
-// `backend_handles` method, which the async forwarder macro cannot express.
+// Written out rather than generated: the dyn trait has synchronous satellite
+// factory methods, which the async forwarder macro cannot express.
 impl<T> Database for T
 where
     T: NativeDatabase + Send + Sync,
@@ -230,7 +230,16 @@ where
         Box::pin(<T as NativeDatabase>::run_migrations(self))
     }
 
-    fn backend_handles(&self) -> crate::db::DatabaseHandles {
-        <T as NativeDatabase>::backend_handles(self)
+    fn secrets_store(
+        &self,
+        crypto: std::sync::Arc<crate::secrets::SecretsCrypto>,
+    ) -> Option<std::sync::Arc<dyn crate::secrets::SecretsStore + Send + Sync>> {
+        <T as NativeDatabase>::secrets_store(self, crypto)
+    }
+
+    fn endpoint_binding_repository(
+        &self,
+    ) -> Option<std::sync::Arc<dyn crate::extensions::setup::EndpointBindingRepository>> {
+        <T as NativeDatabase>::endpoint_binding_repository(self)
     }
 }

@@ -1,10 +1,13 @@
 # Typed setup fields and delegated endpoint binding persistence (2.1.1)
 
-Status: APPROVED — implementation authorized on 2026-11-18.
+Status: COMPLETE — final gate evidence at `52d79678` (2026-12-01); roadmap
+2.1.1 checked, subject to reopening if a later in-scope finding appears.
 
 This execution plan (ExecPlan) is a living document. Keep its progress,
 decisions, verification evidence, and conformance links current at every
-milestone. This branch initially delivers planning documents only.
+milestone. This branch delivers the implementation in milestones M1-M5: typed
+declarations and the planner, dual-backend encrypted bindings, the manager
+service and web contract, both interfaces, and the tested model bridge.
 
 ## Purpose and observable outcome
 
@@ -723,7 +726,7 @@ explicit operations; never imply that an error proves no commit occurred.
   Focused tests: 97 setup/crypto cases passed; 6 backend contract, migration,
   reopen, and schema cases passed against embedded PostgreSQL and file-backed
   libSQL.
-- [ ] M2 gate evidence: `make check-fmt`, `make spelling`, `make markdownlint`,
+- [x] M2 gate evidence: `make check-fmt`, `make spelling`, `make markdownlint`,
       `make lint`, and `make test` passed (4635 passed, 12 skipped);
       `make verus VERUS_PROOF_FILE=verus/endpoint_setup.rs` reported 28
       verified, 0 errors. Matrix attempt 4 completed lane 1 (4637 passed, 12
@@ -734,7 +737,7 @@ explicit operations; never imply that an error proves no commit occurred.
       volume reached 100%; that is disk exhaustion, not a contract result.
       Scrutineer logs are under `/tmp/*-2-1-1-m2.out`; no gate modified a
       tracked file.
-- [ ] 2026-11-23: M2 gate set re-run against `8a610e60`. `make check-fmt`,
+- [x] 2026-11-23: M2 gate set re-run against `8a610e60`. `make check-fmt`,
   `make lint` (four Clippy lanes, both Whitaker lanes, Interrogate 1802/1802),
   `make typecheck`, `make markdownlint` and `make nixie` all passed.
   `make test` passed: 4635 run, 4635 passed, 12 skipped. `make verus` reported
@@ -748,8 +751,10 @@ explicit operations; never imply that an error proves no commit occurred.
   diagnostic, and lanes 2-4 therefore did not run. The matrix must be re-run on
   a less contended host, or exercised by hosted CI, before the M2 plateau is
   called complete; the bound is not to be raised in `.config/nextest.toml`.
-  This checkbox stays open only while matrix lanes 3 and 4 have not run on the
-  hosted runner; the dated M3 and M4 entries below record completion. Logs:
+  Hosted CI has since run the full matrix on every published head, including
+  `Tests (default)`: 45 checks passed with 2 skipped on `d1aa62ae` and
+  `dc4e536d`, so lanes 3 and 4 are exercised there rather than on this host.
+  Logs:
   `/tmp/{check-fmt,lint,typecheck,markdownlint,nixie,test,verus,verus-smoke,matrix}-2-1-1-m2-g3.out`.
 - [x] 2026-11-19: The host's `whitaker` launcher was replaced, switching
   `make lint-whitaker` from the suite pinned under `~/.local/share/dylint` to
@@ -762,7 +767,8 @@ explicit operations; never imply that an error proves no commit occurred.
   `make check-fmt lint typecheck` passes, including all four Clippy lanes,
   Interrogate, and both Whitaker lanes.
 - [x] M3 setup service, web contracts, and both interfaces.
-- [ ] 2026-11-23: M3 implementation in progress. The manager now reads typed
+- [x] 2026-11-23: M3 implementation completed in `9abba98b`. The manager now
+      reads typed
   declarations through the existing capabilities loaders, plans every
   submission with `plan_setup` before any write, executes effects with
   per-field outcomes (`stored`, `kept`, `cleared`, `failed`, `indeterminate`,
@@ -792,7 +798,8 @@ explicit operations; never imply that an error proves no commit occurred.
   `src/app/phase_support.rs`. `clippy::result_large_err` required returning the
   rejection category instead of a whole response from `build_operations`.
 - [x] M4 E2E and recovery evidence.
-- [ ] 2026-11-24: M4 in progress. `tests/e2e/scenarios/test_endpoint_setup.py`
+- [x] 2026-11-24: M4 implementation completed in `3fdd2e61`.
+      `tests/e2e/scenarios/test_endpoint_setup.py`
   runs nine scenarios against real handlers and real libSQL storage: mixed
   submission persisted across a restart, idempotent clear, a rejected endpoint
   writing nothing, deployment isolation, an SSE frame that never carries the
@@ -1156,6 +1163,35 @@ explicit operations; never imply that an error proves no commit occurred.
   telemetry tests (2 passed); and E2E (44 passed, 1 skipped, including the 9
   endpoint scenarios). Logs: `/tmp/*-ab69994d-2-1-1-final4.out`. The inline
   review replies and the hosted re-review remain.
+- [x] 2026-12-02: The hosted re-review of `dc4e536d` raised eight inline
+  findings and four pre-merge checks. Repaired:
+  - **Domain port.** Removed `Database::backend_handles`; the backend now
+    builds `secrets_store(crypto)` and `endpoint_binding_repository()` from
+    its own connection, the app builder no longer captures handles, and
+    `EndpointBindingService` takes an `Arc<dyn BindingCrypto>` port.
+  - **Crash durability.** A WASM tool's purge obligation is recorded with
+    `create_if_absent` before the first credential write and cleared only
+    after the purge; pending state is read on restart by
+    `check_tool_auth_status` and `tool_token_valid`.
+  - **Provider seam.** Telegram validation is keyed by the declared
+    `telegram_bot_token` field, and a rejected token returns the stable
+    `telegram_token_rejected` category with a value-free message.
+  - **Clients.** OAuth URLs require HTTPS, the legacy configure maps are
+    prototype-free, and fenced markdown follows CommonMark closing rules;
+    the bundle was regenerated.
+  - **Docs and tests.** Updated the ExecPlan status and milestones, added the
+    RFC 0004 addendum, documented the Verus bridge scope and the process-local
+    lock, and added state-unknown, grant-marker, listing, counter, provider,
+    URL, and fence regression tests.
+  - **Splits.** `setup_effects`, `setup_grant`, and `service_crypto` keep the
+    affected modules under Whitaker's 400-line limit; `prepare_setup` and
+    `record_grant_obligation` keep `apply_setup` below the complexity limit.
+  - **Evidence so far.** `make test` (4808 passed, 12 skipped), `make lint`
+    (Clippy lanes and Whitaker), `make typecheck`, `make check-fmt`,
+    `make markdownlint`, the frontend gates (632 tests), both Verus runs
+    (4/0 and 28/0), `make rust-audit` (0 vulnerabilities), and E2E
+    (44 passed, 1 skipped) on the working tree. The final committed-tree
+    scrutineer run and the hosted re-review remain.
 
 ## Surprises & discoveries
 

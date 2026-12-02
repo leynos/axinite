@@ -188,6 +188,7 @@ async fn a_failed_oauth_purge_is_reported_without_activation() {
         "a failed grant purge must not be followed by activation"
     );
     assert!(!application.succeeded());
+    assert_eq!(application.category(), Some("grant_cleanup_failed"));
     assert!(
         application
             .error()
@@ -279,7 +280,11 @@ async fn a_pending_grant_purge_is_retried_on_the_next_submission() {
         .expect("the first submission reports its result");
     assert!(!first.succeeded(), "the purge failure is reported");
     assert!(
-        fixture.manager.oauth_purge_pending("jmap").await,
+        fixture
+            .manager
+            .oauth_purge_pending("jmap")
+            .await
+            .expect("marker readable"),
         "the pending purge is durable"
     );
 
@@ -299,7 +304,11 @@ async fn a_pending_grant_purge_is_retried_on_the_next_submission() {
             .starts_with("Configuration saved for 'jmap'.")
     );
     assert!(
-        !fixture.manager.oauth_purge_pending("jmap").await,
+        !fixture
+            .manager
+            .oauth_purge_pending("jmap")
+            .await
+            .expect("marker readable"),
         "the marker is cleared after a successful purge"
     );
 }

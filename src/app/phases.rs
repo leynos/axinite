@@ -35,10 +35,9 @@ impl AppBuilder {
             return Ok(());
         }
 
-        let (db, handles) = crate::db::connect_with_handles(&self.config.database)
+        let db = crate::db::connect_from_config(&self.config.database)
             .await
             .map_err(|e| anyhow::anyhow!("{}", e))?;
-        self.handles = Some(handles);
 
         // Post-init: migrate disk config, reload config from DB, attach session, cleanup
         if let Err(e) = crate::bootstrap::migrate_disk_to_db(db.as_ref(), "default").await {
@@ -101,18 +100,15 @@ impl AppBuilder {
     async fn init_secrets_from_os_credentials(&mut self) {
         crate::config::inject_os_credentials_into_context(&mut self.env_context);
 
-        // Consume unused handles
-        self.handles.take();
-
         // Re-resolve only the LLM config with OS credentials.
         self.re_resolve_llm_config("OS credential injection").await;
     }
 
     /// Phase 2: Create secrets store.
     ///
-    /// Requires a master key and a backend-specific DB handle. After creating
-    /// the store, injects any encrypted LLM API keys into the config overlay
-    /// and re-resolves config.
+    /// Requires a master key and a database that can build its satellite
+    /// stores. After creating the store, injects any encrypted LLM API keys
+    /// into the config overlay and re-resolves config.
     pub async fn init_secrets(&mut self) -> Result<(), anyhow::Error> {
         let Some(master_key) = self.config.secrets.master_key() else {
             self.init_secrets_from_os_credentials().await;
@@ -123,17 +119,20 @@ impl AppBuilder {
             Ok(c) => Arc::new(c),
             Err(e) => {
                 tracing::warn!("Failed to initialize secrets crypto: {}", e);
-                self.handles.take();
                 return Ok(());
             }
         };
 
-        // Fallback covers the no-database path where `init_database` returned
-        // early before populating `self.handles`.
-        let empty_handles = crate::db::DatabaseHandles::default();
-        let handles = self.handles.as_ref().unwrap_or(&empty_handles);
-        let store = crate::secrets::create_secrets_store(Arc::clone(&crypto), handles);
-        self.endpoint_bindings = super::builder::build_endpoint_bindings(&crypto, handles);
+        // A missing database is a normal no-db deployment: both satellite
+        // stores are then unavailable rather than an error.
+        let store = self
+            .db
+            .as_ref()
+            .and_then(|db| db.secrets_store(Arc::clone(&crypto)));
+        self.endpoint_bindings = self
+            .db
+            .as_ref()
+            .and_then(|db| super::builder::build_endpoint_bindings(&crypto, db));
 
         if let Some(ref secrets) = store {
             // Inject LLM API keys from encrypted storage

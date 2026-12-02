@@ -4,6 +4,7 @@
 //! `Arc<dyn Database>` consumers continue to use.
 
 use core::future::Future;
+use std::sync::Arc;
 
 use uuid::Uuid;
 
@@ -11,6 +12,8 @@ use crate::context::JobState;
 use crate::db::SandboxEventType;
 use crate::db::params::DbFuture;
 use crate::error::DatabaseError;
+use crate::extensions::setup::EndpointBindingRepository;
+use crate::secrets::{SecretsCrypto, SecretsStore};
 
 use super::conversation::{ConversationStore, NativeConversationStore};
 use super::job::{JobStore, NativeJobStore};
@@ -54,12 +57,22 @@ pub trait Database:
     /// backend and before exposing it to the rest of the application.
     fn run_migrations<'a>(&'a self) -> DbFuture<'a, Result<(), DatabaseError>>;
 
-    /// Backend-specific handles for satellite stores.
+    /// Build this backend's encrypted secrets store, when one is available.
     ///
-    /// The generic trait object does not expose the connection pool or shared
-    /// libSQL handle. Embedders that inject a database need those handles to
-    /// build the endpoint-binding service, so the backend reports them here.
-    fn backend_handles(&self) -> crate::db::DatabaseHandles;
+    /// The backend owns its pool or shared handle, so callers never handle a
+    /// backend-specific connection resource.
+    fn secrets_store(
+        &self,
+        crypto: Arc<SecretsCrypto>,
+    ) -> Option<Arc<dyn SecretsStore + Send + Sync>> {
+        let _ = crypto;
+        None
+    }
+
+    /// Build this backend's confidential endpoint-binding repository.
+    fn endpoint_binding_repository(&self) -> Option<Arc<dyn EndpointBindingRepository>> {
+        None
+    }
 }
 
 /// Native async sibling trait for concrete database implementations.
@@ -94,9 +107,18 @@ pub trait NativeDatabase:
     /// call sites run this once immediately after backend construction.
     fn run_migrations<'a>(&'a self) -> impl Future<Output = Result<(), DatabaseError>> + Send + 'a;
 
-    /// Native form of [`Database::backend_handles`].
-    fn backend_handles(&self) -> crate::db::DatabaseHandles {
-        crate::db::DatabaseHandles::default()
+    /// Native form of [`Database::secrets_store`].
+    fn secrets_store(
+        &self,
+        crypto: Arc<SecretsCrypto>,
+    ) -> Option<Arc<dyn SecretsStore + Send + Sync>> {
+        let _ = crypto;
+        None
+    }
+
+    /// Native form of [`Database::endpoint_binding_repository`].
+    fn endpoint_binding_repository(&self) -> Option<Arc<dyn EndpointBindingRepository>> {
+        None
     }
 }
 

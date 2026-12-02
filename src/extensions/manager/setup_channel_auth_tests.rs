@@ -7,7 +7,8 @@ use std::sync::Arc;
 
 use super::setup_failing_store::FailingSecretsStore;
 use super::setup_fixture::{
-    build_fixture, build_fixture_with, channel_fixture, endpoint_op, fixture_with_store, secret_op,
+    CHANNEL_MANIFEST, TOOL_MANIFEST, build_fixture, build_fixture_with, channel_fixture,
+    endpoint_op, fixture_with_store, secret_op,
 };
 use super::setup_readiness_tests::HUGE_AUTO_SECRET_MANIFEST;
 use crate::extensions::ToolAuthState;
@@ -108,6 +109,36 @@ async fn an_unparsable_manifest_listing_is_not_authenticated() {
         fixture.manager.setup_readiness("jmap").await.is_err(),
         "the listing state and readiness agree that the manifest is unreadable"
     );
+}
+
+/// An unreadable auth store degrades the listing, for tools and channels.
+#[tokio::test]
+async fn an_unreadable_auth_store_still_lists_the_extension() {
+    let tool = build_fixture_with(
+        "jmap",
+        TOOL_MANIFEST,
+        Some(Arc::new(FailingSecretsStore::new())),
+    );
+    let listed = tool.manager.list(None, false).await.expect("listing");
+    let entry = listed
+        .iter()
+        .find(|extension| extension.name == "jmap")
+        .expect("the tool is still listed");
+    assert!(!entry.authenticated);
+    assert!(entry.needs_setup, "the unreadable store needs attention");
+
+    let channel = build_fixture_with(
+        "demo-channel",
+        CHANNEL_MANIFEST,
+        Some(Arc::new(FailingSecretsStore::new())),
+    );
+    let listed = channel.manager.list(None, false).await.expect("listing");
+    let entry = listed
+        .iter()
+        .find(|extension| extension.name == "demo-channel")
+        .expect("the channel is still listed");
+    assert!(!entry.authenticated);
+    assert!(entry.needs_setup);
 }
 
 #[tokio::test]

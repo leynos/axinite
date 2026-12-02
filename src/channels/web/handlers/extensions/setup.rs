@@ -31,15 +31,10 @@ pub async fn extensions_setup_handler(
         .await
         .map_err(|e| internal_error("Failed to load extension setup schema", e))?;
 
-    let installed = ext_mgr
-        .list(None, false)
+    let kind = ext_mgr
+        .installed_kind(&name)
         .await
-        .map_err(|e| internal_error("Failed to list installed extensions", e))?;
-
-    let kind = installed
-        .into_iter()
-        .find(|e| e.name == name)
-        .map(|e| e.kind.to_string())
+        .map(|kind| kind.to_string())
         .unwrap_or_default();
 
     // Readiness includes the existing authentication requirements, so a tool
@@ -101,6 +96,27 @@ fn publish_setup_outcome(state: &GatewayState, name: &str, application: &SetupAp
     broadcast(state, name, application.succeeded(), application.message());
 }
 
+/// Recompute readiness, degrading to `false` with a fixed log context.
+async fn readiness_or_false(
+    ext_mgr: &Arc<ExtensionManager>,
+    name: &str,
+    snapshot: &crate::extensions::SetupSnapshot,
+    context: &'static str,
+) -> bool {
+    match ext_mgr.setup_readiness_from(name, snapshot).await {
+        Ok(ready) => ready,
+        Err(error) => {
+            tracing::warn!(
+                extension = %name,
+                error = %error,
+                context,
+                "Failed to recompute extension readiness"
+            );
+            false
+        }
+    }
+}
+
 /// Project a completed command, recomputing readiness from the stores.
 async fn project_setup_success(
     ext_mgr: &Arc<ExtensionManager>,
@@ -108,20 +124,7 @@ async fn project_setup_success(
     application: SetupApplication,
 ) -> ExtensionSetupSubmitResponse {
     let ready = application.readiness_known()
-        && match ext_mgr
-            .setup_readiness_from(name, application.snapshot())
-            .await
-        {
-            Ok(ready) => ready,
-            Err(error) => {
-                tracing::warn!(
-                    extension = %name,
-                    error = %error,
-                    "Failed to recompute extension readiness after setup"
-                );
-                false
-            }
-        };
+        && readiness_or_false(ext_mgr, name, application.snapshot(), "after_setup").await;
     ExtensionSetupSubmitResponse {
         success: application.succeeded(),
         message: application.message().to_string(),
@@ -191,22 +194,24 @@ fn rejected_without_snapshot(category: &'static str) -> ExtensionSetupSubmitResp
     }
 }
 
-/// Build the response for a rejected or failed submission.
-async fn rejection(
-    ext_mgr: &Arc<ExtensionManager>,
-    name: &str,
-    error: &ExtensionError,
-) -> ExtensionSetupSubmitResponse {
-    let category = match error {
-        ExtensionError::SetupRejected { category, .. } => Some((*category).to_string()),
+/// Stable category for a rejected or failed submission.
+fn rejection_category(error: &ExtensionError) -> &'static str {
+    match error {
+        ExtensionError::SetupRejected { category, .. } => category,
         // Every failed submission carries a stable category, so a client can
         // distinguish an internal failure from a planner rejection.
-        _ => Some("internal_error".to_string()),
-    };
-    let message = match error {
-        ExtensionError::SetupRejected { category, .. } => {
-            format!("Setup rejected: {category}")
-        }
+        _ => "internal_error",
+    }
+}
+
+/// Value-free message for a rejected or failed submission.
+fn rejection_message(name: &str, error: &ExtensionError) -> String {
+    match error {
+        ExtensionError::SetupRejected {
+            category: "telegram_token_rejected",
+            ..
+        } => "Setup rejected: the Telegram bot token was rejected".to_string(),
+        ExtensionError::SetupRejected { category, .. } => format!("Setup rejected: {category}"),
         other => {
             tracing::warn!(
                 extension = name,
@@ -215,22 +220,23 @@ async fn rejection(
             );
             format!("Failed to save setup for '{name}'")
         }
-    };
+    }
+}
+
+/// Build the response for a rejected or failed submission.
+async fn rejection(
+    ext_mgr: &Arc<ExtensionManager>,
+    name: &str,
+    error: &ExtensionError,
+) -> ExtensionSetupSubmitResponse {
+    let category = rejection_category(error).to_string();
+    let message = rejection_message(name, error);
     let (ready, endpoints, blockers) = match ext_mgr.setup_snapshot(name).await {
-        Ok(snapshot) => {
-            let ready = match ext_mgr.setup_readiness_from(name, &snapshot).await {
-                Ok(ready) => ready,
-                Err(error) => {
-                    tracing::warn!(
-                        extension = %name,
-                        error = %error,
-                        "Failed to compute extension readiness for a rejected submission"
-                    );
-                    false
-                }
-            };
-            (ready, endpoint_fields(&snapshot), blocker_fields(&snapshot))
-        }
+        Ok(snapshot) => (
+            readiness_or_false(ext_mgr, name, &snapshot, "rejected_submission").await,
+            endpoint_fields(&snapshot),
+            blocker_fields(&snapshot),
+        ),
         Err(error) => {
             tracing::warn!(
                 extension = %name,
@@ -245,7 +251,7 @@ async fn rejection(
         message,
         activated: false,
         auth_url: None,
-        category,
+        category: Some(category),
         ready,
         outcomes: Vec::new(),
         endpoints,

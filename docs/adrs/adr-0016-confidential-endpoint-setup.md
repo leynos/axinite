@@ -112,6 +112,11 @@ refinement evidence, negative controls, and an explicit statement of any
 remaining bridge gap. Unsupported proof representations require a reviewed
 deviation rather than an assumed theorem.
 
+The per-(user, extension) setup lock is process-local. It serializes setup
+writes against removal cleanup only inside one application instance; a
+multi-instance deployment needs database-level serialization for the same
+guarantee.
+
 ## Implementation record
 
 The module layout the implementation settled on:

@@ -77,22 +77,22 @@ async fn connect_from_config_produces_working_db() {
 }
 
 // ---------------------------------------------------------------------------
-// secrets::create_secrets_store from DatabaseHandles
+// Database::secrets_store builds over the connected backend
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
-async fn secrets_store_from_handles_round_trips() {
+async fn secrets_store_from_database_round_trips() {
     let dir = tempfile::tempdir().expect("tempdir");
     let db_path = dir.path().join("test.db");
     let config = libsql_config(&db_path);
 
-    let (_db, handles) = axinite::db::connect_with_handles(&config)
+    let db = axinite::db::connect_from_config(&config)
         .await
         .expect("connect");
 
     let crypto = test_crypto();
-    let store = axinite::secrets::create_secrets_store(crypto, &handles)
-        .expect("create_secrets_store should return Some for libsql");
+    let store = axinite::db::Database::secrets_store(&*db, crypto)
+        .expect("the connected backend builds a secrets store");
 
     // Round-trip a secret to prove the store works.
     store
@@ -148,12 +148,12 @@ async fn both_secrets_factories_produce_compatible_stores() {
     let config = libsql_config(&db_path);
     let crypto = test_crypto();
 
-    // Factory 1: connect_with_handles + secrets::create_secrets_store
-    let (_db, handles) = axinite::db::connect_with_handles(&config)
+    // Factory 1: the connected backend's satellite factory
+    let db = axinite::db::connect_from_config(&config)
         .await
         .expect("connect");
-    let store_a = axinite::secrets::create_secrets_store(Arc::clone(&crypto), &handles)
-        .expect("store from handles");
+    let store_a = axinite::db::Database::secrets_store(&*db, Arc::clone(&crypto))
+        .expect("store from the database port");
 
     // Factory 2: db::create_secrets_store (standalone)
     let store_b = axinite::db::create_secrets_store(&config, crypto)

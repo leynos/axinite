@@ -19,7 +19,9 @@ mod ops;
 mod removal;
 mod setup_activation;
 mod setup_apply;
+mod setup_effects;
 mod setup_generate;
+mod setup_grant;
 mod setup_provider;
 mod setup_result;
 mod setup_schema;
@@ -366,6 +368,8 @@ mod setup_fixture;
 mod setup_grant_marker_tests;
 #[cfg(test)]
 mod setup_readiness_tests;
+#[cfg(test)]
+mod setup_state_unknown_tests;
 #[cfg(all(test, feature = "metrics"))]
 mod setup_telemetry_tests;
 #[cfg(test)]

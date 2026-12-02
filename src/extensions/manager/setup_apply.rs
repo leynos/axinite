@@ -6,15 +6,12 @@
 //! Mutations whose acknowledgement was lost are reported as indeterminate
 //! rather than as failures, because the store may already have committed.
 
-use crate::extensions::setup::{
-    BindingScope, CredentialName, EndpointKind, EndpointName, EndpointUrl, FieldKey, PlannedEffect,
-    SetupOperation, SetupPlan, plan_setup,
-};
+use crate::extensions::setup::{FieldKey, PlannedEffect, SetupOperation, SetupPlan, plan_setup};
 use crate::extensions::{ExtensionError, ExtensionKind};
-use crate::secrets::CreateSecretParams;
 use std::sync::Arc;
 
 use super::ExtensionManager;
+use super::setup_effects::Execution;
 use super::setup_result::{CompletedSetup, GrantCleanupFailure, SetupApplication};
 use super::setup_schema::setup_rejection;
 
@@ -62,6 +59,11 @@ pub struct FieldOutcomeReport {
 }
 
 impl FieldOutcomeReport {
+    /// Record one outcome for a field.
+    pub(super) fn new(field: FieldKey, outcome: FieldOutcome) -> Self {
+        Self { field, outcome }
+    }
+
     /// The declaration this outcome concerns.
     pub fn field(&self) -> &FieldKey {
         &self.field
@@ -74,38 +76,6 @@ impl FieldOutcomeReport {
 }
 
 /// Mutable accumulator while effects execute.
-pub(super) struct Execution {
-    pub(super) outcomes: Vec<FieldOutcomeReport>,
-    pub(super) wrote_secret: bool,
-    /// A credential write failed in a way that may still have committed.
-    pub(super) possibly_wrote_secret: bool,
-    pub(super) stopped: bool,
-}
-
-impl Execution {
-    fn new() -> Self {
-        Self {
-            outcomes: Vec::new(),
-            wrote_secret: false,
-            possibly_wrote_secret: false,
-            stopped: false,
-        }
-    }
-
-    pub(super) fn record(&mut self, field: FieldKey, outcome: FieldOutcome) {
-        super::setup_telemetry::record("effect", outcome.as_str());
-        if outcome == FieldOutcome::Stored && matches!(field, FieldKey::Secret(_)) {
-            // Generated channel secrets are recorded here too; a stored
-            // credential is a credential change regardless of who wrote it.
-            self.wrote_secret = true;
-        }
-        if outcome.is_ambiguous() {
-            self.stopped = true;
-        }
-        self.outcomes.push(FieldOutcomeReport { field, outcome });
-    }
-}
-
 impl ExtensionManager {
     /// The per-extension lock guarding setup writes and removal cleanup.
     pub(super) async fn setup_lock(&self, name: &str) -> Arc<tokio::sync::Mutex<()>> {
@@ -133,11 +103,8 @@ impl ExtensionManager {
 
         // Normalize provider tokens once, before validation and planning, so
         // the value that is validated is exactly the value that is stored.
-        super::setup_provider::normalize_submitted_token(name, &mut operations);
-        let snapshot = self.setup_snapshot(name).await?;
-        let plan = plan_setup(snapshot.declarations(), operations).map_err(setup_rejection)?;
-        self.validate_provider_credentials(name, plan.effects())
-            .await?;
+        super::setup_provider::normalize_submitted_token(&mut operations);
+        let plan = self.prepare_setup(name, operations).await?;
 
         let mut execution = Execution::new();
         self.run_effects(name, &plan, &mut execution).await;
@@ -146,10 +113,25 @@ impl ExtensionManager {
         // A written credential invalidates any existing OAuth grant, even
         // when this submission ends ambiguously or the read-back fails. An
         // endpoint-only edit leaves the grant alone.
-        let grant_cleanup_error = self.purge_grant_if_needed(name, &execution).await;
+        let grant_cleanup_error = self.purge_grant_if_needed(name, &execution).await?;
 
         self.settle_setup(name, execution, grant_cleanup_error)
             .await
+    }
+
+    /// Validate a submission and record its pre-write obligations.
+    async fn prepare_setup(
+        &self,
+        name: &str,
+        operations: Vec<SetupOperation>,
+    ) -> Result<SetupPlan, ExtensionError> {
+        let snapshot = self.setup_snapshot(name).await?;
+        let plan = plan_setup(snapshot.declarations(), operations).map_err(setup_rejection)?;
+        super::setup_provider::validate_provider_credentials(plan.effects()).await?;
+        // A crash after the write must leave a durable reason to purge the old
+        // grant on the next submission or start.
+        self.record_grant_obligation(name, &plan).await?;
+        Ok(plan)
     }
 
     /// Re-read the stores and report the submission's final state.
@@ -218,11 +200,20 @@ impl ExtensionManager {
     }
 
     /// Purge the grant when this submission may have changed a credential.
-    async fn purge_grant_if_needed(&self, name: &str, execution: &Execution) -> Option<String> {
-        let purge_pending = self.oauth_purge_pending(name).await;
+    async fn purge_grant_if_needed(
+        &self,
+        name: &str,
+        execution: &Execution,
+    ) -> Result<Option<String>, ExtensionError> {
+        // Only a tool with an OAuth grant can owe a purge; skipping the read
+        // keeps an unavailable marker store from failing unrelated tools.
+        if !self.oauth_grant_configured(name).await {
+            return Ok(None);
+        }
+        let purge_pending = self.oauth_purge_pending(name).await?;
         let wrote_secret =
             execution.wrote_secret || execution.possibly_wrote_secret || purge_pending;
-        self.purge_grant_after_credential(name, wrote_secret).await
+        Ok(self.purge_grant_after_credential(name, wrote_secret).await)
     }
 
     /// Purge the grant after a credential write, returning the safe error text
@@ -246,154 +237,19 @@ impl ExtensionManager {
         }
     }
 
-    async fn run_effects(&self, name: &str, plan: &SetupPlan, execution: &mut Execution) {
-        for (index, effect) in plan.effects().iter().enumerate() {
-            if execution.stopped {
-                skip_effects(&plan.effects()[index..], execution);
-                return;
-            }
-            self.apply_effect(name, effect, execution).await;
+    /// Record the OAuth grant obligation before the first credential write.
+    async fn record_grant_obligation(
+        &self,
+        name: &str,
+        plan: &SetupPlan,
+    ) -> Result<(), ExtensionError> {
+        let writes_secret = plan
+            .effects()
+            .iter()
+            .any(|effect| matches!(effect, PlannedEffect::WriteSecret { .. }));
+        if !writes_secret || !self.oauth_grant_configured(name).await {
+            return Ok(());
         }
-    }
-
-    async fn apply_effect(&self, name: &str, effect: &PlannedEffect, execution: &mut Execution) {
-        match effect {
-            PlannedEffect::WriteSecret { name: field, value } => {
-                let secret = SecretSubmission { name: field, value };
-                self.write_secret(name, &secret, execution).await;
-            }
-            PlannedEffect::KeepSecret { name: field } => {
-                execution.record(FieldKey::Secret(field.clone()), FieldOutcome::Kept);
-            }
-            PlannedEffect::ReplaceEndpoint {
-                name: field,
-                kind,
-                url,
-            } => {
-                let target = EndpointEffect {
-                    name: field,
-                    kind,
-                    url,
-                };
-                self.replace_endpoint(name, &target, execution).await;
-            }
-            PlannedEffect::ClearEndpoint { name: field } => {
-                self.clear_endpoint(name, field, execution).await;
-            }
-        }
-    }
-
-    async fn write_secret(
-        &self,
-        provider: &str,
-        secret: &SecretSubmission<'_>,
-        execution: &mut Execution,
-    ) {
-        let field = secret.name;
-        let params = CreateSecretParams::new(field.as_str(), secret.value)
-            .with_provider(provider.to_string());
-        let outcome = match self.secrets.create(&self.user_id, params).await {
-            Ok(_) => FieldOutcome::Stored,
-            // The store may have committed before the acknowledgement was
-            // lost, so the outcome is not reported as a definite failure and
-            // the OAuth grant must still be treated as stale.
-            Err(_) => {
-                execution.possibly_wrote_secret = true;
-                super::setup_telemetry::warn_failure(
-                    "write_secret",
-                    provider,
-                    Some(field.as_str()),
-                );
-                FieldOutcome::Indeterminate
-            }
-        };
-        execution.record(FieldKey::Secret(field.clone()), outcome);
-    }
-
-    async fn replace_endpoint(
-        &self,
-        extension: &str,
-        target: &EndpointEffect<'_>,
-        execution: &mut Execution,
-    ) {
-        let field = target.name;
-        let Some(service) = &self.endpoint_bindings else {
-            execution.record(FieldKey::Endpoint(field.clone()), FieldOutcome::Failed);
-            return;
-        };
-        let scope = BindingScope::new(&self.user_id, extension);
-        let identity = crate::extensions::setup::BindingIdentity {
-            name: field.clone(),
-            kind: target.kind.clone(),
-            envelope_version: crate::extensions::setup::ENDPOINT_ENVELOPE_VERSION,
-            policy_version: crate::extensions::setup::validation_policy_version(),
-        };
-        let outcome = match service.replace(&scope, &identity, target.url).await {
-            Ok(_) => FieldOutcome::Stored,
-            Err(crate::extensions::setup::BindingServiceError::EncryptionFailed { .. }) => {
-                FieldOutcome::Failed
-            }
-            // Storage refused the write or its acknowledgement: treat both as
-            // ambiguous rather than claiming the previous binding survives.
-            Err(_) => {
-                super::setup_telemetry::warn_failure(
-                    "replace_endpoint",
-                    extension,
-                    Some(field.as_str()),
-                );
-                FieldOutcome::Indeterminate
-            }
-        };
-        execution.record(FieldKey::Endpoint(field.clone()), outcome);
-    }
-
-    async fn clear_endpoint(
-        &self,
-        extension: &str,
-        field: &EndpointName,
-        execution: &mut Execution,
-    ) {
-        let Some(service) = &self.endpoint_bindings else {
-            execution.record(FieldKey::Endpoint(field.clone()), FieldOutcome::Failed);
-            return;
-        };
-        let scope = BindingScope::new(&self.user_id, extension);
-        let outcome = match service.clear(&scope, field).await {
-            Ok(_) => FieldOutcome::Cleared,
-            // Clearing an absent binding is a success; a store error leaves
-            // the stored state unknown.
-            Err(_) => {
-                super::setup_telemetry::warn_failure(
-                    "clear_endpoint",
-                    extension,
-                    Some(field.as_str()),
-                );
-                FieldOutcome::Indeterminate
-            }
-        };
-        execution.record(FieldKey::Endpoint(field.clone()), outcome);
-    }
-}
-
-/// One submitted credential value, borrowed from the planned effect.
-struct SecretSubmission<'a> {
-    name: &'a CredentialName,
-    value: &'a str,
-}
-
-/// One endpoint replacement, borrowed from the planned effect.
-struct EndpointEffect<'a> {
-    name: &'a EndpointName,
-    kind: &'a EndpointKind,
-    url: &'a EndpointUrl,
-}
-
-/// Mark every effect that did not run.
-fn skip_effects(effects: &[PlannedEffect], execution: &mut Execution) {
-    for effect in effects {
-        execution.outcomes.push(FieldOutcomeReport {
-            field: effect.field_key(),
-            outcome: FieldOutcome::Skipped,
-        });
+        self.record_oauth_purge_pending(name).await
     }
 }

@@ -130,6 +130,29 @@ Today:
 This means the transport authority is keyed entirely by the concrete guest
 request URL.
 
+### Addendum (2026-12-02): delivered setup contract
+
+Roadmap 2.1.1 now delivers the setup half of this proposal in `axinite`:
+
+- tool and channel manifests may declare typed `setup.fields` (`secret` or
+  `endpoint`) instead of `setup.required_secrets`, and declaring both forms is
+  rejected;
+- `GET /api/extensions/{name}/setup` reports `secrets`, `endpoints`, `ready`,
+  and `blockers`, while `POST` accepts tagged endpoint `set`/`clear` operations
+  and returns per-field outcomes and a stable `category`;
+- confidential endpoint values are validated offline and stored through
+  `EndpointBindingService` as AES-256-GCM ciphertext whose associated data
+  binds the user, extension, endpoint, kind, envelope version, and validation
+  policy, on both PostgreSQL and libSQL;
+- activation requires every declared field, and a credential write purges the
+  tool's previous OAuth grant.
+
+Delegated request execution (capability schema, WIT plumbing, redaction, and
+approval) remains proposed. See
+[ADR 0016](../adrs/adr-0016-confidential-endpoint-setup.md) and the
+[ExecPlan](../execplans/2-1-1-typed-setup-fields-and-endpoint-binding-persistence.md).
+The RFC status stays **Proposed**.
+
 ## Proposal
 
 Introduce a new delegated endpoint model with four coordinated changes:

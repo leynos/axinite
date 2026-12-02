@@ -1,5 +1,7 @@
 /** @file Stable extension and registry fixtures shared by UI behaviour tests. */
 
+import type { ExtensionSetupSubmitResponse } from "@/lib/api/contracts";
+
 import { GatewayTestServer } from "./gateway-test-server";
 
 export type MockExtension = {
@@ -144,7 +146,9 @@ function savedSetupResponse(schema: ReturnType<typeof setupSchemaFor>) {
   };
 }
 
-export function createSetupGateway(): SetupGatewayFixture {
+export function createSetupGateway(
+  responseOverride?: ExtensionSetupSubmitResponse
+): SetupGatewayFixture {
   const submissions: CapturedSetupSubmission[] = [];
   const setupResponse = setupSchemaFor("jmap");
   const gateway = new GatewayTestServer()
@@ -177,7 +181,9 @@ export function createSetupGateway(): SetupGatewayFixture {
         // component under test builds the body from the typed contract.
         const body = (await request.json()) as CapturedSetupSubmission;
         submissions.push(body);
-        return Response.json(savedSetupResponse(setupResponse));
+        return Response.json(
+          responseOverride ?? savedSetupResponse(setupResponse)
+        );
       },
     });
   return { gateway, submissions };

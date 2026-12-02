@@ -40,7 +40,10 @@ async fn replace_then_status_is_configured() {
 async fn replacement_overwrites_the_previous_value() {
     let repository = Arc::new(MemoryRepository::default());
     let crypto = test_crypto();
-    let service = EndpointBindingService::new(repository.clone(), Arc::clone(&crypto));
+    let service = EndpointBindingService::new(
+        repository.clone(),
+        Arc::<crate::secrets::SecretsCrypto>::clone(&crypto),
+    );
     let scope = scope("user", "ext");
 
     configure(&service, &scope, "calendar", "https://one.example.com/").await;

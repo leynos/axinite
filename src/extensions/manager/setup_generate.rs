@@ -11,7 +11,8 @@ use crate::extensions::setup::{CredentialName, FieldKey};
 use crate::secrets::CreateSecretParams;
 
 use super::ExtensionManager;
-use super::setup_apply::{Execution, FieldOutcome};
+use super::setup_apply::FieldOutcome;
+use super::setup_effects::Execution;
 
 /// Upper bound on a manifest-declared generated-secret length.
 ///

@@ -2678,8 +2678,8 @@ function submitConfigureModal(name, fields) {
 
 /** Split the collected fields into secret values and endpoint operations. */
 function collectConfigurePayload(fields) {
-  const secrets = {};
-  const set = {};
+  const secrets = Object.create(null);
+  const set = Object.create(null);
   const clear = [];
   for (const field of fields) {
     if (field.kind === 'endpoint') {
@@ -2774,7 +2774,7 @@ function settledOutcomeNames(outcomes) {
 /** Values of fields the server did not settle, keyed by input name. */
 function collectUnsettledConfigureValues(outcomes) {
   const settled = settledOutcomeNames(outcomes);
-  const values = {};
+  const values = Object.create(null);
   const inputs = document.querySelectorAll('.configure-modal input');
   inputs.forEach(function(input) {
     if (input.type === 'checkbox') return;

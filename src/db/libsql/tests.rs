@@ -236,13 +236,18 @@ async fn test_connect_retry_succeeds_on_valid_db() {
 }
 
 #[tokio::test]
-async fn backend_handles_expose_the_shared_libsql_database() {
+async fn satellite_factories_build_over_the_shared_libsql_database() {
     let backend = LibSqlBackend::new_memory().await.unwrap();
-
-    let handles = backend.backend_handles();
+    let crypto = crate::extensions::setup::binding_test_support::crypto(
+        crate::testing::credentials::TEST_CRYPTO_KEY,
+    );
 
     assert!(
-        handles.libsql_db.is_some(),
-        "an injected libSQL backend must still expose its shared handle"
+        crate::db::NativeDatabase::secrets_store(&backend, crypto).is_some(),
+        "an injected libSQL backend must build its secrets store"
+    );
+    assert!(
+        crate::db::NativeDatabase::endpoint_binding_repository(&backend).is_some(),
+        "an injected libSQL backend must build its binding repository"
     );
 }

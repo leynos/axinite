@@ -20,7 +20,7 @@ import {
   onCleanup,
   Show,
 } from "solid-js";
-import { isHttpUrl, openExternalUrl } from "@/components/chat-cards";
+import { isHttpsUrl, openExternalUrl } from "@/components/chat-cards";
 import { ExtensionPairing } from "@/components/extension-pairing";
 import { WasmChannelStepper } from "@/components/wasm-channel-stepper";
 import type {
@@ -1096,7 +1096,7 @@ export const ExtensionsPreview = () => {
     refresh();
     if (!setupPanelIsCurrent(submission)) return;
     setSetupMessage(outcomeSummary(result, t));
-    if (result.auth_url && isHttpUrl(result.auth_url)) {
+    if (result.auth_url && isHttpsUrl(result.auth_url)) {
       openExternalUrl(result.auth_url);
     }
     // A rejected batch wrote nothing; keep the user's input. A partial

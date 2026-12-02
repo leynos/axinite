@@ -22,6 +22,7 @@ pub mod manifest;
 pub mod model;
 pub mod policy;
 pub mod service;
+mod service_crypto;
 
 #[cfg(test)]
 pub(crate) mod binding_contract;
@@ -59,5 +60,6 @@ pub use model::{
 };
 pub use policy::{PlannedEffect, SetupPlan, plan_setup, validate_declarations};
 pub use service::{
-    BindingIdentity, BindingServiceError, EndpointBindingService, EndpointState, EndpointStatus,
+    BindingCrypto, BindingCryptoError, BindingIdentity, BindingServiceError,
+    EndpointBindingService, EndpointState, EndpointStatus,
 };

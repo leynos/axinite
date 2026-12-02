@@ -206,104 +206,6 @@ impl ExtensionManager {
         }
     }
 
-    /// Delete a tool's stored OAuth token, scopes, and refresh token so the
-    /// next `auth()` call starts a fresh flow.
-    ///
-    /// No-op when the tool has no capabilities file or no OAuth configuration.
-    pub(super) async fn purge_tool_oauth_tokens(&self, name: &str) -> Result<(), ExtensionError> {
-        let Some(cap) = self.load_tool_capabilities(name).await else {
-            return Ok(());
-        };
-        let Some(ref auth_cfg) = cap.auth else {
-            return Ok(());
-        };
-        if auth_cfg.oauth.is_none() {
-            // No grant can be stale, so a marker that cannot be cleared is
-            // only a future no-op, not a reason to block activation.
-            let _ = self.clear_oauth_purge_pending(name).await;
-            return Ok(());
-        }
-        // Record the obligation before the first destructive step. If the marker
-        // write fails and a delete then fails, the caller still reports the
-        // purge failure and the next explicit retry attempts it again.
-        self.record_oauth_purge_pending(name).await;
-        let secret_name = &auth_cfg.secret_name;
-        let scopes = format!("{secret_name}_scopes");
-        let refresh = format!("{secret_name}_refresh_token");
-        for target in [secret_name.as_str(), scopes.as_str(), refresh.as_str()] {
-            if self.secrets.delete(&self.user_id, target).await.is_err() {
-                tracing::warn!(
-                    operation = "purge_tool_oauth_tokens",
-                    extension = name,
-                    "Failed to delete an OAuth grant entry"
-                );
-                return Err(ExtensionError::Other(
-                    "the previous OAuth grant could not be cleared".to_string(),
-                ));
-            }
-        }
-        // The grant is gone, but leaving its retry marker behind would make
-        // a later endpoint-only submission purge again. Report it so the
-        // caller blocks activation and the user retries.
-        self.clear_oauth_purge_pending(name).await?;
-        Ok(())
-    }
-
-    /// Whether a previous credential write still owes an OAuth grant purge.
-    pub(super) async fn oauth_purge_pending(&self, name: &str) -> bool {
-        self.secrets
-            .exists(&self.user_id, &oauth_purge_marker(name))
-            .await
-            // An unreadable store is treated as pending: the retry will fail
-            // the purge and report it rather than activate with a stale grant.
-            .unwrap_or_else(|error| {
-                tracing::warn!(
-                    operation = "oauth_purge_pending",
-                    extension = name,
-                    error = %error,
-                    "Failed to read the OAuth purge marker"
-                );
-                true
-            })
-    }
-
-    /// Record that the grant purge must be retried.
-    ///
-    /// Best effort: if the store cannot create the marker either, the caller
-    /// still reports the purge failure and the user retries.
-    async fn record_oauth_purge_pending(&self, name: &str) {
-        let marker = oauth_purge_marker(name);
-        let params = crate::secrets::CreateSecretParams::new(marker.as_str(), "pending")
-            .with_provider(name.to_string());
-        if self.secrets.create(&self.user_id, params).await.is_err() {
-            tracing::warn!(
-                operation = "record_oauth_purge_pending",
-                extension = name,
-                "Failed to record the pending OAuth grant purge"
-            );
-        }
-    }
-
-    /// Clear a satisfied purge marker.
-    async fn clear_oauth_purge_pending(&self, name: &str) -> Result<(), ExtensionError> {
-        if self
-            .secrets
-            .delete(&self.user_id, &oauth_purge_marker(name))
-            .await
-            .is_err()
-        {
-            tracing::warn!(
-                operation = "clear_oauth_purge_pending",
-                extension = name,
-                "Failed to clear the OAuth purge marker"
-            );
-            return Err(ExtensionError::Other(
-                "the OAuth grant was cleared but its retry marker remains".to_string(),
-            ));
-        }
-        Ok(())
-    }
-
     /// Read a capabilities.json file and revoke owner-scoped credential
     /// mappings from the shared credential registry.
     ///
@@ -380,9 +282,4 @@ impl ExtensionManager {
         }
         removed
     }
-}
-
-/// Secret name recording an OAuth grant purge that must be retried.
-fn oauth_purge_marker(name: &str) -> String {
-    format!("{name}_oauth_purge_pending")
 }

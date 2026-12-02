@@ -159,6 +159,14 @@ impl ExtensionManager {
         kind_filter.is_none() || kind_filter == Some(kind)
     }
 
+    /// Narrow lookup for callers that only need the installed kind.
+    ///
+    /// A name that is not installed reports `None`; other lookup errors are
+    /// also folded into `None` because callers use this only for display.
+    pub async fn installed_kind(&self, name: &str) -> Option<ExtensionKind> {
+        self.determine_installed_kind(name).await.ok()
+    }
+
     /// Determine what kind of installed extension this is.
     ///
     /// This is a read-only check — it never modifies `installed_relay_extensions`.

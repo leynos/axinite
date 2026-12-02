@@ -101,6 +101,20 @@ impl ExtensionManager {
         let Some(ref oauth) = auth.oauth else {
             return true;
         };
+        // A pending purge makes the stored token stale even before the purge
+        // runs, so authentication must start a fresh flow.
+        match self.oauth_purge_pending(name).await {
+            Ok(true) => return false,
+            Ok(false) => {}
+            Err(error) => {
+                tracing::warn!(
+                    tool = name,
+                    error = %error,
+                    "Failed to read the OAuth purge marker"
+                );
+                return false;
+            }
+        }
         let merged = self
             .collect_shared_scopes(&auth.secret_name, &oauth.scopes)
             .await;

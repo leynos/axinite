@@ -5152,19 +5152,27 @@ reinterpreting it.
 4. Add cases to `src/extensions/setup/binding_contract.rs` so both backends
    execute the same assertions.
 
-### Wiring satellite stores from one database handle set
+### Wiring satellite stores from the database port
 
-`Database::backend_handles` returns a `DatabaseHandles` value carrying the
-backend-specific handles — a `PgPool` or a shared libSQL database. The app
-builder captures it once, both after `init_database` and when a caller injects
-a database through `with_database`, and `init_secrets` passes the same value to
-both `create_secrets_store` and `build_endpoint_bindings`. A new satellite
-store must therefore take `DatabaseHandles` rather than downcast the database
-trait object, and a request without handles must degrade explicitly (no secrets
-store, no endpoint service) rather than panic. Every `Database` wrapper must
-forward `backend_handles` to the database it wraps; `src/db/forwarders.rs` and
-the capturing test double already do, and `src/app/tests.rs` covers the
+`Database::secrets_store` and `Database::endpoint_binding_repository` build a
+backend's satellite ports — the encrypted secrets store and the confidential
+binding repository — from the connection the backend already owns. The app
+builder does not capture a pool or shared handle: `init_secrets` asks the
+connected or injected `Arc<dyn Database>` for both, and a deployment without a
+database degrades explicitly (no secrets store, no endpoint service) rather
+than panic. Every `Database` wrapper that should expose these stores must
+forward both methods to the database it wraps; the blanket dyn/native adapter in
+`src/db/forwarders.rs` does, and `src/app/tests.rs` covers the
 injected-database path.
+
+### Setup serialization is process-local
+
+`apply_setup` and removal cleanup share a per-(user, extension)
+`tokio::sync::Mutex`. That lock serializes only the current process: a second
+application instance can still race the same scope. Multi-instance deployments
+need database-level serialization (a row lock, advisory lock, or equivalent)
+around setup writes and scope cleanup before they can rely on the same
+guarantee.
 
 ### Conditional credential creation
 
@@ -5210,11 +5218,22 @@ check for a reason unrelated to the change. Add a mapped path to
 
 ### Proofs
 
-`verus/endpoint_setup.rs` models the planner's key uniqueness and ordering. Run
-it with `make verus VERUS_PROOF_FILE=verus/endpoint_setup.rs`; the shared smoke
-proofs stay under `make verus`. The refinement mapping in `verus/README.md` is
-what ties the proof's operations to the production `SetupOperation` and
-`plan_setup`, so a change to either must update the mapping in the same commit.
+`verus/endpoint_setup.rs` models three bridge properties, recorded in
+`verus/bridge/endpoint_setup.bridge.json`:
+
+- **P1 — planner partition and conservation:** every accepted operation
+  produces exactly one effect in submission order, and a rejected batch
+  produces none.
+- **P2 — application locality:** applying an effect changes only its own key,
+  and clearing an absent binding is idempotent.
+- **P3 — readiness projection:** readiness combines the auth requirement and
+  the declarations; endpoints are always checked and the reported status never
+  depends on a payload.
+
+Run the proof with `make verus VERUS_PROOF_FILE=verus/endpoint_setup.rs`; the
+shared smoke proofs stay under `make verus`. A change to any file named in the
+record's `mapped_files` must update the refinement mapping in `verus/README.md`
+and the recorded digests in the same commit; the drift test fails otherwise.
 
 [shared-actions-coverage]: https://github.com/leynos/shared-actions/blob/main/.github/actions/generate-coverage/README.md
 [actions/runner-images#13518]: https://github.com/actions/runner-images/issues/13518

@@ -111,7 +111,8 @@ The setup contract is typed and live in `src/channels/web/types/setup.rs`;
   `malformed_request` category, `state_unknown` when the read-back failed,
   `write_indeterminate` when a write may have committed, `write_failed` when a
   write was refused before it could commit, `grant_cleanup_failed` when the
-  previous OAuth grant could not be cleared, or `internal_error` for any other
+  previous OAuth grant could not be cleared, `telegram_token_rejected` when
+  Telegram refused the submitted bot token, or `internal_error` for any other
   failure.
 
 Nothing in this module may serialize an endpoint value. A rejected or failed

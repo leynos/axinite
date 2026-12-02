@@ -14,6 +14,8 @@ use crate::testing::credentials::TEST_CRYPTO_KEY;
 pub(crate) struct FailingSecretsStore {
     inner: InMemorySecretsStore,
     fail_reads: bool,
+    fail_reads_after_write: AtomicBool,
+    reads_lost: AtomicBool,
     fail_creates: bool,
     fail_deletes: bool,
     fail_deletes_once: AtomicBool,
@@ -29,6 +31,8 @@ impl FailingSecretsStore {
         Self {
             inner: InMemorySecretsStore::new(crypto),
             fail_reads: true,
+            fail_reads_after_write: AtomicBool::new(false),
+            reads_lost: AtomicBool::new(false),
             fail_creates: false,
             fail_deletes: false,
             fail_deletes_once: AtomicBool::new(false),
@@ -38,13 +42,33 @@ impl FailingSecretsStore {
         }
     }
 
-    /// A store whose writes fail, modelling a refused credential write.
+    /// A store whose reads start failing after the first plain `create`.
+    pub(crate) fn failing_reads_after_write() -> Self {
+        let crypto = crypto(TEST_CRYPTO_KEY);
+        Self {
+            inner: InMemorySecretsStore::new(crypto),
+            fail_reads: false,
+            fail_reads_after_write: AtomicBool::new(true),
+            reads_lost: AtomicBool::new(false),
+            fail_creates: false,
+            fail_deletes: false,
+            fail_deletes_once: AtomicBool::new(false),
+            fail_marker_deletes: false,
+            delete_attempts: AtomicUsize::new(0),
+            create_attempts: AtomicUsize::new(0),
+        }
+    }
+
+    /// A store whose plain `create` fails, modelling a refused credential
+    /// write while conditional marker writes still succeed.
     #[cfg(feature = "metrics")]
     pub(crate) fn failing_creates() -> Self {
         let crypto = crypto(TEST_CRYPTO_KEY);
         Self {
             inner: InMemorySecretsStore::new(crypto),
             fail_reads: false,
+            fail_reads_after_write: AtomicBool::new(false),
+            reads_lost: AtomicBool::new(false),
             fail_creates: true,
             fail_deletes: false,
             fail_deletes_once: AtomicBool::new(false),
@@ -60,7 +84,26 @@ impl FailingSecretsStore {
         Self {
             inner: InMemorySecretsStore::new(crypto),
             fail_reads: false,
+            fail_reads_after_write: AtomicBool::new(false),
+            reads_lost: AtomicBool::new(false),
             fail_creates: false,
+            fail_deletes: true,
+            fail_deletes_once: AtomicBool::new(false),
+            fail_marker_deletes: false,
+            delete_attempts: AtomicUsize::new(0),
+            create_attempts: AtomicUsize::new(0),
+        }
+    }
+
+    /// A store whose credential writes and deletes both fail.
+    pub(crate) fn failing_writes_and_deletes() -> Self {
+        let crypto = crypto(TEST_CRYPTO_KEY);
+        Self {
+            inner: InMemorySecretsStore::new(crypto),
+            fail_reads: false,
+            fail_reads_after_write: AtomicBool::new(false),
+            reads_lost: AtomicBool::new(false),
+            fail_creates: true,
             fail_deletes: true,
             fail_deletes_once: AtomicBool::new(false),
             fail_marker_deletes: false,
@@ -75,6 +118,8 @@ impl FailingSecretsStore {
         Self {
             inner: InMemorySecretsStore::new(crypto),
             fail_reads: false,
+            fail_reads_after_write: AtomicBool::new(false),
+            reads_lost: AtomicBool::new(false),
             fail_creates: false,
             fail_deletes: false,
             fail_deletes_once: AtomicBool::new(false),
@@ -90,6 +135,8 @@ impl FailingSecretsStore {
         Self {
             inner: InMemorySecretsStore::new(crypto),
             fail_reads: false,
+            fail_reads_after_write: AtomicBool::new(false),
+            reads_lost: AtomicBool::new(false),
             fail_creates: false,
             fail_deletes: false,
             fail_deletes_once: AtomicBool::new(true),
@@ -104,9 +151,14 @@ impl FailingSecretsStore {
         self.delete_attempts.load(Ordering::SeqCst)
     }
 
-    /// How many create calls the store received.
+    /// How many `create` and `create_if_absent` calls the store received.
     pub(crate) fn create_attempts(&self) -> usize {
         self.create_attempts.load(Ordering::SeqCst)
+    }
+
+    /// Whether reads should currently fail.
+    fn reads_failing(&self) -> bool {
+        self.fail_reads || self.reads_lost.load(Ordering::SeqCst)
     }
 
     /// Whether this delete should be refused, consuming the once-only flag.
@@ -133,7 +185,12 @@ impl crate::secrets::NativeSecretsStore for FailingSecretsStore {
                 "test backend unavailable".to_string(),
             ));
         }
-        crate::secrets::NativeSecretsStore::create(&self.inner, user_id, params).await
+        let created =
+            crate::secrets::NativeSecretsStore::create(&self.inner, user_id, params).await?;
+        if self.fail_reads_after_write.load(Ordering::SeqCst) {
+            self.reads_lost.store(true, Ordering::SeqCst);
+        }
+        Ok(created)
     }
 
     async fn create_if_absent(
@@ -141,11 +198,7 @@ impl crate::secrets::NativeSecretsStore for FailingSecretsStore {
         user_id: &str,
         params: crate::secrets::CreateSecretParams,
     ) -> Result<Option<crate::secrets::Secret>, crate::secrets::SecretError> {
-        if self.fail_creates {
-            return Err(crate::secrets::SecretError::Database(
-                "test backend unavailable".to_string(),
-            ));
-        }
+        self.create_attempts.fetch_add(1, Ordering::SeqCst);
         crate::secrets::NativeSecretsStore::create_if_absent(&self.inner, user_id, params).await
     }
 
@@ -154,7 +207,7 @@ impl crate::secrets::NativeSecretsStore for FailingSecretsStore {
         user_id: &str,
         name: &str,
     ) -> Result<crate::secrets::Secret, crate::secrets::SecretError> {
-        if self.fail_reads {
+        if self.reads_failing() {
             return Err(crate::secrets::SecretError::Database(
                 "test backend unavailable".to_string(),
             ));
@@ -167,7 +220,7 @@ impl crate::secrets::NativeSecretsStore for FailingSecretsStore {
         user_id: &str,
         name: &str,
     ) -> Result<crate::secrets::DecryptedSecret, crate::secrets::SecretError> {
-        if self.fail_reads {
+        if self.reads_failing() {
             return Err(crate::secrets::SecretError::Database(
                 "test backend unavailable".to_string(),
             ));
@@ -176,7 +229,7 @@ impl crate::secrets::NativeSecretsStore for FailingSecretsStore {
     }
 
     async fn exists(&self, user_id: &str, name: &str) -> Result<bool, crate::secrets::SecretError> {
-        if self.fail_reads {
+        if self.reads_failing() {
             return Err(crate::secrets::SecretError::Database(
                 "test backend unavailable".to_string(),
             ));

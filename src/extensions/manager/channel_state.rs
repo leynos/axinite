@@ -231,6 +231,13 @@ impl ExtensionManager {
         if !snapshot.endpoints_ready() {
             return Ok(ToolAuthState::NeedsSetup);
         }
+        // A recorded purge obligation means the stored token belongs to the
+        // credential that was replaced, even if the purge has not run yet.
+        if snapshot.auth().is_some_and(|auth| auth.has_oauth)
+            && self.oauth_purge_pending(name).await?
+        {
+            return Ok(ToolAuthState::NeedsAuth);
+        }
         let Some(auth) = snapshot.auth() else {
             return Ok(declared_credentials_state(&snapshot));
         };

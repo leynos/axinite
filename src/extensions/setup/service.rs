@@ -14,8 +14,6 @@
 use std::fmt;
 use std::sync::Arc;
 
-use crate::secrets::SecretsCrypto;
-
 use super::binding::{
     BindingRecord, BindingScope, EndpointBindingRepository, MAX_BINDING_BATCH, StoredBinding,
 };
@@ -60,6 +58,8 @@ impl fmt::Display for BindingServiceError {
 }
 
 impl std::error::Error for BindingServiceError {}
+
+pub use super::service_crypto::{BindingCrypto, BindingCryptoError};
 
 /// Computed state of one declared endpoint.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -108,12 +108,15 @@ impl EndpointStatus {
 /// Validates, seals, and persists confidential endpoint bindings.
 pub struct EndpointBindingService {
     repository: Arc<dyn EndpointBindingRepository>,
-    crypto: Arc<SecretsCrypto>,
+    crypto: Arc<dyn BindingCrypto>,
 }
 
 impl EndpointBindingService {
-    /// Build a service over a repository and the shared master-key holder.
-    pub fn new(repository: Arc<dyn EndpointBindingRepository>, crypto: Arc<SecretsCrypto>) -> Self {
+    /// Build a service over a repository and a binding crypto port.
+    pub fn new(
+        repository: Arc<dyn EndpointBindingRepository>,
+        crypto: Arc<dyn BindingCrypto>,
+    ) -> Self {
         Self { repository, crypto }
     }
 
@@ -131,7 +134,7 @@ impl EndpointBindingService {
         let associated_data = binding.associated_data(scope);
         let (encrypted_value, key_salt) = self
             .crypto
-            .encrypt_endpoint_binding(url.expose().as_bytes(), &associated_data)
+            .seal(url.expose().as_bytes(), &associated_data)
             .map_err(|_| BindingServiceError::EncryptionFailed {
                 field: field.clone(),
             })?;
@@ -217,7 +220,7 @@ impl EndpointBindingService {
             .into_iter()
             .map(|field| EndpointStatus {
                 field: field.name.clone(),
-                state: state_for(scope, field, &stored, &self.crypto),
+                state: state_for(scope, field, &stored, self.crypto.as_ref()),
             })
             .collect())
     }
@@ -228,7 +231,7 @@ fn state_for(
     scope: &BindingScope,
     field: &EndpointField,
     stored: &[StoredBinding],
-    crypto: &SecretsCrypto,
+    crypto: &dyn BindingCrypto,
 ) -> EndpointState {
     let Some(row) = stored
         .iter()
@@ -252,7 +255,7 @@ fn state_for(
     };
     let associated_data = identity.associated_data(scope);
 
-    match crypto.decrypt_endpoint_binding(&row.encrypted_value, &row.key_salt, &associated_data) {
+    match crypto.open(&row.encrypted_value, &row.key_salt, &associated_data) {
         // The plaintext is dropped here. Only its successful authentication is
         // used, so a status read never retains or returns the URL.
         Ok(_) => EndpointState::Configured,

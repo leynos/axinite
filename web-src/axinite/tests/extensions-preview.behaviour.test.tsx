@@ -137,6 +137,60 @@ describe("extensions preview behaviour", () => {
     expect(setup.submissions[1]?.endpoints?.set ?? {}).toEqual({});
   });
 
+  it("keeps unresolved values and explains an unknown state after a partial save", async () => {
+    const user = userEvent.setup();
+    const setup = createSetupGateway({
+      success: false,
+      message: "The stored setup state could not be verified.",
+      activated: false,
+      ready: false,
+      outcomes: [{ field: "calendar", kind: "endpoint", outcome: "stored" }],
+      endpoints: [
+        {
+          name: "calendar",
+          kind: "caldav",
+          prompt: "Calendar endpoint URL",
+          optional: false,
+          state: "configured",
+        },
+        {
+          name: "contacts",
+          kind: "carddav",
+          prompt: "Contacts endpoint URL",
+          optional: true,
+          state: "missing",
+        },
+      ],
+      blockers: [],
+    });
+    gateway = setup.gateway;
+
+    render(() => (
+      <TestProviders>
+        <ExtensionsPreview />
+      </TestProviders>
+    ));
+
+    await user.click(await screen.findByRole("button", { name: "Configure" }));
+
+    const calendar = await screen.findByLabelText("Calendar endpoint URL");
+    const contacts = screen.getByLabelText(/Contacts endpoint URL/u);
+    await user.type(calendar, "https://mail.example.com/caldav");
+    await user.type(contacts, "https://mail.example.com/carddav");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => {
+      expect(setup.submissions).toHaveLength(1);
+    });
+    await waitFor(() => {
+      expect(calendar).toHaveValue("");
+    });
+    expect(contacts).toHaveValue("https://mail.example.com/carddav");
+    expect(
+      screen.getByText(/stored setup state could not be verified/u)
+    ).toBeVisible();
+  });
+
   it("masks secrets, clears them after saving, and keeps the outcome visible", async () => {
     const user = userEvent.setup();
     const setup = createSetupGateway();

@@ -48,7 +48,7 @@ cargo check --all-features                            # both
 | `libsql/workspace.rs`     | `WorkspaceStore` impl (FTS5 + vector search)                                                                                                      |
 | `libsql_migrations.rs`    | Consolidated libSQL schema (CREATE IF NOT EXISTS, no ALTER TABLE)                                                                                 |
 | `tls.rs`                  | TLS connector factory for PostgreSQL (`rustls` + system root certs)                                                                               |
-| `endpoint_bindings.rs`    | Backend-selecting `create_endpoint_binding_repository` factory for confidential endpoint rows                                                     |
+| `endpoint_bindings.rs`    | `Database::endpoint_binding_repository` adapters for confidential endpoint rows                                                                   |
 | `endpoint_bindings/`      | PostgreSQL and libSQL ciphertext adapters, plus shared contract tests                                                                             |
 
 ## Confidential endpoint bindings
@@ -59,12 +59,13 @@ carries the same table as schema version 19 in `libsql_migrations.rs`. A row is
 the AES-256-GCM envelope, its per-record HKDF salt, the endpoint kind, and the
 envelope and validation-policy versions.
 
-`create_endpoint_binding_repository(&DatabaseHandles)` picks the adapter for
-the connected backend. The repository never sees a plaintext URL; sealing and
-authenticated reads belong to `EndpointBindingService`
-(`src/extensions/setup/service.rs`). Both adapters satisfy
-`src/extensions/setup/binding_contract.rs`, so a change to one backend's row
-handling must keep that contract green for both.
+`Database::endpoint_binding_repository` builds the adapter for the connected
+backend, and `Database::secrets_store` builds the encrypted credential store
+the same way; callers never handle a pool or shared libSQL database. The
+repository never sees a plaintext URL; sealing and authenticated reads belong to
+`EndpointBindingService` (`src/extensions/setup/service.rs`). Both adapters
+satisfy `src/extensions/setup/binding_contract.rs`, so a change to one
+backend's row handling must keep that contract green for both.
 
 Each mutation is a single statement — PostgreSQL uses `ON CONFLICT`, libSQL its
 own dialect of the same — so no explicit transaction is needed. A status read

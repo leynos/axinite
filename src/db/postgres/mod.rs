@@ -67,14 +67,20 @@ impl NativeDatabase for PgBackend {
         self.store.run_migrations().await
     }
 
-    #[expect(
-        clippy::field_reassign_with_default,
-        reason = "DatabaseHandles has feature-gated fields, so a struct update \
-                  is needless in single-backend builds"
-    )]
-    fn backend_handles(&self) -> crate::db::DatabaseHandles {
-        let mut handles = crate::db::DatabaseHandles::default();
-        handles.pg_pool = Some(self.pool());
-        handles
+    fn secrets_store(
+        &self,
+        crypto: std::sync::Arc<crate::secrets::SecretsCrypto>,
+    ) -> Option<std::sync::Arc<dyn crate::secrets::SecretsStore + Send + Sync>> {
+        Some(std::sync::Arc::new(
+            crate::secrets::PostgresSecretsStore::new(self.pool(), crypto),
+        ))
+    }
+
+    fn endpoint_binding_repository(
+        &self,
+    ) -> Option<std::sync::Arc<dyn crate::extensions::setup::EndpointBindingRepository>> {
+        Some(std::sync::Arc::new(
+            crate::db::endpoint_bindings::PostgresEndpointBindingRepository::new(self.pool()),
+        ))
     }
 }
