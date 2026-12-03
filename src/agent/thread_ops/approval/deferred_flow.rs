@@ -271,6 +271,7 @@ impl Agent {
         let exec = DeferredEnv {
             job_ctx: flow.job_ctx.clone(),
             env: flow.scope.env.clone(),
+            pending: flow.pending,
         };
         let exec_results = self.execute_runnable_deferred(&runnable, &exec).await;
 

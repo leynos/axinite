@@ -14,7 +14,11 @@ use crate::safety::SafetyLayer;
 use crate::tools::ToolRegistry;
 use crate::tools::monty::broker::{BrokerContext, BrokerServices, CallerPolicy};
 
-/// Rebuild the authority an approved `exec_code` call runs with.
+/// Rebuild the authority one approved `exec_code` call runs with.
+///
+/// `parameters` are the arguments of the call being executed, which may be the
+/// pending call itself or a deferred call that follows it: each call exposes
+/// the tools it asked for, under the ceiling the caller snapshot recorded.
 ///
 /// # Errors
 ///
@@ -24,8 +28,9 @@ pub(super) async fn approved_broker(
     agent: &Agent,
     user_id: &str,
     pending: &PendingApproval,
+    parameters: &serde_json::Value,
 ) -> Result<BrokerContext, Error> {
-    let requested = requested_tools(pending);
+    let requested = requested_tools(parameters);
     let policy = CallerPolicy {
         user_id: user_id.to_string(),
         hook_context: "chat".to_string(),
@@ -49,10 +54,9 @@ pub(super) async fn approved_broker(
         })
 }
 
-/// Read the tool names an approved `exec_code` call may expose.
-fn requested_tools(pending: &PendingApproval) -> Vec<String> {
-    pending
-        .parameters
+/// Read the tool names an `exec_code` call asked to expose.
+fn requested_tools(parameters: &serde_json::Value) -> Vec<String> {
+    parameters
         .get("allowed_tools")
         .and_then(serde_json::Value::as_array)
         .map(|entries| {

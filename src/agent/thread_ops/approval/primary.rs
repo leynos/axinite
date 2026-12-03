@@ -118,7 +118,8 @@ impl Agent {
         }
         if pending.tool_name == "exec_code" {
             job_ctx.broker = Some(Arc::new(
-                super::broker::approved_broker(self, &env.user_id, pending).await?,
+                super::broker::approved_broker(self, &env.user_id, pending, &pending.parameters)
+                    .await?,
             ));
         }
         Ok(job_ctx)
