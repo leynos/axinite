@@ -453,10 +453,13 @@ test-monty-e2e: check-build-tools
 		$(TEST_FEATURES) --profile $(NEXTEST_PROFILE)
 
 # Release acceptance stages the parent and helper together in a directory that
-# is not the development build tree, then runs the real-process suite against
-# that installed helper. The parent resolves the helper beside itself, so the
-# staged layout is the deployment contract.
+# is not the development build tree, then runs the real-process suite from that
+# directory with no `AXINITE_MONTY_HELPER` in the environment. The parent
+# resolves the helper beside itself, so the staged layout is the deployment
+# contract; the test binaries are copied in so their own directory is the
+# staged one and the sibling search is what finds the helper.
 MONTY_RELEASE_BIN := $(abspath $(CURDIR)/target/monty-release/bin)
+MONTY_RELEASE_TESTS := monty_helper_e2e monty_helper_limits monty_supervisor_protocol
 
 release-monty: check-build-tools
 	$(CARGO_COMMAND) build --release --bin axinite
@@ -469,9 +472,16 @@ release-monty: check-build-tools
 test-monty-release: release-monty
 	test -x $(MONTY_RELEASE_BIN)/axinite
 	test -x $(MONTY_RELEASE_BIN)/axinite-monty-helper
-	AXINITE_MONTY_HELPER=$(MONTY_RELEASE_BIN)/axinite-monty-helper $(NEXTEST) run -p axinite \
-		-E 'binary(monty_helper_e2e) | binary(monty_helper_limits) | binary(monty_supervisor_protocol)' \
-		$(TEST_FEATURES) --profile $(NEXTEST_PROFILE)
+	$(CARGO_COMMAND) test -p axinite $(TEST_FEATURES) --no-run --message-format=json \
+		$(foreach test,$(MONTY_RELEASE_TESTS),--test $(test)) \
+		| jq -r 'select(.reason == "compiler-artifact" and .executable != null \
+			and (.target.kind | index("test"))) | .executable' \
+		| while read -r exe; do cp "$$exe" $(MONTY_RELEASE_BIN)/; done
+	@set -e; for exe in $$(find $(MONTY_RELEASE_BIN) -maxdepth 1 -type f \
+		-perm -u+x -name 'monty_*'); do \
+		echo "running $$exe"; \
+		env -u AXINITE_MONTY_HELPER "$$exe"; \
+	done
 
 # The behaviour tests use the same feature set as the workspace suite so they
 # reuse its build graph instead of compiling a second one.

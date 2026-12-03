@@ -183,3 +183,40 @@ async fn a_dropped_run_future_leaves_no_helper_process() {
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
 }
+
+/// A helper that dies after the handshake must not poison the parent.
+///
+/// The crashed run has to fail, release its admission slot and leave the
+/// supervisor able to start a healthy helper from the same pool. This is the
+/// crash-then-success witness the plan asks for.
+#[tokio::test]
+async fn a_crashed_helper_is_followed_by_a_successful_run() {
+    let Some(helper) = skip_without_helper() else {
+        return;
+    };
+    let temp = tempfile::tempdir().expect("tempdir");
+    let frames = temp.path().join("hello.bin");
+    write_frames(&frames, &[r#"{"kind":"hello","protocol_version":1}"#]);
+    // Greets, then exits without answering the start request.
+    let crashing = write_script(
+        temp.path(),
+        "crasher",
+        &format!("#!/bin/sh\ncat {}\nexit 9\n", frames.display()),
+    );
+    let ctx = context_with(vec![], &[]).await;
+    let broker = ctx.broker.clone().expect("broker");
+
+    let crashed = Supervisor::with_program(HelperProgram::at(&crashing))
+        .run(request("crashed-run"), &broker, &ctx)
+        .await;
+    assert!(
+        crashed.is_err(),
+        "a helper that exits mid-run must fail the run, got {crashed:?}"
+    );
+
+    let healthy = run(&helper, &ctx, "return {'state': {}}", &[]).await;
+    assert!(
+        healthy.is_ok(),
+        "the next run should succeed from the same admission pool: {healthy:?}"
+    );
+}

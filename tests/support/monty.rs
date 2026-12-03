@@ -2,8 +2,10 @@
 //!
 //! The helper executable is discovered from `AXINITE_MONTY_HELPER`, which
 //! `make test-monty-e2e` sets after building the out-of-workspace package.
-//! Without it, a test reports itself as skipped so the ordinary suite does not
-//! fail on a host that never built the helper.
+//! Without an override the same sibling search the parent performs is used,
+//! so `make test-monty-release` can exercise the staged pair from its own
+//! directory. When neither finds a file, a test reports itself as skipped so
+//! the ordinary suite does not fail on a host that never built the helper.
 
 #![allow(dead_code)]
 
@@ -17,16 +19,28 @@ use axinite::context::JobContext;
 use axinite::safety::SafetyLayer;
 use axinite::tools::monty::broker::{BrokerContext, BrokerServices, CallerPolicy};
 use axinite::tools::monty::exec_code::ExecCodeTool;
+use axinite::tools::monty::runner::HelperProgram;
 use axinite::tools::{ApprovalRequirement, NativeTool, Tool, ToolError, ToolOutput, ToolRegistry};
 use serde_json::{Value, json};
 
 /// The environment variable naming the built helper.
 pub const HELPER_ENV: &str = "AXINITE_MONTY_HELPER";
 
-/// The helper path, if `AXINITE_MONTY_HELPER` names a readable file.
+/// The helper path, from `AXINITE_MONTY_HELPER` or beside the test binary.
+///
+/// The fallback is the parent's own resolution rule: a staged or installed
+/// pair carries the helper in the same directory. Running the suite from that
+/// directory therefore tests the deployment contract rather than an injected
+/// override.
 pub fn helper_path() -> Option<PathBuf> {
-    let path = PathBuf::from(EnvContext::capture_ambient().get(HELPER_ENV)?);
-    path.is_file().then_some(path)
+    if let Some(path) = EnvContext::capture_ambient().get(HELPER_ENV) {
+        let path = PathBuf::from(path);
+        return path.is_file().then_some(path);
+    }
+    HelperProgram::resolve()
+        .ok()
+        .map(|program| program.path().to_path_buf())
+        .filter(|path| path.is_file())
 }
 
 /// The helper path, or `None` after reporting that the test is skipped.
