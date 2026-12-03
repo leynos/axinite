@@ -190,6 +190,43 @@ fn test_discord_reference_vector() {
     );
 }
 
+#[test]
+fn test_rfc8032_known_answer_verifies_and_tamper_fails() {
+    // RFC 8032 section 7.1, test 1: a fixed key, the empty message and the
+    // published signature. Nothing here is produced by the library under test,
+    // so a change of Ed25519 backend that altered verification would fail it.
+    use ed25519_dalek::{Signature, VerifyingKey};
+
+    let public_key: [u8; 32] =
+        hex::decode("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a")
+            .expect("public key hex")
+            .try_into()
+            .expect("32-byte public key");
+    let signature_bytes = hex::decode(
+        "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e06522490155\
+         5fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b",
+    )
+    .expect("signature hex");
+    let verifying_key = VerifyingKey::from_bytes(&public_key).expect("valid public key");
+    let signature = Signature::from_slice(&signature_bytes).expect("64-byte signature");
+
+    assert!(
+        verifying_key.verify_strict(b"", &signature).is_ok(),
+        "the published RFC 8032 signature must verify"
+    );
+    assert!(
+        verifying_key.verify_strict(b"x", &signature).is_err(),
+        "the same signature over a different message must fail"
+    );
+    let mut tampered = signature_bytes.clone();
+    tampered[0] ^= 0x01;
+    let tampered = Signature::from_slice(&tampered).expect("64-byte signature");
+    assert!(
+        verifying_key.verify_strict(b"", &tampered).is_err(),
+        "a tampered signature must fail"
+    );
+}
+
 // ── Category: Timestamp Staleness ─────────────────────────────────
 
 #[test]
