@@ -176,52 +176,18 @@ pub(super) async fn run_tool_batch_parallel(
     for (pf_idx, tc) in runnable {
         let pf_idx = *pf_idx;
         // Clone all data the spawned task needs — it cannot borrow from `delegate`.
-        let tools = delegate.agent.tools().clone();
-        let safety = delegate.agent.safety().clone();
-        let channels = delegate.agent.channels.clone();
-        let job_ctx = delegate.job_ctx.clone();
+        let context = ParallelCall {
+            tools: delegate.agent.tools().clone(),
+            safety: delegate.agent.safety().clone(),
+            channels: delegate.agent.channels.clone(),
+            job_ctx: delegate.job_ctx.clone(),
+            channel: delegate.message.channel.clone(),
+            metadata: delegate.message.metadata.clone(),
+        };
         let tc = tc.clone();
-        let channel = delegate.message.channel.clone();
-        let metadata = delegate.message.metadata.clone();
 
         join_set.spawn(async move {
-            let _ = channels
-                .send_status(
-                    &channel,
-                    StatusUpdate::ToolStarted {
-                        name: tc.name.clone(),
-                    },
-                    &metadata,
-                )
-                .await;
-
-            let result = execute_chat_tool_standalone(
-                &tools,
-                &safety,
-                &ToolCallSpec {
-                    name: &tc.name,
-                    params: &tc.arguments,
-                },
-                &job_ctx,
-            )
-            .await;
-
-            let par_tool = tools.get(&tc.name).await;
-            let sanitized =
-                crate::tools::execute::sanitized_status_result(&safety, &tc.name, &result);
-            let _ = channels
-                .send_status(
-                    &channel,
-                    StatusUpdate::tool_completed(
-                        tc.name.clone(),
-                        &sanitized,
-                        &tc.arguments,
-                        par_tool.as_deref(),
-                    ),
-                    &metadata,
-                )
-                .await;
-
+            let result = run_parallel_call(context, tc).await;
             (pf_idx, result)
         });
     }
@@ -254,6 +220,73 @@ pub(super) async fn run_tool_batch_parallel(
             .into()));
         }
     }
+}
+
+/// Everything one parallel call needs after the delegate has been borrowed.
+pub(super) struct ParallelCall {
+    tools: Arc<ToolRegistry>,
+    safety: Arc<SafetyLayer>,
+    channels: Arc<crate::channels::ChannelManager>,
+    job_ctx: JobContext,
+    channel: String,
+    metadata: serde_json::Value,
+}
+
+/// Announces, executes and reports one call from a parallel batch.
+///
+/// The status sinks here are the same as the inline path's: the started
+/// event, then the completion with a sanitised result. Keeping the body out
+/// of the spawn loop leaves the batching logic readable on its own.
+async fn run_parallel_call(
+    context: ParallelCall,
+    tc: crate::llm::ToolCall,
+) -> Result<String, Error> {
+    let ParallelCall {
+        tools,
+        safety,
+        channels,
+        job_ctx,
+        channel,
+        metadata,
+    } = context;
+
+    let _ = channels
+        .send_status(
+            &channel,
+            StatusUpdate::ToolStarted {
+                name: tc.name.clone(),
+            },
+            &metadata,
+        )
+        .await;
+
+    let result = execute_chat_tool_standalone(
+        &tools,
+        &safety,
+        &ToolCallSpec {
+            name: &tc.name,
+            params: &tc.arguments,
+        },
+        &job_ctx,
+    )
+    .await;
+
+    let par_tool = tools.get(&tc.name).await;
+    let sanitized = crate::tools::execute::sanitized_status_result(&safety, &tc.name, &result);
+    let _ = channels
+        .send_status(
+            &channel,
+            StatusUpdate::tool_completed(
+                tc.name.clone(),
+                &sanitized,
+                &tc.arguments,
+                par_tool.as_deref(),
+            ),
+            &metadata,
+        )
+        .await;
+
+    result
 }
 
 /// Execute a single tool inline (for small batches).

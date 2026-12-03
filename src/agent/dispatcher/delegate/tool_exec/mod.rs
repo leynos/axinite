@@ -16,13 +16,24 @@ use crate::channels::StatusUpdate;
 use crate::error::Error;
 use crate::llm::{ChatMessage, ReasoningContext};
 
+/// The batch facts an approval request is built from.
+struct PendingRequest<'a> {
+    candidate: preflight::ApprovalCandidate,
+    tool_calls: &'a [crate::llm::ToolCall],
+    reason_ctx: &'a ReasoningContext,
+    advertised: &'a std::collections::HashSet<String>,
+}
+
 async fn build_pending_approval(
     delegate: &ChatDelegate<'_>,
-    candidate: preflight::ApprovalCandidate,
-    tool_calls: &[crate::llm::ToolCall],
-    reason_ctx: &ReasoningContext,
-    advertised: &std::collections::HashSet<String>,
+    request: PendingRequest<'_>,
 ) -> PendingApproval {
+    let PendingRequest {
+        candidate,
+        tool_calls,
+        reason_ctx,
+        advertised,
+    } = request;
     let display_params = crate::tools::redact_params(
         &candidate.tool_call.arguments,
         candidate.tool.sensitive_params(),
@@ -111,8 +122,16 @@ pub(crate) async fn execute_tool_calls(
     }
 
     if let Some(candidate) = approval_needed {
-        let pending =
-            build_pending_approval(delegate, candidate, &tool_calls, reason_ctx, &advertised).await;
+        let pending = build_pending_approval(
+            delegate,
+            PendingRequest {
+                candidate,
+                tool_calls: &tool_calls,
+                reason_ctx,
+                advertised: &advertised,
+            },
+        )
+        .await;
         return Ok(Some(LoopOutcome::NeedApproval(Box::new(pending))));
     }
 

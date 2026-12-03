@@ -150,42 +150,53 @@ enum ToolCallOutcome {
     Runnable,
 }
 
+/// One call under classification: its position, the arguments as the model
+/// sent them, and the copy a hook may rewrite.
+struct CallInFlight<'a> {
+    idx: usize,
+    original: &'a crate::llm::ToolCall,
+    rewritten: &'a mut crate::llm::ToolCall,
+}
+
 async fn classify_tool_call(
     delegate: &ChatDelegate<'_>,
-    idx: usize,
-    original_tc: &crate::llm::ToolCall,
-    tc: &mut crate::llm::ToolCall,
+    call: CallInFlight<'_>,
     advertised: &std::collections::HashSet<String>,
 ) -> ToolCallOutcome {
+    let CallInFlight {
+        idx,
+        original,
+        rewritten,
+    } = call;
     // Admission is decided against the set the loop advertised to the model
     // this turn. A tool registered, replaced or un-attenuated after that
     // snapshot was taken was never offered, so it is refused here before a
     // hook or the registry can act on it.
-    if !advertised.contains(&tc.name) {
+    if !advertised.contains(&rewritten.name) {
         return ToolCallOutcome::Rejected(format!(
             "Tool '{}' was not advertised to the model in this turn",
-            tc.name
+            rewritten.name
         ));
     }
-    let tool_opt = delegate.agent.tools().get(&tc.name).await;
+    let tool_opt = delegate.agent.tools().get(&rewritten.name).await;
     let sensitive = tool_opt
         .as_ref()
         .map(|t| t.sensitive_params())
         .unwrap_or(&[]);
     let hook_ctx = BeforeToolCallCtx {
         delegate,
-        original_tc,
+        original_tc: original,
         sensitive,
     };
 
-    if let Some(rejection_msg) = run_before_tool_call_hook(&hook_ctx, tc).await {
+    if let Some(rejection_msg) = run_before_tool_call_hook(&hook_ctx, rewritten).await {
         return ToolCallOutcome::Rejected(rejection_msg);
     }
 
-    if let Some(tool) = approval_required_tool(delegate, tool_opt, tc).await {
+    if let Some(tool) = approval_required_tool(delegate, tool_opt, rewritten).await {
         return ToolCallOutcome::NeedsApproval(ApprovalCandidate {
             idx,
-            tool_call: tc.clone(),
+            tool_call: rewritten.clone(),
             tool,
         });
     }
@@ -206,7 +217,17 @@ pub(super) async fn group_tool_calls(
     for (idx, original_tc) in tool_calls.iter().enumerate() {
         let mut tc = original_tc.clone();
 
-        match classify_tool_call(delegate, idx, original_tc, &mut tc, advertised).await {
+        match classify_tool_call(
+            delegate,
+            CallInFlight {
+                idx,
+                original: original_tc,
+                rewritten: &mut tc,
+            },
+            advertised,
+        )
+        .await
+        {
             ToolCallOutcome::Rejected(msg) => {
                 preflight.push((tc, PreflightOutcome::Rejected(msg)));
             }
