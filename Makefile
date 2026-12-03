@@ -458,7 +458,8 @@ test-monty-e2e: check-build-tools
 # resolves the helper beside itself, so the staged layout is the deployment
 # contract; the test binaries are copied in so their own directory is the
 # staged one and the sibling search is what finds the helper.
-MONTY_RELEASE_BIN := $(abspath $(CURDIR)/target/monty-release/bin)
+MONTY_RELEASE_STAGE := $(abspath $(CURDIR)/target/monty-release)
+MONTY_RELEASE_BIN := $(MONTY_RELEASE_STAGE)/bin
 MONTY_RELEASE_TESTS := monty_helper_e2e monty_helper_limits monty_supervisor_protocol
 
 release-monty: check-build-tools
@@ -469,18 +470,31 @@ release-monty: check-build-tools
 	cp $(CURDIR)/target/release/axinite $(MONTY_RELEASE_BIN)/
 	cp $(CURDIR)/$(MONTY_HELPER_DIR)/target/release/axinite-monty-helper $(MONTY_RELEASE_BIN)/
 
+# Every stage here fails the target on its own: the artifact list is written
+# to a file so a `jq` failure is not lost at the end of a pipeline, the copy
+# count is checked against the expected three, and a run loop that finds no
+# binary is an error rather than a silent pass. The binaries run single-
+# threaded because the helper's admission pool is process-wide: libtest's
+# default parallelism would have several tests competing for four permits.
 test-monty-release: release-monty
 	test -x $(MONTY_RELEASE_BIN)/axinite
 	test -x $(MONTY_RELEASE_BIN)/axinite-monty-helper
+	@set -e; \
 	$(CARGO_COMMAND) test -p axinite $(TEST_FEATURES) --no-run --message-format=json \
 		$(foreach test,$(MONTY_RELEASE_TESTS),--test $(test)) \
-		| jq -r 'select(.reason == "compiler-artifact" and .executable != null \
-			and (.target.kind | index("test"))) | .executable' \
-		| while read -r exe; do cp "$$exe" $(MONTY_RELEASE_BIN)/; done
-	@set -e; for exe in $$(find $(MONTY_RELEASE_BIN) -maxdepth 1 -type f \
-		-perm -u+x -name 'monty_*'); do \
+		> $(MONTY_RELEASE_STAGE)/artifacts.json; \
+	jq -r 'select(.reason == "compiler-artifact" and .executable != null and (.target.kind | index("test"))) | .executable' \
+		$(MONTY_RELEASE_STAGE)/artifacts.json > $(MONTY_RELEASE_STAGE)/test-binaries.txt; \
+	while read -r exe; do cp "$$exe" $(MONTY_RELEASE_BIN)/; done \
+		< $(MONTY_RELEASE_STAGE)/test-binaries.txt; \
+	copied=$$(find $(MONTY_RELEASE_BIN) -maxdepth 1 -type f -perm -u+x \
+		-name 'monty_*' | wc -l); \
+	expected=$(words $(MONTY_RELEASE_TESTS)); \
+	test "$$copied" -eq "$$expected" \
+		|| { echo "staged $$copied test binaries, expected $$expected" >&2; exit 1; }; \
+	for exe in $(MONTY_RELEASE_BIN)/monty_*; do \
 		echo "running $$exe"; \
-		env -u AXINITE_MONTY_HELPER "$$exe"; \
+		env -u AXINITE_MONTY_HELPER "$$exe" --test-threads 1; \
 	done
 
 # The behaviour tests use the same feature set as the workspace suite so they
