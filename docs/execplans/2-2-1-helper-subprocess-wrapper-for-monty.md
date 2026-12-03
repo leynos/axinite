@@ -323,6 +323,15 @@ dependency, or proof-design deviation requires renewed approval.
     `proptest` coverage of frame round trips/oversized/arbitrary bytes with a
     ceiling-bypass control, and a status-sink redaction test whose mutation
     fails.
+  - [x] (2026-12-03) Closed the reassessment's two remaining defects and its
+    acceptance gaps. Deferred preflight now admits only names in the pending
+    approval's advertised snapshot, so a deferred call cannot ride behind an
+    approval. `reap` reports whether the exit was observed and retains the
+    admission slot when it was not. `axinite doctor` gained a Monty check that
+    resolves the helper beside the binary and completes one round trip, so the
+    release target runs the staged parent itself and the CI worker job runs
+    the pair inside the image; both require the pass line. Sentinel scans now
+    cover the status and thread-history sinks and the approval display.
   - [ ] Delivery to the PR through the babysitting process.
 - [x] (2026-11-18) Docs updated; roadmap item 2.2.1 checked.
 
