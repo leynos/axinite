@@ -123,7 +123,7 @@ mod tests {
     fn a_helper_beside_the_parent_is_found() {
         let directory = tempfile::tempdir().expect("temp dir");
         let sibling = directory.path().join(HELPER_NAME);
-        std::fs::write(&sibling, b"#!/bin/sh\n").expect("write helper stand-in");
+        ambient_fs::write(&sibling, b"#!/bin/sh\n").expect("write helper stand-in");
 
         let program = HelperProgram::resolve_beside(&directory.path().join("axinite"))
             .expect("the sibling resolves");
