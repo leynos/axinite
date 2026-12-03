@@ -979,6 +979,13 @@ jobs:
       # than authored-only.
       - name: Build worker Docker image
         run: docker build -f Dockerfile.worker -t axinite-worker-test:ci .
+      # The image's entrypoint is `axinite`, so this runs the shipped pair:
+      # the Monty check resolves the helper beside the binary and completes
+      # one round trip inside the image.
+      - name: Exercise the worker image's helper pair
+        run: |
+          docker run --rm axinite-worker-test:ci --no-db doctor | tee worker-doctor.log
+          grep -q '\[pass\] Monty helper' worker-doctor.log
       - name: Report resource peaks
         if: always()
         run: ./scripts/ci-resource-sampler.sh report

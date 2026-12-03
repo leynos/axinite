@@ -453,11 +453,11 @@ test-monty-e2e: check-build-tools
 		$(TEST_FEATURES) --profile $(NEXTEST_PROFILE)
 
 # Release acceptance stages the parent and helper together in a directory that
-# is not the development build tree, then runs the real-process suite from that
-# directory with no `AXINITE_MONTY_HELPER` in the environment. The parent
-# resolves the helper beside itself, so the staged layout is the deployment
-# contract; the test binaries are copied in so their own directory is the
-# staged one and the sibling search is what finds the helper.
+# is not the development build tree, then exercises that installation with no
+# `AXINITE_MONTY_HELPER` in the environment. The staged parent itself runs
+# `doctor`, whose Monty check resolves the helper beside itself and completes
+# one round trip; the test binaries are copied in afterwards so the
+# real-process suite also runs from the staged directory.
 MONTY_RELEASE_STAGE := $(abspath $(CURDIR)/target/monty-release)
 MONTY_RELEASE_BIN := $(MONTY_RELEASE_STAGE)/bin
 MONTY_RELEASE_TESTS := monty_helper_e2e monty_helper_limits monty_supervisor_protocol
@@ -492,6 +492,11 @@ test-monty-release: release-monty
 	expected=$(words $(MONTY_RELEASE_TESTS)); \
 	test "$$copied" -eq "$$expected" \
 		|| { echo "staged $$copied test binaries, expected $$expected" >&2; exit 1; }; \
+	env -u AXINITE_MONTY_HELPER $(MONTY_RELEASE_BIN)/axinite --no-db doctor \
+		> $(MONTY_RELEASE_STAGE)/doctor.log 2>&1 || true; \
+	grep -q '\[pass\] Monty helper' $(MONTY_RELEASE_STAGE)/doctor.log \
+		|| { echo "the staged parent could not run the helper it ships with:" >&2; \
+		     cat $(MONTY_RELEASE_STAGE)/doctor.log >&2; exit 1; }; \
 	for exe in $(MONTY_RELEASE_BIN)/monty_*; do \
 		echo "running $$exe"; \
 		env -u AXINITE_MONTY_HELPER "$$exe" --test-threads 1; \
