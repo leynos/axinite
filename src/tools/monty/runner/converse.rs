@@ -60,17 +60,23 @@ impl<W: AsyncWrite + Unpin> Settled<W> {
             Ok(Ok(outcome)) => {
                 let _ = self.stdin.shutdown().await;
                 finish_child(self.guarded.child()).await;
-                self.guarded.reap().await;
+                // A run that produced a result still has to prove its helper
+                // is gone before admission is returned.
+                self.guarded.reap().await?;
                 Ok(outcome)
             }
             Ok(Err(error)) => {
                 terminate(self.guarded.child(), run_id, &mut self.stdin).await;
-                self.guarded.reap().await;
+                if let Err(cleanup) = self.guarded.reap().await {
+                    tracing::error!(%cleanup, "cleanup after a failed run also failed");
+                }
                 Err(error)
             }
             Err(_) => {
                 terminate(self.guarded.child(), run_id, &mut self.stdin).await;
-                self.guarded.reap().await;
+                if let Err(cleanup) = self.guarded.reap().await {
+                    tracing::error!(%cleanup, "cleanup after a timeout also failed");
+                }
                 Err(RunError::Timeout)
             }
         }

@@ -90,20 +90,47 @@ impl ChildGuard {
     ///
     /// The child stays in the guard for the whole wait, so cancelling this
     /// future mid-wait leaves `Drop` a child to hand to its detached reap and
-    /// the permit is still held. A wait error is logged and the guard is left
-    /// armed, so `Drop` retries rather than releasing admission for a process
-    /// whose exit was not observed.
-    pub(super) async fn reap(mut self) {
+    /// the permit is still held. A wait error is reported to the caller and
+    /// the guard is left armed, so `Drop` retries rather than releasing
+    /// admission for a process whose exit was not observed.
+    pub(super) async fn reap(mut self) -> Result<(), RunError> {
         let Some(child) = self.child.as_mut() else {
-            return;
+            return Ok(());
         };
         let _ = child.start_kill();
         match child.wait().await {
-            Ok(_) => self.child = None,
+            Ok(_) => {
+                self.child = None;
+                Ok(())
+            }
+            Err(error) if exit_was_observed(&error) => {
+                self.child = None;
+                Ok(())
+            }
             Err(error) => {
-                tracing::warn!(%error, "helper reap failed; retrying in the guard's cleanup");
+                tracing::error!(%error, "helper reap failed; admission stays held until cleanup");
+                Err(RunError::RuntimeCrash(format!(
+                    "helper cleanup could not be observed: {error}"
+                )))
             }
         }
+    }
+}
+
+/// Whether a failed wait nevertheless means the child has exited.
+///
+/// `ECHILD` reports that no unwaited child remains, so something else reaped
+/// it and the process is gone. Any other error leaves its state unknown, and
+/// admission must not be released on it.
+fn exit_was_observed(error: &std::io::Error) -> bool {
+    #[cfg(unix)]
+    {
+        error.raw_os_error() == Some(libc::ECHILD)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = error;
+        false
     }
 }
 
@@ -119,12 +146,25 @@ impl Drop for ChildGuard {
         let permit = self._permit.take();
         // `Drop` cannot await, so the reap moves to a detached task on the
         // current runtime. That task outlives this future's cancellation.
-        if let Ok(handle) = tokio::runtime::Handle::try_current() {
-            handle.spawn(async move {
-                let _ = child.wait().await;
-                drop(permit);
-            });
-        }
+        let Ok(handle) = tokio::runtime::Handle::try_current() else {
+            tracing::error!("no runtime to reap the helper; retaining its admission slot");
+            if let Some(permit) = permit {
+                std::mem::forget(permit);
+            }
+            return;
+        };
+        handle.spawn(async move {
+            match child.wait().await {
+                Ok(_) => drop(permit),
+                Err(error) if exit_was_observed(&error) => drop(permit),
+                Err(error) => {
+                    tracing::error!(%error, "helper exit was never observed; retaining its admission slot");
+                    if let Some(permit) = permit {
+                        std::mem::forget(permit);
+                    }
+                }
+            }
+        });
     }
 }
 
@@ -282,7 +322,7 @@ mod tests {
         let (guard, pid) = guarded(&semaphore);
         assert!(alive(pid), "the stand-in helper should be running");
 
-        guard.reap().await;
+        guard.reap().await.expect("reap should observe the exit");
 
         assert!(!alive(pid), "reap must observe the process exit");
         assert!(
@@ -326,5 +366,17 @@ mod tests {
             "the admission slot should return after a cancelled reap"
         );
         assert!(!alive(pid), "the child must be gone after a cancelled reap");
+    }
+
+    /// Only `ECHILD` proves the exit was observed some other way.
+    ///
+    /// Every other wait error leaves the process state unknown, which is what
+    /// makes the guard retain the admission slot instead of releasing it.
+    #[test]
+    fn only_echild_counts_as_an_observed_exit() {
+        assert!(exit_was_observed(&std::io::Error::from_raw_os_error(
+            libc::ECHILD
+        )));
+        assert!(!exit_was_observed(&std::io::Error::other("wait failed")));
     }
 }
