@@ -974,6 +974,11 @@ jobs:
 
       - name: Build Docker image
         run: docker build -t axinite-test:ci .
+      # The worker image carries the helper pair; building it here keeps the
+      # container stage that installs `axinite-monty-helper` verified rather
+      # than authored-only.
+      - name: Build worker Docker image
+        run: docker build -f Dockerfile.worker -t axinite-worker-test:ci .
       - name: Report resource peaks
         if: always()
         run: ./scripts/ci-resource-sampler.sh report

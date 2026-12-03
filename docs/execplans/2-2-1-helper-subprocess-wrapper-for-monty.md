@@ -312,6 +312,17 @@ dependency, or proof-design deviation requires renewed approval.
       `test-monty-helper` (26), `test-monty-bdd` (5), `test-monty-e2e` (20),
       `test-monty-release` (20), `verus` (4 and 19 verified, 0 errors),
       `spelling`, `markdownlint` and `audit` all exit 0.
+  - [x] (2026-12-03) Closed the second assessment round's remaining findings.
+    Dispatch admission now uses the tool set the loop advertised this turn
+    rather than a fresh registry query; a deferred `exec_code` issues its own
+    broker from the pending caller snapshot; the run budget starts at
+    admission and the child stays in the guard across the reap; the parallel
+    batch's status sink sanitises like the inline path. Acceptance evidence
+    added: `HelperProgram::resolve_beside` unit tests, a staged-pair run of the
+    process suite with no `AXINITE_MONTY_HELPER`, a crash-then-success witness,
+    `proptest` coverage of frame round trips/oversized/arbitrary bytes with a
+    ceiling-bypass control, and a status-sink redaction test whose mutation
+    fails.
   - [ ] Delivery to the PR through the babysitting process.
 - [x] (2026-11-18) Docs updated; roadmap item 2.2.1 checked.
 
@@ -633,9 +644,10 @@ Limitations recorded rather than closed:
   change addresses it, a released binary needs `AXINITE_MONTY_HELPER` set or a
   helper installed beside it (`make install`). ADR 0016 lists this under known
   risks.
-- The container stages were written and reviewed but not built during this
-  delivery: no local or CI automation builds either Dockerfile, so the
-  `podman build`/`docker build` check remains unverified.
+- The container stages are built in CI: the `docker-build` job builds the root
+  `Dockerfile` and the worker image, which installs `axinite-monty-helper` from
+  the pinned nightly. Local `podman build` was not run during this delivery, so
+  the CI job is the verified path.
 - The helper's allocator budget counts allocations but does not yet enforce a
   hard ceiling; the deadline, the address-space ceiling and the recursion floor
   are the enforced bounds.
