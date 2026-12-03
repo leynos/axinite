@@ -307,4 +307,24 @@ mod tests {
             "the permit must not return while the helper is still exiting"
         );
     }
+
+    /// A reap abandoned mid-wait must still leave nothing behind.
+    ///
+    /// The guard owns the child for the whole wait, so dropping the `reap`
+    /// future falls into the same cleanup as any other cancellation. Whether
+    /// the wait finished first or was cancelled, the process is gone and the
+    /// slot returns.
+    #[tokio::test]
+    async fn a_cancelled_reap_still_reaps_and_returns_admission() {
+        let semaphore = Arc::new(Semaphore::new(1));
+        let (guard, pid) = guarded(&semaphore);
+
+        let _ = tokio::time::timeout(Duration::from_nanos(1), guard.reap()).await;
+
+        assert!(
+            released(&semaphore).await,
+            "the admission slot should return after a cancelled reap"
+        );
+        assert!(!alive(pid), "the child must be gone after a cancelled reap");
+    }
 }

@@ -648,9 +648,10 @@ Limitations recorded rather than closed:
   `Dockerfile` and the worker image, which installs `axinite-monty-helper` from
   the pinned nightly. Local `podman build` was not run during this delivery, so
   the CI job is the verified path.
-- The helper's allocator budget counts allocations but does not yet enforce a
-  hard ceiling; the deadline, the address-space ceiling and the recursion floor
-  are the enforced bounds.
+- The helper arms a hard allocator ceiling for each run and refuses a budget
+  above its own ceiling. The ceiling covers allocations through the helper's
+  global allocator; the address-space ceiling, the deadline and the recursion
+  floor are the bounds that also cover memory allocated outside it.
 
 Lessons: the entrypoint reservation must reuse the one tool-name list, or an
 entrypoint can shadow a tool; a deadline that releases its permit before
