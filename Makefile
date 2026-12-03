@@ -470,8 +470,8 @@ release-monty: check-build-tools
 	cp $(CURDIR)/target/release/axinite $(MONTY_RELEASE_BIN)/
 	cp $(CURDIR)/$(MONTY_HELPER_DIR)/target/release/axinite-monty-helper $(MONTY_RELEASE_BIN)/
 
-# Every stage here fails the target on its own: the artifact list is written
-# to a file so a `jq` failure is not lost at the end of a pipeline, the copy
+# Every stage here fails the target on its own: the compiler's message stream
+# is written to a file so a `jq` failure is not lost at the end of a pipeline, the copy
 # count is checked against the expected three, and a run loop that finds no
 # binary is an error rather than a silent pass. The binaries run single-
 # threaded because the helper's admission pool is process-wide: libtest's
@@ -482,9 +482,9 @@ test-monty-release: release-monty
 	@set -e; \
 	$(CARGO_COMMAND) test -p axinite $(TEST_FEATURES) --no-run --message-format=json \
 		$(foreach test,$(MONTY_RELEASE_TESTS),--test $(test)) \
-		> $(MONTY_RELEASE_STAGE)/artifacts.json; \
-	jq -r 'select(.reason == "compiler-artifact" and .executable != null and (.target.kind | index("test"))) | .executable' \
-		$(MONTY_RELEASE_STAGE)/artifacts.json > $(MONTY_RELEASE_STAGE)/test-binaries.txt; \
+		> $(MONTY_RELEASE_STAGE)/cargo-messages.json; \
+	jq -r 'select(.executable != null and (.target.kind | index("test"))) | .executable' \
+		$(MONTY_RELEASE_STAGE)/cargo-messages.json > $(MONTY_RELEASE_STAGE)/test-binaries.txt; \
 	while read -r exe; do cp "$$exe" $(MONTY_RELEASE_BIN)/; done \
 		< $(MONTY_RELEASE_STAGE)/test-binaries.txt; \
 	copied=$$(find $(MONTY_RELEASE_BIN) -maxdepth 1 -type f -perm -u+x \

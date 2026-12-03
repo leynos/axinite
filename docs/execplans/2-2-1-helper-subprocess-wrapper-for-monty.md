@@ -317,7 +317,7 @@ dependency, or proof-design deviation requires renewed approval.
     rather than a fresh registry query; a deferred `exec_code` issues its own
     broker from the pending caller snapshot; the run budget starts at
     admission and the child stays in the guard across the reap; the parallel
-    batch's status sink sanitises like the inline path. Acceptance evidence
+    batch's status sink sanitizes like the inline path. Acceptance evidence
     added: `HelperProgram::resolve_beside` unit tests, a staged-pair run of the
     process suite with no `AXINITE_MONTY_HELPER`, a crash-then-success witness,
     `proptest` coverage of frame round trips/oversized/arbitrary bytes with a

@@ -235,7 +235,7 @@ pub(super) struct ParallelCall {
 /// Announces, executes and reports one call from a parallel batch.
 ///
 /// The status sinks here are the same as the inline path's: the started
-/// event, then the completion with a sanitised result. Keeping the body out
+/// event, then the completion with a sanitized result. Keeping the body out
 /// of the spawn loop leaves the batching logic readable on its own.
 async fn run_parallel_call(
     context: ParallelCall,

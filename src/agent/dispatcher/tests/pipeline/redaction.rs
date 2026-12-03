@@ -1,7 +1,7 @@
 //! Redaction properties of the dispatcher pipeline.
 //!
 //! A failed tool's error text is a display sink once it reaches a status
-//! update; the same sanitisation the inline path uses must run here too.
+//! update; the same sanitization the inline path uses must run here too.
 
 use super::*;
 
