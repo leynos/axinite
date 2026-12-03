@@ -21,15 +21,13 @@ async fn build_pending_approval(
     candidate: preflight::ApprovalCandidate,
     tool_calls: &[crate::llm::ToolCall],
     reason_ctx: &ReasoningContext,
+    advertised: &std::collections::HashSet<String>,
 ) -> PendingApproval {
     let display_params = crate::tools::redact_params(
         &candidate.tool_call.arguments,
         candidate.tool.sensitive_params(),
     );
-    let permitted_tools = execution::attenuated_names(delegate)
-        .await
-        .into_iter()
-        .collect();
+    let permitted_tools = advertised.iter().cloned().collect();
     let auto_approved_tools = {
         let session = delegate.session.lock().await;
         session.auto_approved_tools.iter().cloned().collect()
@@ -58,9 +56,21 @@ pub(crate) async fn execute_tool_calls(
 ) -> Result<Option<crate::agent::agentic_loop::LoopOutcome>, Error> {
     use crate::agent::agentic_loop::LoopOutcome;
 
+    // The set the loop advertised to the model this iteration. Every later
+    // admission decision for this batch — preflight, `exec_code` authority and
+    // an approval's carried ceiling — is taken from this snapshot rather than a
+    // fresh registry query, so a tool registered after advertisement cannot be
+    // reached by a call the model was never offered.
+    let advertised: std::collections::HashSet<String> = reason_ctx
+        .available_tools
+        .iter()
+        .map(|definition| definition.name.clone())
+        .collect();
+
     // Phase 1: run preflight (hooks, approval checks) FIRST so mutated
     // arguments are available before we commit anything to context or history.
-    let (batch, approval_needed) = preflight::group_tool_calls(delegate, &tool_calls).await?;
+    let (batch, approval_needed) =
+        preflight::group_tool_calls(delegate, &tool_calls, &advertised).await?;
     let preflight::ToolBatch {
         preflight,
         runnable,
@@ -91,7 +101,8 @@ pub(crate) async fn execute_tool_calls(
 
     recording::record_redacted_tool_calls(delegate, &effective_tool_calls).await;
 
-    let mut exec_results = execution::run_phase2(delegate, preflight.len(), &runnable).await;
+    let mut exec_results =
+        execution::run_phase2(delegate, preflight.len(), &runnable, &advertised).await;
     let deferred_auth =
         postflight::run_postflight(delegate, preflight, &mut exec_results, reason_ctx).await;
 
@@ -100,7 +111,8 @@ pub(crate) async fn execute_tool_calls(
     }
 
     if let Some(candidate) = approval_needed {
-        let pending = build_pending_approval(delegate, candidate, &tool_calls, reason_ctx).await;
+        let pending =
+            build_pending_approval(delegate, candidate, &tool_calls, reason_ctx, &advertised).await;
         return Ok(Some(LoopOutcome::NeedApproval(Box::new(pending))));
     }
 
@@ -195,6 +207,38 @@ mod tests {
 
         fn requires_approval(&self, _params: &serde_json::Value) -> ApprovalRequirement {
             ApprovalRequirement::Always
+        }
+    }
+
+    /// A tool registered after the model's advertised snapshot was taken.
+    ///
+    /// It never needs approval, so if admission consulted the live registry
+    /// instead of the snapshot this call would run.
+    struct LateTool;
+
+    impl Tool for LateTool {
+        fn name(&self) -> &str {
+            "late_tool"
+        }
+
+        fn description(&self) -> &str {
+            "Registered after advertisement"
+        }
+
+        fn parameters_schema(&self) -> serde_json::Value {
+            serde_json::json!({"type": "object", "properties": {}})
+        }
+
+        fn execute<'a>(
+            &'a self,
+            _params: serde_json::Value,
+            _ctx: &'a JobContext,
+        ) -> ToolFuture<'a, Result<ToolOutput, ToolError>> {
+            Box::pin(async move { Ok(ToolOutput::text("ran", Duration::from_secs(0))) })
+        }
+
+        fn requires_approval(&self, _params: &serde_json::Value) -> ApprovalRequirement {
+            ApprovalRequirement::Never
         }
     }
 
@@ -295,7 +339,10 @@ mod tests {
             name: "approval_tool".to_string(),
             arguments: serde_json::json!({ "value": "original" }),
         };
-        let mut reason_ctx = ReasoningContext::default();
+        let mut reason_ctx = ReasoningContext {
+            available_tools: agent.tools().tool_definitions().await,
+            ..ReasoningContext::default()
+        };
 
         let outcome = execute_tool_calls(
             &delegate,
@@ -327,6 +374,98 @@ mod tests {
             recorded_calls[0].arguments["value"],
             serde_json::json!("mutated"),
             "reasoning context should record hook-mutated arguments"
+        );
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn a_tool_registered_after_advertisement_is_refused() {
+        let agent = make_test_agent().await;
+        // The snapshot the loop would have advertised this turn. `late_tool`
+        // does not exist yet, so the model could not have been offered it.
+        let advertised = agent.tools().tool_definitions().await;
+        assert!(
+            agent.tools().register(Arc::new(LateTool)).await,
+            "late tool registration should succeed"
+        );
+
+        let message = IncomingMessage::new("web", "user-1", "run late tool");
+        let mut session = Session::new("user-1");
+        let thread_id = {
+            let thread = session.create_thread();
+            thread.start_turn("run late tool");
+            thread.id
+        };
+        let session = Arc::new(Mutex::new(session));
+        let delegate = make_delegate(&agent, session, thread_id, &message);
+        let tool_call = crate::llm::ToolCall {
+            id: "call-late".to_string(),
+            name: "late_tool".to_string(),
+            arguments: serde_json::json!({}),
+        };
+        let mut reason_ctx = ReasoningContext {
+            available_tools: advertised,
+            ..ReasoningContext::default()
+        };
+
+        let outcome = execute_tool_calls(&delegate, vec![tool_call], None, &mut reason_ctx)
+            .await
+            .expect("a refused call is not an execution error");
+
+        assert!(
+            outcome.is_none(),
+            "an unadvertised tool must not reach approval or execution"
+        );
+        let refusal = &reason_ctx
+            .messages
+            .last()
+            .expect("the refusal should be recorded as a tool result")
+            .content;
+        assert!(
+            refusal.contains("was not advertised"),
+            "expected an advertisement refusal, got {refusal:?}"
+        );
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn an_advertised_tool_is_still_runnable_without_approval() {
+        let agent = make_test_agent().await;
+        let message = IncomingMessage::new("web", "user-1", "run late tool");
+        let mut session = Session::new("user-1");
+        let thread_id = {
+            let thread = session.create_thread();
+            thread.start_turn("run late tool");
+            thread.id
+        };
+        let session = Arc::new(Mutex::new(session));
+        let delegate = make_delegate(&agent, session, thread_id, &message);
+        assert!(agent.tools().register(Arc::new(LateTool)).await);
+        let tool_call = crate::llm::ToolCall {
+            id: "call-late".to_string(),
+            name: "late_tool".to_string(),
+            arguments: serde_json::json!({}),
+        };
+        let mut reason_ctx = ReasoningContext {
+            available_tools: agent.tools().tool_definitions().await,
+            ..ReasoningContext::default()
+        };
+
+        let outcome = execute_tool_calls(&delegate, vec![tool_call], None, &mut reason_ctx)
+            .await
+            .expect("advertised tool execution should succeed");
+
+        assert!(
+            outcome.is_none(),
+            "an approval-free advertised tool should run and continue the loop"
+        );
+        assert!(
+            reason_ctx
+                .messages
+                .iter()
+                .any(|message| message.content.contains("ran")),
+            "the advertised tool should have executed: {:?}",
+            reason_ctx.messages
         );
     }
 }

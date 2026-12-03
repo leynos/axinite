@@ -23,6 +23,7 @@ pub(super) async fn run_phase2(
     delegate: &ChatDelegate<'_>,
     preflight_len: usize,
     runnable: &[(usize, crate::llm::ToolCall)],
+    advertised: &HashSet<String>,
 ) -> Vec<Option<Result<String, Error>>> {
     let mut exec_results: Vec<Option<Result<String, Error>>> =
         (0..preflight_len).map(|_| None).collect();
@@ -30,7 +31,7 @@ pub(super) async fn run_phase2(
     while start < runnable.len() {
         if runs_alone(&runnable[start].1.name) {
             let batch = &runnable[start..=start];
-            run_tool_batch_inline(delegate, batch, &mut exec_results).await;
+            run_tool_batch_inline(delegate, batch, &mut exec_results, advertised).await;
             if stops_before_later_calls(&runnable[start], &exec_results) {
                 break;
             }
@@ -45,7 +46,7 @@ pub(super) async fn run_phase2(
 
         let batch = &runnable[start..end];
         if batch.len() <= 1 {
-            run_tool_batch_inline(delegate, batch, &mut exec_results).await;
+            run_tool_batch_inline(delegate, batch, &mut exec_results, advertised).await;
         } else {
             run_tool_batch_parallel(delegate, batch, &mut exec_results).await;
         }
@@ -92,13 +93,14 @@ pub(super) fn runs_alone(tool_name: &str) -> bool {
 pub(super) async fn prepare_job_context(
     delegate: &ChatDelegate<'_>,
     tc: &crate::llm::ToolCall,
+    advertised: &HashSet<String>,
 ) -> Result<JobContext, Error> {
     let mut job_ctx = delegate.job_ctx.clone();
     if tc.name != "exec_code" {
         return Ok(job_ctx);
     }
     let names = requested_tools(tc);
-    let policy = caller_policy(delegate).await;
+    let policy = caller_policy(delegate, advertised).await;
     let services = BrokerServices {
         tools: delegate.agent.tools().clone(),
         safety: delegate.agent.safety().clone(),
@@ -125,32 +127,18 @@ fn requested_tools(tc: &crate::llm::ToolCall) -> Vec<String> {
 }
 
 /// Snapshot the caller's authority for one `exec_code` call.
-async fn caller_policy(delegate: &ChatDelegate<'_>) -> CallerPolicy {
-    let permitted = attenuated_names(delegate).await;
+///
+/// The ceiling is the set the loop advertised to the model this turn, not a
+/// fresh registry query: a tool registered after advertisement was never
+/// offered, so it must not become reachable through `exec_code` either.
+async fn caller_policy(delegate: &ChatDelegate<'_>, advertised: &HashSet<String>) -> CallerPolicy {
     let session = delegate.session.lock().await;
     CallerPolicy {
         user_id: delegate.message.user_id.clone(),
         hook_context: "chat".to_string(),
         auto_approved: session.auto_approved_tools.clone(),
-        permitted: Some(permitted),
+        permitted: Some(advertised.clone()),
     }
-}
-
-/// The tool names the caller may offer, after skill attenuation.
-///
-/// The chat loop advertises this set to the model, so a name the model was
-/// never offered must not become callable by asking `exec_code` for it. With
-/// no active skill `attenuate_tools` returns every tool, which is exactly the
-/// snapshot the caller advertised; the ceiling is never left unspecified here,
-/// so an empty set really does mean "nothing is permitted".
-pub(super) async fn attenuated_names(delegate: &ChatDelegate<'_>) -> HashSet<String> {
-    let definitions = delegate.agent.tools().tool_definitions().await;
-    let attenuation = crate::skills::attenuate_tools(&definitions, &delegate.active_skills);
-    attenuation
-        .tools
-        .iter()
-        .map(|definition| definition.name.clone())
-        .collect()
 }
 
 /// Build the broker, reporting a refusal as an invalid-parameter error.
@@ -169,9 +157,10 @@ pub(super) async fn run_tool_batch_inline(
     delegate: &ChatDelegate<'_>,
     runnable: &[(usize, crate::llm::ToolCall)],
     exec_results: &mut [Option<Result<String, Error>>],
+    advertised: &HashSet<String>,
 ) {
     for (pf_idx, tc) in runnable {
-        let result = execute_one_tool(delegate, tc).await;
+        let result = execute_one_tool(delegate, tc, advertised).await;
         exec_results[*pf_idx] = Some(result);
     }
 }
@@ -269,9 +258,10 @@ pub(super) async fn run_tool_batch_parallel(
 pub(super) async fn execute_one_tool(
     delegate: &ChatDelegate<'_>,
     tc: &crate::llm::ToolCall,
+    advertised: &HashSet<String>,
 ) -> Result<String, Error> {
     send_tool_started(delegate, &tc.name).await;
-    let job_ctx = prepare_job_context(delegate, tc).await?;
+    let job_ctx = prepare_job_context(delegate, tc, advertised).await?;
     let result = delegate
         .agent
         .execute_chat_tool(&tc.name, &tc.arguments, &job_ctx)

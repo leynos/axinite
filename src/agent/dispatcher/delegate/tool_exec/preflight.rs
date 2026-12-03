@@ -155,7 +155,18 @@ async fn classify_tool_call(
     idx: usize,
     original_tc: &crate::llm::ToolCall,
     tc: &mut crate::llm::ToolCall,
+    advertised: &std::collections::HashSet<String>,
 ) -> ToolCallOutcome {
+    // Admission is decided against the set the loop advertised to the model
+    // this turn. A tool registered, replaced or un-attenuated after that
+    // snapshot was taken was never offered, so it is refused here before a
+    // hook or the registry can act on it.
+    if !advertised.contains(&tc.name) {
+        return ToolCallOutcome::Rejected(format!(
+            "Tool '{}' was not advertised to the model in this turn",
+            tc.name
+        ));
+    }
     let tool_opt = delegate.agent.tools().get(&tc.name).await;
     let sensitive = tool_opt
         .as_ref()
@@ -186,6 +197,7 @@ async fn classify_tool_call(
 pub(super) async fn group_tool_calls(
     delegate: &ChatDelegate<'_>,
     tool_calls: &[crate::llm::ToolCall],
+    advertised: &std::collections::HashSet<String>,
 ) -> Result<(ToolBatch, Option<ApprovalCandidate>), Error> {
     let mut preflight: Vec<(crate::llm::ToolCall, PreflightOutcome)> = Vec::new();
     let mut runnable: Vec<(usize, crate::llm::ToolCall)> = Vec::new();
@@ -194,7 +206,7 @@ pub(super) async fn group_tool_calls(
     for (idx, original_tc) in tool_calls.iter().enumerate() {
         let mut tc = original_tc.clone();
 
-        match classify_tool_call(delegate, idx, original_tc, &mut tc).await {
+        match classify_tool_call(delegate, idx, original_tc, &mut tc, advertised).await {
             ToolCallOutcome::Rejected(msg) => {
                 preflight.push((tc, PreflightOutcome::Rejected(msg)));
             }
