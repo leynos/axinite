@@ -48,53 +48,87 @@ fn check_verifier(verifier: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The production module's non-kernel items, counted by role.
+struct ProductionLayout {
+    /// Items that must equal the expected scaffold, token for token.
+    scaffold: Vec<Item>,
+    /// How many `mask_from_indices` definitions appeared.
+    helpers: usize,
+    /// How many `#[cfg(test)] mod tests` blocks appeared.
+    tests: usize,
+}
+
 fn check_production(production: &str) -> Result<(), String> {
     let production = parse_file(production).map_err(|e| e.to_string())?;
-    if production.attrs.iter().any(|a| {
+    check_production_attrs(&production.attrs)?;
+    let layout = production_layout(&production.items)?;
+    check_production_layout(&layout)
+}
+
+/// Accept only the crate attributes the production module may carry.
+fn check_production_attrs(attrs: &[syn::Attribute]) -> Result<(), String> {
+    let unexpected = attrs.iter().any(|a| {
         !a.path().is_ident("doc")
             && tokens(a) != "# ! [forbid (unsafe_code)]"
             && tokens(a) != "# ! [deny (missing_docs)]"
-    }) {
+    });
+    if unexpected {
         return Err("unexpected production crate attribute".into());
     }
-    let expected_production = parse_file(
-        r#"
-        pub const MAX_SELECTED_TOOLS: usize = 64;
-        use verus_builtin_macros::verus;
-        include!("kernel.rs");
-        "#,
-    )
-    .map_err(|e| e.to_string())?;
-    let mut scaffold = Vec::new();
-    let mut helpers = 0;
-    let mut tests = 0;
-    for item in &production.items {
+    Ok(())
+}
+
+/// Classify the production module's items, refusing anything unexpected.
+fn production_layout(items: &[Item]) -> Result<ProductionLayout, String> {
+    let mut layout = ProductionLayout {
+        scaffold: Vec::new(),
+        helpers: 0,
+        tests: 0,
+    };
+    for item in items {
         match item {
-            Item::Fn(function) if function.sig.ident == "mask_from_indices" => helpers += 1,
-            Item::Mod(module)
-                if module.ident == "tests"
-                    && module.attrs.iter().any(|a| tokens(a) == "# [cfg (test)]") =>
-            {
-                tests += 1
-            }
+            Item::Fn(function) if function.sig.ident == "mask_from_indices" => layout.helpers += 1,
+            Item::Mod(module) if is_test_module(module) => layout.tests += 1,
             Item::Const(_) | Item::Use(_) | Item::Macro(_) => {
-                let mut item = item.clone();
-                if let Item::Const(constant) = &mut item {
-                    constant.attrs.retain(|a| !a.path().is_ident("doc"));
-                }
-                scaffold.push(item);
+                layout.scaffold.push(without_docs(item));
             }
             _ => return Err("unexpected item outside production kernel".into()),
         }
     }
-    if helpers != 1
-        || tests != 1
-        || item_tokens(&scaffold) != item_tokens(&expected_production.items)
-    {
-        return Err("production must compile the shared kernel without shadowing".into());
-    }
-    Ok(())
+    Ok(layout)
 }
+
+/// Copy one scaffold item, dropping the documentation the comparison ignores.
+fn without_docs(item: &Item) -> Item {
+    let mut item = item.clone();
+    if let Item::Const(constant) = &mut item {
+        constant.attrs.retain(|a| !a.path().is_ident("doc"));
+    }
+    item
+}
+
+/// Report whether `module` is the production test module.
+fn is_test_module(module: &syn::ItemMod) -> bool {
+    module.ident == "tests" && module.attrs.iter().any(|a| tokens(a) == "# [cfg (test)]")
+}
+
+/// Require exactly the scaffold, one helper and one test module.
+fn check_production_layout(layout: &ProductionLayout) -> Result<(), String> {
+    let expected = parse_file(EXPECTED_PRODUCTION).map_err(|e| e.to_string())?;
+    let counts_match = layout.helpers == 1 && layout.tests == 1;
+    let scaffold_matches = item_tokens(&layout.scaffold) == item_tokens(&expected.items);
+    if counts_match && scaffold_matches {
+        return Ok(());
+    }
+    Err("production must compile the shared kernel without shadowing".into())
+}
+
+/// The scaffold the production module must contain, verbatim.
+const EXPECTED_PRODUCTION: &str = r#"
+        pub const MAX_SELECTED_TOOLS: usize = 64;
+        use verus_builtin_macros::verus;
+        include!("kernel.rs");
+        "#;
 
 fn check_kernel(kernel: &str) -> Result<(), String> {
     let kernel = parse_file(kernel).map_err(|e| e.to_string())?;
