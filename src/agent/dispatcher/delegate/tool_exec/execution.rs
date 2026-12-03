@@ -207,12 +207,14 @@ pub(super) async fn run_tool_batch_parallel(
             .await;
 
             let par_tool = tools.get(&tc.name).await;
+            let sanitized =
+                crate::tools::execute::sanitized_status_result(&safety, &tc.name, &result);
             let _ = channels
                 .send_status(
                     &channel,
                     StatusUpdate::tool_completed(
                         tc.name.clone(),
-                        &result,
+                        &sanitized,
                         &tc.arguments,
                         par_tool.as_deref(),
                     ),
