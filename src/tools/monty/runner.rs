@@ -90,6 +90,9 @@ impl Supervisor {
             .clone()
             .try_acquire_owned()
             .map_err(|_| RunError::Overloaded)?;
+        // The budget is wall-clock from admission, so it is measured before
+        // anything else this run does, including spawn and the handshake.
+        let deadline = tokio::time::Instant::now() + request.limits.deadline;
         // The permit moves into the guard, so it is released by the same
         // cleanup that reaps the child — including when this future is
         // cancelled. `run_admitted` therefore cannot release it early.
@@ -100,6 +103,7 @@ impl Supervisor {
                 job_ctx,
             },
             permit,
+            deadline,
         )
         .await
     }
@@ -108,10 +112,10 @@ impl Supervisor {
         &self,
         conversation: Conversation<'_>,
         permit: OwnedSemaphorePermit,
+        deadline: tokio::time::Instant,
     ) -> Result<RunOutcome, RunError> {
         let request = conversation.request;
         let guest_limits = request.limits.guest();
-        let deadline = request.limits.deadline;
         let spawned = spawn(&self.program).await?;
         // The guard reaps the child if this future is dropped mid-run, so the
         // permit above is never released while a helper is still exiting.
@@ -122,7 +126,7 @@ impl Supervisor {
             stderr,
         } = guarded.take_pipes()?;
         let stderr_task = tokio::spawn(drain_stderr(stderr));
-        let run = tokio::time::timeout(deadline, async {
+        let run = tokio::time::timeout_at(deadline, async {
             greet(&mut stdout).await?;
             write_message(
                 &mut stdin,

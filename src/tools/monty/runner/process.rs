@@ -87,10 +87,22 @@ impl ChildGuard {
     ///
     /// The supervisor calls this on every finished run so the normal path
     /// reaps inline; `Drop` covers only the cancelled or panicked path.
+    ///
+    /// The child stays in the guard for the whole wait, so cancelling this
+    /// future mid-wait leaves `Drop` a child to hand to its detached reap and
+    /// the permit is still held. A wait error is logged and the guard is left
+    /// armed, so `Drop` retries rather than releasing admission for a process
+    /// whose exit was not observed.
     pub(super) async fn reap(mut self) {
-        if let Some(mut child) = self.child.take() {
-            let _ = child.start_kill();
-            let _ = child.wait().await;
+        let Some(child) = self.child.as_mut() else {
+            return;
+        };
+        let _ = child.start_kill();
+        match child.wait().await {
+            Ok(_) => self.child = None,
+            Err(error) => {
+                tracing::warn!(%error, "helper reap failed; retrying in the guard's cleanup");
+            }
         }
     }
 }
@@ -219,4 +231,80 @@ pub(super) async fn write_message<W: AsyncWrite + Unpin, T: serde::Serialize>(
         .write_all(&framed)
         .await
         .map_err(|_| RunError::RuntimeCrash("cannot write to the helper".to_string()))
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    //! Child-guard lifecycle tests.
+    //!
+    //! Both paths must leave no process behind, and neither may return the
+    //! admission slot before the child has exited. `/proc` is the observable
+    //! the kill actually happened against.
+
+    use std::path::Path;
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use tokio::sync::Semaphore;
+
+    use super::*;
+
+    fn alive(pid: u32) -> bool {
+        Path::new(&format!("/proc/{pid}")).exists()
+    }
+
+    async fn released(semaphore: &Semaphore) -> bool {
+        for _ in 0..500 {
+            if semaphore.try_acquire().is_ok() {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        false
+    }
+
+    fn guarded(semaphore: &Arc<Semaphore>) -> (ChildGuard, u32) {
+        let permit = Arc::clone(semaphore)
+            .try_acquire_owned()
+            .expect("the pool starts with one free slot");
+        let child = Command::new("sleep")
+            .arg("30")
+            .kill_on_drop(true)
+            .spawn()
+            .expect("the stand-in helper should spawn");
+        let pid = child.id().expect("a spawned child has a pid");
+        (ChildGuard::new(child, permit), pid)
+    }
+
+    #[tokio::test]
+    async fn reap_waits_for_exit_before_returning_admission() {
+        let semaphore = Arc::new(Semaphore::new(1));
+        let (guard, pid) = guarded(&semaphore);
+        assert!(alive(pid), "the stand-in helper should be running");
+
+        guard.reap().await;
+
+        assert!(!alive(pid), "reap must observe the process exit");
+        assert!(
+            semaphore.try_acquire().is_ok(),
+            "admission is released once the child is reaped"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_dropped_guard_reaps_before_releasing_admission() {
+        let semaphore = Arc::new(Semaphore::new(1));
+        let (guard, pid) = guarded(&semaphore);
+
+        drop(guard);
+
+        assert!(
+            released(&semaphore).await,
+            "the detached reap should eventually return the permit"
+        );
+        assert!(
+            !alive(pid),
+            "the permit must not return while the helper is still exiting"
+        );
+    }
 }
