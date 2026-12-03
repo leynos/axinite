@@ -7,43 +7,19 @@
 //! (`R`) and schema validation (`V`) are bitmasks over that table. The selected
 //! capability view is exactly `A ∩ R ∩ V`.
 //!
-//! The executable bodies between `KERNEL-BODY` markers are repeated verbatim
-//! in `verus/monty_capabilities.rs`, where they are proved against
-//! specifications. `tests/drift.rs` compares the marked bodies byte for byte,
-//! so the proved body is the shipped body. Do not edit a marked body without
-//! updating the Verus file.
+//! `kernel.rs` is the single annotated source used by this crate and
+//! `verus/monty_capabilities.rs`. Cargo compiles it through Verus's official
+//! ghost-erasing macro, pinned to the verifier's source revision. The bridge
+//! tests enforce the entrypoint and include contracts; no text is stripped.
 
 #![deny(missing_docs)]
 
 /// Maximum number of tools addressable by a `u64` capability mask.
 pub const MAX_SELECTED_TOOLS: usize = 64;
 
-/// Projects the caller's selected view as the intersection of availability,
-/// request and validation masks.
-///
-/// A bit is present in the result exactly when it is present in all three
-/// inputs. No other bit can be set.
-pub fn project(available: u64, requested: u64, validated: u64) -> u64 {
-    // KERNEL-BODY: project
-    available & requested & validated
-    // END KERNEL-BODY: project
-}
-
-/// Whether `index` is admitted by `view`.
-///
-/// Indices at or beyond [`MAX_SELECTED_TOOLS`] are never admitted.
-pub fn admits(view: u64, index: u64) -> bool {
-    // KERNEL-BODY: admits
-    index < 64 && (view >> index) & 1 == 1
-    // END KERNEL-BODY: admits
-}
-
-/// Whether every bit of `view` is also present in `allowed`.
-pub fn is_subset(view: u64, allowed: u64) -> bool {
-    // KERNEL-BODY: is_subset
-    view & !allowed == 0
-    // END KERNEL-BODY: is_subset
-}
+// Both Cargo and the Verus entrypoint consume this file in its entirety.
+use verus_builtin_macros::verus;
+include!("kernel.rs");
 
 /// Builds a mask from zero-based table indices, ignoring entries beyond the
 /// 64-entry table.

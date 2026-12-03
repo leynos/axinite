@@ -12,7 +12,7 @@
 
 use std::sync::Arc;
 
-use monty_capabilities::{MAX_SELECTED_TOOLS, admits, mask_from_indices, project};
+use monty_capabilities::{MAX_SELECTED_TOOLS, admits, mask_from_indices, project, select_indices};
 use monty_protocol::ToolDefinition;
 use serde_json::Value;
 
@@ -169,6 +169,23 @@ impl SelectedTools {
 
         let requested = mask_from_indices(0..entries.len());
         let available = requested;
+        let rows: Vec<_> = (0..entries.len())
+            .map(|index| {
+                let index = index as u64;
+                (
+                    admits(available, index),
+                    admits(requested, index),
+                    admits(validated, index),
+                )
+            })
+            .collect();
+        // The verified indices retrieve the already pinned objects, never a
+        // fresh registry lookup. Validation above rejects the whole request
+        // before this projection, preserving the all-or-error contract.
+        let entries = select_indices(&rows)
+            .into_iter()
+            .map(|index| entries[index].clone())
+            .collect();
         let view = project(available, requested, validated);
         Ok(Self { entries, view })
     }

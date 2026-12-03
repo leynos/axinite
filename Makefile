@@ -190,6 +190,10 @@ install-kani kani-check install-verus install-z3 verus:
 kani kani-full: kani-check
 	@python3 scripts/prover_cli.py $@
 
+.PHONY: test-monty-proof-mutations
+test-monty-proof-mutations: check-build-tools
+	$(CARGO_COMMAND) test -p monty-capabilities --test proof_mutations -- --ignored --nocapture
+
 formal-pr:
 	@$(MAKE) kani
 	@$(MAKE) verus

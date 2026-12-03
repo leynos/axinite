@@ -159,14 +159,32 @@ or leak an unbounded secret sentinel into the parent's logs.
 
 ### Capability projection
 
-`crates/monty-capabilities` holds the security-critical kernel: the selected
-view is `available & requested & validated` over a bitmask of at most 64 table
-entries. The shipped bodies are marked with `KERNEL-BODY` comments and repeated
-verbatim in `verus/monty_capabilities.rs`, where Verus proves exactness,
-non-widening in each input, admission consistency, and out-of-table rejection.
-`crates/monty-capabilities/tests/drift.rs` compares the marked bodies byte for
-byte, so the proved body is the compiled body. This is a deterministic
-refinement bridge, not a proof-only mirror.
+`crates/monty-capabilities/src/kernel.rs` is the single annotated source
+included by the production crate and `verus/monty_capabilities.rs`. Production
+compiles it through `verus_builtin_macros::verus`, pinned to the exact source
+revision recorded by `tools/verus/VERSION`; the verifier retains and checks its
+specifications, proof blocks, and loop annotations. No source stripping or
+second executable body is used.
+
+The kernel selects eligible source indices in strictly increasing order. Its
+loop invariant states that the output after each iteration equals exactly the
+eligible indices in the processed input prefix. Pointwise soundness,
+completeness, and ascending-order lemmas establish the quantified result. The
+kernel accepts every representable slice length, without a 64-row bound; each
+row carries availability, request membership, and schema-validation facts. The
+parent still limits its name-sorted table to 64 entries for the `u64` callback
+mask. Therefore order is canonical name order at this boundary, and repeated
+row values are separate occurrences. The adapter rejects duplicate tool names
+before projection.
+
+`crates/monty-capabilities/tests/drift.rs` parses both entrypoints and the
+shared source. It checks that production and Verus include the complete kernel,
+that the surrounding production items remain constrained, that the macro pin
+matches the verifier release and lockfile, and that trust escapes and
+conditional substitutions are absent. Negative controls check these rules. This
+syntactic bridge establishes which source is compiled and verified; it does not
+prove the parent's construction of the row facts or its mapping from selected
+indices to pinned tool objects.
 
 `BrokerContext` resolves and pins the selected tools before the helper starts.
 At each callback it re-checks table membership, `Arc::ptr_eq` identity against
@@ -222,9 +240,11 @@ continuation manager is deferred until it has its own design review.
   not against a compromised host account that can replace the executable.
   Executable resolution trusts `AXINITE_MONTY_HELPER` and the parent's
   directory, as it must.
-- The Verus proof covers the numeric projection only. Authority resolution,
-  pinned identity, approval, hooks, redaction, framing, and process lifecycle
-  are covered by Rust tests and real-process integration tests, not proofs.
+- The Verus proof covers ordered selection of supplied boolean rows and the
+  small bitmask projection/admission operations. It does not prove authority or
+  schema fact construction, registry resolution, source-index-to-`Arc` mapping,
+  approval, hooks, redaction, framing, or process lifecycle. Rust properties
+  and integration tests cover those adapter and process contracts.
 
 ## Consequences
 

@@ -5093,7 +5093,7 @@ of them is allowed to link the interpreter:
 | Path                        | Workspace | Role                                                                   |
 | --------------------------- | --------- | ---------------------------------------------------------------------- |
 | `crates/monty-protocol`     | member    | Framed JSON messages, bounded values, schema validation, denial codes. |
-| `crates/monty-capabilities` | member    | Verified capability-projection kernel and its drift test.              |
+| `crates/monty-capabilities` | member    | Shared annotated selection kernel and bridge-contract tests.           |
 | `crates/monty-helper`       | excluded  | The `axinite-monty-helper` executable that links Monty 1.6.0.          |
 
 *Table: Monty crates and their workspace roles.*
@@ -5152,15 +5152,54 @@ the fake-helper frame writer used by the protocol tests.
 
 ### Proofs
 
-`crates/monty-capabilities/src/lib.rs` marks three shipped bodies with
-`KERNEL-BODY` comments. `verus/monty_capabilities.rs` repeats those bodies
-verbatim and proves them against specifications;
-`crates/monty-capabilities/tests/drift.rs` requires the marked bodies to match
-byte for byte, after removing proof-only annotations. Run `make install-verus`,
-`make install-z3`, and then `make verus`; `VERUS_PROOF_FILES` includes both the
-tooling smoke file and the Monty kernel. A Verus `by (bit_vector)` step does
-not unfold `open spec fn` hypotheses, so a bit-vector proof states its
-hypothesis bitwise and asserts a single-line implication.
+`crates/monty-capabilities/src/kernel.rs` is the sole annotated executable
+kernel. Both `crates/monty-capabilities/src/lib.rs` and
+`verus/monty_capabilities.rs` include that file. Production imports
+`verus_builtin_macros::verus` from the Verus source revision recorded in
+`tools/verus/VERSION`; Cargo's macro erases proof-only material, while the
+pinned verifier checks it. The Git revision, lockfile source, and verifier pin
+are checked together. This avoids a hand-maintained executable mirror and any
+custom line-stripping scheme.
+
+The selection loop processes an immutable row sequence. Each row records
+availability, caller request membership, and schema validation. Its invariant
+says the output equals the selected indices in the prefix already processed.
+Verus proves exactness, soundness, completeness, and strict index order for
+every representable slice length, without a 64-row bound. The parent adapter
+still limits its canonical name-sorted table to 64 entries for the callback
+bitmask, rejects duplicate names, and maps selected indices back to the already
+pinned tool entries. Repeated row values remain distinct positions in the pure
+kernel.
+
+`crates/monty-capabilities/tests/drift.rs` uses Rust syntax parsing to check
+that both entrypoints include the complete shared kernel and that production
+scaffolding stays within the declared shape. It rejects trust escapes,
+conditional substitutions, and pin mismatches; negative controls exercise the
+rejection paths. These checks bind the shared source to both compilation paths.
+They do not prove that the parent computed row facts correctly or that its
+index-to-object mapping is correct; properties and adapter tests cover those
+contracts. Run `make install-verus`, `make install-z3`, then `make verus`;
+`VERUS_PROOF_FILES` includes the tooling smoke file and Monty kernel. The
+bitmask lemmas state bit-vector preconditions explicitly because Verus does not
+unfold their spec wrappers for the bit-vector tactic.
+
+Run `make test-monty-proof-mutations` for the executable proof negative
+controls. It verifies a positive baseline, then mutates eligibility, indexing,
+loop bounds, progress, and return behaviour in temporary copies of the shared
+source. The driver overrides both `VERUS_PROOF_FILE` and `VERUS_FLAGS`: outer
+Make invocations export their default proof list, which would otherwise cause a
+child to verify the unchanged originals. Each mutation must reach verification
+and fail an obligation; a parse error or unavailable tool is not sufficient.
+Formal CI runs this target after `make verus`; ordinary Cargo tests ignore the
+prover-dependent test. The shared kernel is reusable by other ordered
+projections over supplied boolean facts; callers remain responsible for
+validating and preserving those facts.
+
+The erasure macro is a compile-time dependency pinned by Git revision because
+it must match the verifier release, rather than an independently moving crate
+version. A verifier upgrade must update the macro revision and lockfile
+alongside the pin, then run the bridge and mutation tests. Keep the Rust 1.95
+MSRV check: the macro must erase annotations on that compiler too.
 
 [shared-actions-coverage]: https://github.com/leynos/shared-actions/blob/main/.github/actions/generate-coverage/README.md
 [actions/runner-images#13518]: https://github.com/actions/runner-images/issues/13518

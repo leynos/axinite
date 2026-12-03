@@ -14,16 +14,26 @@ exit-status preservation. `make all` remains independent of prover installation.
 These examples establish that the selected tools and runners work. The Kani
 smoke proof checks an exact four-entry projection over an 8-bit mask and is not
 linked to runtime code. The Verus proofs in `verus/monty_capabilities.rs` are
-different: they prove the capability-projection kernel that `exec_code` ships,
-using a deterministic body bridge rather than a handwritten mirror.
-`crates/monty-capabilities/src/lib.rs` marks the shipped bodies with
-`KERNEL-BODY` comments, the Verus file repeats them verbatim, and
-`crates/monty-capabilities/tests/drift.rs` compares the marked bodies byte for
-byte after removing proof-only annotations. The proof covers exact
-intersection, non-widening in each input, admission consistency, and
-out-of-table rejection, and reports 19 verified, 0 errors. It does not prove
-authority resolution, pinned identity, approval, hooks, redaction, framing, or
-process lifecycle; those are covered by Rust and real-process tests.
+different: they prove the capability-projection kernel that `exec_code` ships.
+Production and the Verus entrypoint include the same annotated
+`crates/monty-capabilities/src/kernel.rs`. Cargo uses the official
+`verus_builtin_macros::verus` ghost-erasing macro from the verifier's exact Git
+revision. There is no handwritten executable mirror or custom text erasure. The
+parser-backed contracts in `crates/monty-capabilities/tests/drift.rs` check the
+complete includes, surrounding items, macro pin, and absence of trust escapes
+or conditional substitutions.
+
+The proof covers bitmask intersection, non-widening, admission consistency, and
+out-of-table rejection, plus ordered selection for every representable slice
+length without a 64-entry bound. A processed-prefix loop invariant and
+inductive lemmas establish soundness, completeness, strict order, and
+empty-denies-all. The kernel reports 27 verified, 0 errors. The parent still
+rejects tables larger than 64 entries and invalid requests before projection.
+Authority and schema fact construction, pinned-object mapping, approval, hooks,
+redaction, framing, and process lifecycle remain Rust-test and
+real-process-test obligations. `make test-monty-proof-mutations` checks a
+positive baseline and seven executable mutations against the actual verifier;
+formal CI runs it separately from ordinary Cargo tests.
 
 The remaining candidate targets below stay future work unless explicitly marked
 as implemented, and other production proofs still owe a mechanically checked

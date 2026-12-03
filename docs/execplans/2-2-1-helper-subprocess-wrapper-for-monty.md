@@ -214,14 +214,12 @@ dependency, or proof-design deviation requires renewed approval.
   cleared environment, explicit working directory policy, no inherited file
   descriptors except protocol pipes, and no shell. Verify with a helper probe
   that expected ambient values are absent.
-- **Proof/runtime refinement is unclear.** Severity high; likelihood medium.
-  Prefer using the verified executable projection kernel in production. If
-  Verus requires a proof-only representation, M1 must establish a deterministic
-  generated artefact or another rigorous refinement bridge and drift check.
-  Handwritten mirror plus differential tests is not an exhaustive proof that
-  production code implements the verified function. If no credible bridge is
-  practical, block the proof design for review instead of claiming the shipped
-  attenuation is formally verified.
+- **Proof/runtime refinement.** Resolved 2026-11-30 by using one annotated
+  kernel source in both the production and verifier entrypoints. The verifier
+  revision pin selects the matching ghost-erasing macro for production. Parser-
+  backed contract tests guard the include structure and macro pin. Remaining
+  proof limits are recorded under `VFY-CAP-PROJECTION`: parent row construction
+  and index-to-object refinement are checked by tests.
 - **Callback registration changes during a run.** Severity high; likelihood
   low. Pin the selected `Arc<dyn Tool>` identity and compare it with the
   current registry entry immediately before dispatch; invoke the resolved
@@ -263,8 +261,8 @@ dependency, or proof-design deviation requires renewed approval.
 - [ ] M2: implement the isolated helper and bounded protocol plateau.
   - [x] (2026-11-18) `crates/monty-protocol` (framing, versioned message
     types, bounded validation) and `crates/monty-capabilities` (verified
-    kernel body plus drift test) are workspace members and pass their unit
-    and drift tests.
+    kernel plus bridge tests) are workspace members and pass their unit and
+    bridge tests.
   - [x] (2026-11-18) `crates/monty-helper` runs the guest, mediates host
     calls, applies its own address-space ceiling and allocator budget, and
     passes 17 unit tests and 9 framed end-to-end tests.
@@ -275,11 +273,11 @@ dependency, or proof-design deviation requires renewed approval.
   - [x] (2026-11-18) Workflow-contract reconciliation: `test-monty-bdd` and
     `test-monty-e2e` run inside the `monty-helper-tests` lane after the helper
     suite. Sequential repository gates are recorded under M5.
-- [x] (2026-11-18) M3: the proved capability projection and broker callback
-  gate are implemented.
-  - `crates/monty-capabilities` ships the verified kernel body; the drift test
-    requires it to match `verus/monty_capabilities.rs` byte for byte, and the
-    Verus run reports 19 verified, 0 errors.
+- [x] (2026-11-18) M3: the capability projection and broker callback gate
+  were implemented. (2026-11-30) Replaced the marker mirror with one annotated
+  kernel source and completed the arbitrary-length ordered-selection proof.
+  `make verus` reports 4 tooling-smoke and 27 Monty obligations verified, with
+  zero errors. The production adapter now consumes the ordered selector.
   - `SelectedTools::resolve` pins tool identity, and `BrokerContext::mediate`
     re-checks membership, identity, approval, hooks and schema before dispatch.
   - Proptests cover exact intersection, non-widening and the seeded omitted-bit
@@ -404,14 +402,16 @@ dependency, or proof-design deviation requires renewed approval.
   `.github/workflows/test.yml`, `msrv` job. Impact: `crates/monty-helper`
   carries an empty `[workspace]` table and is excluded from the root workspace;
   `make test-monty-helper` builds and tests it explicitly.
-- Observation (M1, 2026-11-18): the shared Verus runner accepts
-  `VERUS_PROOF_FILE`; no production-linkage bridge exists yet. Evidence:
-  `Makefile` and `scripts/prover_cli.py`. Impact: production projection lives in
-  `crates/monty-capabilities`; the Verus file re-states the same executable
-  bodies between body markers, proves them against specifications, and a
-  deterministic test compares the marker-delimited bodies byte for byte after
-  removing proof-only annotations. This is the approved deterministic
-  refinement bridge, not a sampled mirror.
+- Observation (M1, 2026-11-18; superseded 2026-11-30): the first bridge
+  duplicated executable bodies between production and Verus, with marker-based
+  byte comparison. Reattempting the proof exposed that this bridge could not
+  accommodate loop invariants without changing its executable-body comparison.
+  The replacement is one annotated source file compiled through Verus's native
+  ghost-erasing macro in production and included directly by the Verus entry
+  point. Its source revision matches the verifier pin. Parser-backed bridge
+  tests enforce complete inclusion, constrained scaffolding, and no trust or
+  conditional escape. This removes the duplicate kernel; it does not prove
+  adapter construction or index-to-tool identity, which remain tested contracts.
 - Observation (M2, 2026-11-18): the repository standard `-Zthreads=8` lowers
   rustc's query-depth recursion limit enough that compiling Monty 1.6.0's
   generated `strum` `from_repr` constant fails with
@@ -442,7 +442,8 @@ dependency, or proof-design deviation requires renewed approval.
   `bitvector assertion not satisfied` even though the claim was true. Evidence:
   `make verus` on the first proof draft. Impact: hypotheses are stated bitwise
   in `requires` (with a comment noting the equivalence) and each implication is
-  asserted on one line; the file now verifies with 19 verified, 0 errors.
+  asserted on one line. This historical bitmask-only proof verified with 19
+  obligations; the 2026-11-30 proof extends it with ordered selection.
 - Observation (M5, 2026-11-18): Whitaker's suite is stricter than the first
   gate report suggested. Besides `bumpy_road_function`, `make lint` rejects
   modules over 400 lines (`schema.rs` reached 511), test modules without an
@@ -450,9 +451,11 @@ dependency, or proof-design deviation requires renewed approval.
   any crate not listed in `dylint.toml`. Evidence:
   `whitaker --all -p monty-protocol` and `-p monty-capabilities` before and
   after the fixes. Impact: `schema` was split into `schema.rs` plus
-  `schema/arguments.rs`, every new test module gained an inner doc comment, the
-  drift test compares with `match` and `let ... else`, and the new `exec_code`
-  integration-test crates join the sanctioned test-support exclusions.
+  `schema/arguments.rs`, and every new test module gained an inner doc comment.
+  The then-current marker test compared bodies with `match` and `let ... else`;
+  it was replaced on 2026-11-30 with parser-backed contracts for the shared
+  annotated source. The new `exec_code` integration-test crates join the
+  sanctioned test-support exclusions.
 - Observation (M5, 2026-11-19): the suite is staged from a mutable
   `whitaker-tip` cache, so its rule set can tighten under a branch. Clearing
   this branch's own findings exposed five further `bumpy_road_function` and
@@ -556,12 +559,15 @@ dependency, or proof-design deviation requires renewed approval.
   4096, feed and turn durations derived from the run deadline, and output
   bounded at 64 KiB are enforced. Rationale: honest limits rather than an
   unenforced claim. Date/Author: 2026-11-18, implementation.
-- Decision (M1): the production proof link is a deterministic body bridge.
-  `crates/monty-capabilities` exposes annotation-free kernel bodies marked by
-  `KERNEL-BODY` comments; `verus/monty_capabilities.rs` repeats those bodies
-  verbatim and proves them against spec functions. A test extracts the marked
-  bodies from both files and requires byte equality, so the verified body is
-  the shipped body. Date/Author: 2026-11-18, implementation.
+- Decision (M1, revised 2026-11-30): use one annotated kernel source for both
+  production and verification. Production compiles `src/kernel.rs` through the
+  Verus ghost-erasing macro pinned to the verifier source revision;
+  `verus/monty_capabilities.rs` includes the same file for proof. Syntax-aware
+  contract tests check both wrappers, reject trust/conditional escape paths,
+  and check the lockfile and verifier pin. The proof covers ordered selection
+  over arbitrary finite row sequences; the parent adapter still owns fact
+  construction and pinned-object mapping. Date/Author: 2026-11-30,
+  implementation.
 - Decision (M1): `exec_code` returns
   `{"result": <guest result member or null>, "state": <guest state object>}`.
   The guest must return an object; a missing `state` or a non-object `state` is
@@ -604,10 +610,11 @@ Delivered (2026-11-18): roadmap item 2.2.1.
   interpreter, the process-wide four-run permit pool, the per-run deadline, the
   address-space ceiling and the guest wrapper. It is built with its pinned
   nightly because its `.cargo/config.toml` supplies the recursion floor.
-- `crates/monty-capabilities` projects the caller's authority into the run and
-  carries a kernel body proved against `verus/monty_capabilities.rs`; the drift
-  test makes divergence a test failure, and the Verus run reports 19 verified,
-  0 errors.
+- `crates/monty-capabilities` projects caller facts through the verified
+  ordered kernel in `src/kernel.rs`. Production and Verus include the same
+  annotated file; parser-backed tests check the shared-source boundary and its
+  trust-escape rejection cases. The Verus run covers both bitmask and ordered
+  selection obligations.
 - `src/tools/monty/` provides the supervisor, the caller-pinned broker, the
   interactive approval refusal, hook re-validation after rewrite, redaction and
   the `exec_code` tool that only the chat adapter may issue a broker for.
@@ -800,41 +807,51 @@ Required semantic lemmas, treated as hypotheses about useful proof structure:
    while the parent remains able to service another run. This is an OS/process
    integration claim, verified by tests rather than Verus.
 
-The proof design pressures the API toward an ordered pure projection function
-returning selected entries (names and pinned object identities), followed by a
-separate runtime gate that checks every callback. Production must use this
-verified executable kernel, or M1 must establish a deterministic generated
-artefact/refinement bridge with a drift check. A handwritten proof mirror plus
-differential tests is insufficient. Do not assume input names are unique:
-validate uniqueness at the adapter boundary or make ordered duplicate semantics
-explicit in the kernel. If the production bridge is not credible, block design
-approval rather than claim the shipped code is formally proved.
+The implementation refines the proof boundary to an ordered pure selector over
+rows of `(available, requested, validated)` facts. It returns source indices;
+the parent adapter maps those indices back to the existing pinned entries after
+name sorting and validation. Thus proof order means canonical name order at the
+adapter boundary. Repeated row values are distinct occurrences in the kernel;
+the adapter separately rejects duplicate names. The parent owns row-fact
+construction and index-to-`Arc` mapping, which remain covered by property and
+integration tests rather than this proof.
+
+Production and the Verus entrypoint include one annotated source file.
+Production compiles it through `verus_builtin_macros::verus` pinned to the
+exact source revision in `tools/verus/VERSION`; Verus retains and checks ghost
+annotations. Parser-backed tests verify the complete include and constrained
+wrapper structure, rather than stripping selected lines or comparing a second
+executable body. Those tests bind the two build paths to one source but do not
+formally prove the macro implementation itself.
+
+The loop invariant is `output == selected_prefix(rows, i)` for the already
+processed prefix length `i`, with `0 <= i <= rows.len()` and a termination
+measure of the unprocessed row count. The append case is derived from a
+separate prefix-step lemma and the vector's post-push sequence view. Pointwise
+induction proves soundness, completeness, and strict ordering; quantified
+postconditions lift those facts over every selected position and eligible input
+position. The adapter's 64-entry limit remains separate from the
+arbitrary-length pure selection proof.
 
 ### Obligations and evidence
 
-- **`VFY-CAP-PROJECTION`: exact, non-widening capability selection for
-  arbitrary-length finite ordered entries.** Method: Verus on the same
-  executable kernel production uses, proposed at `verus/monty_capabilities.rs`,
-  plus `proptest` properties at `src/tools/monty/capabilities/tests.rs`. A
-  shared protocol crate owns the serializable request/response types, not
-  interpreter code. Command:
-  `make verus VERUS_PROOF_FILE=verus/monty_capabilities.rs` and
-  `cargo nextest run -p axinite --lib monty::capabilities::tests`. Evidence:
-  Verus establishes output exactness and subset properties for all admitted
-  inputs; the test checks production entries retain their pinned identity and
-  match a separately specified mathematical selection. Non-vacuity: exercise
-  empty sets, each singleton partition, duplicates, unknown names, reserved
-  recursive name, and generated non-empty cases; assert generators report
-  classification counts and include witnesses for each class. Seed a test-only
-  mutation that omits one input set and require the property test to reject it.
-  Also seed an always-empty-output mutation and require non-empty witnesses to
-  reject it. The proof must use a substantive loop invariant stating that the
-  ordered output after processing prefix `i` equals exactly the eligible
-  selected entries from the first `i` requested entries; derive exactness,
-  non-widening, and empty-denies-all from this invariant. No `assume`, `admit`,
-  external proof bodies, or conclusion-as-premise. Proof scope is the pure
-  projection only; it does not prove OS, registry, protocol, policy, or tool
-  behaviour.
+- **`VFY-CAP-PROJECTION`: exact ordered selection over arbitrary finite
+  inputs.** The verified kernel at `crates/monty-capabilities/src/kernel.rs`
+  receives one boolean row per candidate and returns the eligible source
+  indices in increasing order. Its loop invariant equates the output with the
+  specification for the processed prefix. Pointwise lemmas prove soundness,
+  completeness, and strict order, and the function postconditions quantify
+  those properties over all selected and eligible positions. The same annotated
+  source is included by production and by `verus/monty_capabilities.rs`;
+  production uses the official ghost-erasing macro pinned to the verifier
+  source revision. The adapter independently enforces its 64-entry limit, name
+  sort, all-or-error validation, and pinned-object mapping. Tests use an
+  independent set-intersection oracle, finite partition cases, repeated rows,
+  generated vectors including lengths above 64, and an identity check on the
+  adapter mapping. The proof does not establish how the adapter derives row
+  facts or maps indices to tool objects. It does not establish OS, registry,
+  protocol, policy, or process behaviour. No `assume`, `admit`, external proof
+  body, or conclusion-as-premise is permitted.
 - **`VFY-CALLBACK-GATE`: a callback outside `S` causes no tool invocation and
   every invocation rechecks set membership and pinned tool identity.** Method:
   `rstest`, BDD behaviour, and integration side-effect counter. Artefacts:
@@ -1293,8 +1310,9 @@ Quality criteria:
 - **Formal verification:** the Verus proof establishes capability projection
   exactness, subset/non-widening, and empty-denies-all over arbitrary finite
   inputs from the stated premises, with no admitted obligations. Production
-  uses the verified executable kernel, with a drift check for any generated
-  artefact. Property tests supplement this bridge; they do not prove it.
+  compiles the same annotated source through Verus's ghost-erasing macro.
+  Parser-backed bridge tests establish that both entrypoints include this
+  source. Property tests cover adapter refinement; they do not replace Verus.
   Process and caller integration remain outside proof scope.
 - **Lint/format/test:** `make check-fmt`, `make lint`, `make test` pass after
   each major milestone. `make audit` passes if dependency metadata changes.
@@ -1492,11 +1510,12 @@ real-process and caller-path tests remain mandatory.
 The final architecture, contracts, and operations review found no remaining
 material planning blockers after these revisions.
 
-The remaining M1 questions concern exact upstream release/API compatibility,
-resource-limit APIs, and the proof compilation bridge. They are explicit
-feasibility conditions, not permission to weaken the contract. No
-implementation has started. CodeGraph discovery returned no callable tools
-during planning; Wyvern used targeted reads and shared code through context pack
+M1 resolved upstream release/API compatibility and resource-limit APIs. The
+proof compilation bridge was strengthened on 2026-11-30 to use one annotated
+source file and the ghost-erasing macro from the verifier's pinned revision.
+The proof implementation is present in the worktree; final validation and PR
+babysitting remain. CodeGraph discovery returned no callable tools during
+planning; Wyvern used targeted reads and shared code through context pack
 `pk_trjpidzv`.
 
 ## Revision notes
@@ -1515,3 +1534,98 @@ Revision 2026-11-12: rebased onto the remote PR target and incorporated merged
 PR #492. Reuse shared Kani/Verus/Z3 pins, Make targets, runner contracts, and
 formal CI; retain the substantive Monty proof milestone and its production
 bridge. Updated build-toolchain context without authorizing implementation.
+
+Revision 2026-11-30: completed the arbitrary-length ordered-selection proof and
+wired the production adapter through the shared annotated kernel. Added the
+processed-prefix invariant, pointwise soundness/completeness/order lemmas, and
+quantified postconditions. Replaced duplicated marked bodies with the macro
+pinned to the Verus source revision and parser-backed entrypoint/scaffolding
+checks. `make verus` reports 4 tooling-smoke and 27 Monty obligations verified,
+zero errors. The proof excludes adapter row construction and pinned-object
+mapping; property and integration tests cover those refinements.
+
+The proof-only negative-control target is `make test-monty-proof-mutations`. It
+first verifies the unchanged shared source, then requires actual failed
+verification obligations for seven executable mutations: widened eligibility,
+omitted request membership, a wrong output index, a wrong loop bound,
+non-progress, always-empty selection, and an early return. Tool installation or
+parsing failures are not accepted as mutation kills. Formal CI runs this
+separate target; ordinary Cargo gates keep the prover-dependent test ignored.
+
+Verification discovery (2026-11-30): the initial mutation driver inherited
+Make's exported `VERUS_FLAGS` and therefore ran the unchanged proof list. Its
+first negative control detected the mistake. The driver now explicitly selects
+each scratch file through both proof settings and exercises paths containing
+spaces and an apostrophe. Only actual failed verification obligations count as
+successful negative controls.
+
+Focused acceptance (2026-11-30): the capability crate's unit, bridge, and
+property tests pass, as do all seven verifier negative controls. A separate
+Rust 1.95 all-target check passes with the CI-compatible stable flags. A
+read-only review found no remaining proof or bridge blocker within the stated
+scope. Full repository gates are still in progress; these focused results do
+not substitute for them.
+
+Gate-driven refinement (2026-11-30): Whitaker requires a named predicate for
+three-part conditions. The loop now calls `row_is_eligible`, whose executable
+body is proved equivalent to the existing eligibility specification. The shared
+kernel verifies 27 obligations with zero errors; the mutation controls still
+change the loop's executable decision independently of the specification.
+
+Repository acceptance (2026-11-30): `make check-fmt`, `make lint` (all Clippy
+configurations and both Whitaker suites), and `make test` pass. Workspace
+Nextest reports 4,681 passed and 13 skipped; standalone GitHub and transport
+suites also pass. `make audit` fails on newly published
+[RUSTSEC-2026-0620](https://rustsec.org/advisories/RUSTSEC-2026-0620), affecting
+`curve25519-dalek 4.1.3` in the unchanged `fuzz/Cargo.lock`. The same version
+is present in the starting commit `b1b61829`. The advisory recommends
+`>=5.1.0`; no exemption or unrelated cryptography migration is included in this
+proof change. This failed dependency gate blocks committing the proof handoff
+until separately resolved. Logs are under `/tmp/monty-proof-completion/`,
+notably `lint-final.out`, `test-final.out`, and `audit-final.out`.
+
+Additional acceptance (2026-11-30): all 2,143 workflow-contract tests pass (11
+skipped), the five Monty behavioural tests pass, and all 22 real-process
+helper, limits, and supervisor-protocol tests pass. The initial two workflow
+failures came from the newly appended audit paragraph needing formatting; after
+formatting, the focused cases and full suite pass. The proof handoff is ready
+for the implementing agent, with the unrelated audit failure above left
+explicitly unresolved and PR babysitting left to that agent.
+
+Security prerequisite (2026-12-03): the user authorized a separate lower PR
+targeting `main` to resolve the audit blocker. [PR #832][security-pr] contains
+`3021df8c`, upgrading `ed25519-dalek` to 3.0.0 with `alloc` and resolving
+`curve25519-dalek` 5.1.0 in both root and fuzz lockfiles. It adds an
+independent Discord signature fixture and developer guidance. Formatting, full
+lint, 4,553 workspace tests (12 skipped), standalone GitHub and transport
+tests, the locked fuzz build, spelling, Markdown and diagram checks all passed.
+The refreshed audit passed against 1,596 advisories on 2026-12-03.
+
+The 27 Monty commits were replayed from the exclusive boundary `a3d837b7` onto
+that security commit without conflicts. `git range-diff` reports every patch
+unchanged; the rebased historical head is `6626d0b3`. The saved proof changes
+restored cleanly, with their original file contents and untracked file hashes
+preserved, and both patched lockfiles and security documentation retained. The
+combined candidate passed revalidation as recorded below. PR babysitting
+remains assigned to the implementing agent.
+
+[security-pr]: https://github.com/leynos/axinite/pull/832
+
+Combined acceptance (2026-12-03): `make check-fmt`, `make typecheck` (all four
+configurations), `make lint`, and `make test` passed. The workspace reports
+4,684 passed and 13 skipped, with standalone GitHub and transport tests also
+passing. Verus verified 4 tooling-smoke and 27 Monty obligations with zero
+errors, and all seven executable mutation controls were rejected. The helper
+suite passed 32 tests, the behavioural suite passed five, and the real-process
+suite passed 22. Workflow contracts passed 2,143 tests with 11 skipped.
+`make audit` passed against 1,596 advisories, resolving the earlier blocker;
+spelling, Markdown, diagrams and whitespace checks passed too. Logs are under
+`/tmp/axinite-upper-security-restack-20261203/`.
+
+The Rust gates reused the completed lower worktree's Cargo target directory
+through `CARGO_TARGET_DIR`. The real-process target received the corresponding
+`MONTY_HELPER_BIN` override. Toolchain settings and compiler admission remained
+unchanged. The acceptance record is the only subsequent edit and receives a
+final documentation-only gate pass before the proof commit and stack
+publication. Hosted PR review and babysitting remain the implementing agent's
+next stage.

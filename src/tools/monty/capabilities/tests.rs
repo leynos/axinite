@@ -88,6 +88,26 @@ fn table_is_sorted_and_admits_every_entry() {
 }
 
 #[test]
+fn ordered_projection_retains_the_pinned_tool_objects() {
+    let zeta = entry("zeta", object_schema());
+    let alpha = entry("alpha", object_schema());
+    let expected = [alpha.tool().clone(), zeta.tool().clone()];
+    let table = SelectedTools::from_entries(vec![zeta, alpha]).expect("valid table");
+    for (selected, pinned) in table.entries().iter().zip(&expected) {
+        assert!(Arc::ptr_eq(selected.tool(), pinned));
+    }
+    assert_eq!(table.entries().len(), expected.len());
+    let definitions = table.definitions();
+    assert_eq!(
+        definitions
+            .iter()
+            .map(|d| d.name.as_str())
+            .collect::<Vec<_>>(),
+        ["alpha", "zeta"]
+    );
+}
+
+#[test]
 fn duplicate_names_are_refused() {
     let error = SelectedTools::from_entries(vec![
         entry("alpha", object_schema()),

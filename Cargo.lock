@@ -1861,6 +1861,12 @@ checksum = "3d52eff69cd5e647efe296129160853a42795992097e8af39800e1060caeea9b"
 
 [[package]]
 name = "convert_case"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6245d59a3e82a7fc217c5828a6692dbc6dfb63a0c8c90495621f7b9d79704a0e"
+
+[[package]]
+name = "convert_case"
 version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "633458d4ef8c78b72454de2d54fd6ab2e60f9e02be22f3c6104cdc8a4e0fceb9"
@@ -4969,7 +4975,16 @@ dependencies = [
 name = "monty-capabilities"
 version = "0.1.0"
 dependencies = [
+ "googletest",
  "pretty_assertions",
+ "proc-macro2",
+ "proptest",
+ "quote",
+ "rstest 0.26.1",
+ "syn 2.0.117",
+ "tempfile",
+ "toml 1.1.2+spec-1.1.0",
+ "verus_builtin_macros",
 ]
 
 [[package]]
@@ -9363,6 +9378,39 @@ name = "version_check"
 version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
+
+[[package]]
+name = "verus_builtin_macros"
+version = "0.0.0-2026-09-20-0158"
+source = "git+https://github.com/verus-lang/verus?rev=426d8b01e7ffb910a36c15e1f870ff985bb61eef#426d8b01e7ffb910a36c15e1f870ff985bb61eef"
+dependencies = [
+ "convert_case 0.4.0",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.117",
+ "synstructure",
+ "verus_prettyplease",
+ "verus_syn",
+]
+
+[[package]]
+name = "verus_prettyplease"
+version = "0.0.0-2026-09-06-0133"
+source = "git+https://github.com/verus-lang/verus?rev=426d8b01e7ffb910a36c15e1f870ff985bb61eef#426d8b01e7ffb910a36c15e1f870ff985bb61eef"
+dependencies = [
+ "proc-macro2",
+ "verus_syn",
+]
+
+[[package]]
+name = "verus_syn"
+version = "0.0.0-2026-09-06-0133"
+source = "git+https://github.com/verus-lang/verus?rev=426d8b01e7ffb910a36c15e1f870ff985bb61eef#426d8b01e7ffb910a36c15e1f870ff985bb61eef"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "unicode-ident",
+]
 
 [[package]]
 name = "vsimd"
