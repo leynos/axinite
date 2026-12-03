@@ -18,3 +18,4 @@ unsafe_code = "forbid"
 
 [dev-dependencies]
 pretty_assertions = "1"
+proptest = "1.6.0"

@@ -145,10 +145,31 @@ fn read_exact_or_truncated<R: Read>(reader: &mut R, buffer: &mut [u8]) -> Result
 
 #[cfg(test)]
 mod tests {
-    //! Unit tests for the length-framed codec.
+    //! Unit and property tests for the length-framed codec.
+
+    use std::io::Read;
+
+    use proptest::prelude::*;
 
     use super::*;
     use pretty_assertions::assert_eq;
+
+    /// A JSON value generator covering every primitive and compound shape.
+    fn arbitrary_json() -> impl Strategy<Value = serde_json::Value> {
+        let leaf = prop_oneof![
+            Just(serde_json::Value::Null),
+            any::<bool>().prop_map(serde_json::Value::Bool),
+            any::<i64>().prop_map(|number| serde_json::Value::Number(number.into())),
+            "[a-zA-Z0-9 _-]{0,32}".prop_map(serde_json::Value::String),
+        ];
+        leaf.prop_recursive(4, 64, 8, |inner| {
+            prop_oneof![
+                proptest::collection::vec(inner.clone(), 0..8).prop_map(serde_json::Value::Array),
+                proptest::collection::btree_map("[a-zA-Z0-9_-]{1,16}", inner, 0..8)
+                    .prop_map(|entries| serde_json::Value::Object(entries.into_iter().collect())),
+            ]
+        })
+    }
 
     #[test]
     fn round_trip_frame() {
@@ -197,5 +218,82 @@ mod tests {
         bytes.extend_from_slice(&[0xff, 0xfe]);
         let error = read_frame(&mut bytes.as_slice()).expect_err("utf8");
         assert!(matches!(error, FrameError::InvalidUtf8));
+    }
+
+    /// The boundary control: a reader that ignores the ceiling accepts the
+    /// frame `read_frame` refuses, so the oversized properties test the check
+    /// rather than the buffer allocation.
+    fn read_without_the_ceiling(bytes: &[u8]) -> Option<Vec<u8>> {
+        let mut reader = bytes;
+        let mut prefix = [0_u8; LENGTH_PREFIX_BYTES];
+        reader.read_exact(&mut prefix).ok()?;
+        let length = u32::from_be_bytes(prefix) as usize;
+        if length == 0 {
+            return None;
+        }
+        let mut payload = vec![0_u8; length];
+        reader.read_exact(&mut payload).ok()?;
+        Some(payload)
+    }
+
+    #[test]
+    fn the_oversized_boundary_is_a_real_check() {
+        let mut bytes = Vec::from(u32::try_from(MAX_FRAME_BYTES + 1).unwrap().to_be_bytes());
+        bytes.extend(std::iter::repeat_n(b' ', MAX_FRAME_BYTES + 1));
+
+        assert!(
+            read_without_the_ceiling(&bytes).is_some(),
+            "the unchecked reader must accept what the real one refuses"
+        );
+        assert!(matches!(
+            read_frame(&mut bytes.as_slice()),
+            Err(FrameError::Oversized { .. })
+        ));
+    }
+
+    proptest! {
+        /// Every JSON value that encodes inside the ceiling round-trips.
+        #[test]
+        fn any_bounded_json_value_round_trips(value in arbitrary_json()) {
+            let Ok(framed) = encode_frame(&value) else {
+                // Values above the ceiling are refused at encode time; that is
+                // the `OutputTooLarge` case, not a round-trip failure.
+                return Ok(());
+            };
+            let payload = read_frame(&mut framed.as_slice()).expect("a frame we wrote reads back");
+            let decoded: serde_json::Value =
+                decode_frame(&payload).expect("a frame we wrote decodes");
+            prop_assert_eq!(decoded, value);
+        }
+
+        /// Arbitrary bytes either fail with a typed error or yield bounded,
+        /// valid UTF-8 JSON. Nothing else may come out of the reader.
+        #[test]
+        fn arbitrary_bytes_are_typed_or_bounded_json(
+            bytes in proptest::collection::vec(any::<u8>(), 0..512),
+        ) {
+            if let Ok(payload) = read_frame(&mut bytes.as_slice()) {
+                let text = std::str::from_utf8(&payload).expect("accepted payloads are UTF-8");
+                serde_json::from_str::<serde_json::Value>(text)
+                    .expect("accepted payloads are JSON");
+                prop_assert!(payload.len() <= MAX_FRAME_BYTES);
+            }
+        }
+
+        /// Any announced length above the ceiling is refused before its
+        /// payload is looked at, whatever follows the prefix.
+        #[test]
+        fn any_length_above_the_ceiling_is_refused(
+            length in (MAX_FRAME_BYTES + 1)..=(u32::MAX as usize),
+            tail in proptest::collection::vec(any::<u8>(), 0..8),
+        ) {
+            let mut bytes = Vec::from(u32::try_from(length).unwrap().to_be_bytes());
+            bytes.extend_from_slice(&tail);
+            let refused = matches!(
+                read_frame(&mut bytes.as_slice()),
+                Err(FrameError::Oversized { length: announced, .. }) if announced == length
+            );
+            prop_assert!(refused);
+        }
     }
 }
