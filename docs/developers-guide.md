@@ -1785,6 +1785,25 @@ routes in Table 2 and the contracts in
 prints the exact `rustc` command, and `readelf -p .comment` on a binary names
 the linker that produced it (`mold 2.41.0` on a development build).
 
+### Ed25519 dependency security
+
+Discord webhook verification uses `ed25519-dalek 3.0` with its `alloc` feature;
+version 3 removed the earlier `std` feature. The root and fuzz lockfiles resolve
+`curve25519-dalek 5.1.0`, which fixes
+[RUSTSEC-2026-0620](https://rustsec.org/advisories/RUSTSEC-2026-0620). The
+earlier 4.1.3 release could select its affected AVX-512 backend at runtime when
+built with nightly, so the development toolchain makes this upgrade relevant
+even without explicit backend flags. See the
+[upstream analysis](https://github.com/dalek-cryptography/curve25519-dalek/issues/934).
+
+Keep both lockfiles on a patched release when updating this dependency; the
+fuzz package has an independent workspace and lockfile. Run `make audit` as
+well as the ordinary gates. The Discord signature tests include a fixed
+OpenSSL-generated signature, plus altered body and fresh-timestamp cases, so
+interoperability is checked independently of Dalek's signer. These application
+tests complement the upstream arithmetic fix; they do not claim exhaustive
+coverage of every CPU backend.
+
 ## 9. Repository bootstrap
 
 From the repository root:
