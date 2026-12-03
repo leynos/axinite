@@ -188,8 +188,9 @@ async fn preflight_deferred_tools_applies_hook_parameter_rewrites(
         arguments: serde_json::json!({ "value": "original" }),
     }];
 
-    let (preflight, runnable, approval_needed) =
-        agent.preflight_deferred_tools(&scope, &deferred).await;
+    let (preflight, runnable, approval_needed) = agent
+        .preflight_deferred_tools(&scope, &deferred, &["deferred_tool".to_string()])
+        .await;
 
     assert!(
         approval_needed.is_none(),
@@ -227,8 +228,9 @@ async fn preflight_deferred_tools_blocks_hook_rejections(approval_message: Incom
         arguments: serde_json::json!({ "value": "original" }),
     }];
 
-    let (preflight, runnable, approval_needed) =
-        agent.preflight_deferred_tools(&scope, &deferred).await;
+    let (preflight, runnable, approval_needed) = agent
+        .preflight_deferred_tools(&scope, &deferred, &["deferred_tool".to_string()])
+        .await;
 
     assert!(
         runnable.is_empty(),
@@ -254,6 +256,47 @@ async fn preflight_deferred_tools_blocks_hook_rejections(approval_message: Incom
         ),
         DeferredPreflightOutcome::Runnable => {
             panic!("expected rejected preflight outcome for hook-blocked tool")
+        }
+    }
+}
+
+/// A deferred call outside the advertised ceiling must not run.
+///
+/// `deferred_tool` is registered and needs no approval, so only the
+/// supplied snapshot can refuse it. Riding behind an earlier approval must
+/// not widen what the caller was offered.
+#[rstest]
+#[tokio::test]
+async fn preflight_deferred_tools_refuses_a_name_outside_the_ceiling(
+    approval_message: IncomingMessage,
+) {
+    let agent = make_test_agent(Arc::new(MutateDeferredHook)).await;
+    let scope = make_scope(&approval_message);
+    let deferred = vec![crate::llm::ToolCall {
+        id: "call-1".to_string(),
+        name: "deferred_tool".to_string(),
+        arguments: serde_json::json!({ "value": "original" }),
+    }];
+
+    let (preflight, runnable, approval_needed) =
+        agent.preflight_deferred_tools(&scope, &deferred, &[]).await;
+
+    assert!(
+        runnable.is_empty(),
+        "an unadvertised deferred call must not become runnable"
+    );
+    assert!(
+        approval_needed.is_none(),
+        "an unadvertised call is refused, not escalated for approval"
+    );
+    let (_, outcome) = preflight.first().expect("the refusal should be recorded");
+    match outcome {
+        DeferredPreflightOutcome::Rejected(message) => assert!(
+            message.contains("was not advertised"),
+            "expected an advertisement refusal, got {message:?}"
+        ),
+        DeferredPreflightOutcome::Runnable => {
+            panic!("expected the unadvertised call to be rejected")
         }
     }
 }

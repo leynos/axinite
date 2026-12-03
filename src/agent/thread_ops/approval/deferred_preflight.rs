@@ -35,6 +35,11 @@ enum DeferredPreflight {
 struct DeferredToolCallCtx<'a> {
     agent: &'a Agent,
     auto_approved: &'a std::collections::HashSet<String>,
+    /// The names the loop advertised when the approval was requested. A
+    /// deferred call is admitted from this snapshot, never from the live
+    /// registry, so a tool registered or un-attenuated after advertisement
+    /// cannot run by riding behind an approval.
+    permitted: &'a [String],
     message: &'a IncomingMessage,
     idx: usize,
 }
@@ -121,6 +126,15 @@ async fn classify_deferred_tool_call(
     original_tc: &crate::llm::ToolCall,
 ) -> DeferredPreflight {
     let mut tc = original_tc.clone();
+    // Admission comes first: a name the caller was never offered is refused
+    // before a hook or the registry can act on it.
+    if !ctx.permitted.iter().any(|name| name == &tc.name) {
+        let msg = format!(
+            "Tool '{}' was not advertised to the model in this turn",
+            tc.name
+        );
+        return DeferredPreflight::Rejected { tc, msg };
+    }
     let tool_opt = ctx.agent.tools().get(&tc.name).await;
     let sensitive = tool_opt
         .as_ref()
@@ -155,6 +169,7 @@ impl Agent {
         &self,
         scope: &TurnScope,
         deferred: &[crate::llm::ToolCall],
+        permitted: &[String],
     ) -> (
         Vec<(crate::llm::ToolCall, DeferredPreflightOutcome)>,
         Vec<crate::llm::ToolCall>,
@@ -179,6 +194,7 @@ impl Agent {
             let classify_ctx = DeferredToolCallCtx {
                 agent: self,
                 auto_approved: &auto_approved,
+                permitted,
                 message: &message,
                 idx,
             };

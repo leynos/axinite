@@ -264,7 +264,11 @@ impl Agent {
     ) -> Result<(Vec<ChatMessage>, Option<SubmissionResult>), Error> {
         // Preflight deferred tools
         let (preflight, runnable, approval_needed) = self
-            .preflight_deferred_tools(flow.scope, &flow.deferred_tool_calls)
+            .preflight_deferred_tools(
+                flow.scope,
+                &flow.deferred_tool_calls,
+                &flow.pending.permitted_tools,
+            )
             .await;
 
         // Execute runnable deferred tools
