@@ -68,7 +68,7 @@ async fn check_monty_with_program(program: HelperProgram) -> CheckResult {
     }
 }
 
-/// A broker that authorises nothing, for a run that makes no callbacks.
+/// A broker that authorizes nothing, for a run that makes no callbacks.
 async fn empty_broker()
 -> Result<Arc<BrokerContext>, crate::tools::monty::capabilities::SelectionError> {
     let services = BrokerServices {

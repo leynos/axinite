@@ -7,7 +7,7 @@ impl ToolRegistry {
     ///
     /// Both halves come from one locked read, so a definition and its
     /// implementation cannot be separated by a replacement under the same
-    /// name. Callers that authorise by identity must use this rather than a
+    /// name. Callers that authorize by identity must use this rather than a
     /// definitions call followed by per-name lookups.
     pub async fn tool_definitions_with_impls(&self) -> Vec<(ToolDefinition, Arc<dyn Tool>)> {
         let tools = self.tools.read().await;

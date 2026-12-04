@@ -47,7 +47,7 @@ async fn build_pending_approval(
         session.auto_approved_tools.iter().cloned().collect()
     };
     let request_id = Uuid::new_v4();
-    // The serialisable pending carries names; the implementations it was
+    // The serializable pending carries names; the implementations it was
     // advertised with stay in this process for the continuation to verify.
     crate::agent::thread_ops::approval::remember_advertised(request_id, advertised.clone());
     PendingApproval {

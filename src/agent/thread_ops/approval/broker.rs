@@ -23,7 +23,7 @@ type Advertised = HashMap<String, Arc<dyn Tool>>;
 
 /// Implementations advertised when each pending approval was requested.
 ///
-/// A `PendingApproval` is serialisable, so it can carry names but not tool
+/// A `PendingApproval` is serializable, so it can carry names but not tool
 /// objects. The identities live here for the life of the process. A session
 /// resumed in a new process has no entry, and its `exec_code` continuation is
 /// refused rather than run against whatever the registry now holds.
@@ -60,7 +60,7 @@ pub(crate) fn forget_advertised(request_id: Uuid) {
 
 /// The snapshot recorded for a request, if this process still holds it.
 ///
-/// A pending approval authorises several calls (the primary `exec_code` and
+/// A pending approval authorizes several calls (the primary `exec_code` and
 /// any deferred ones), so the snapshot is cloned rather than taken.
 fn advertised_for(request_id: Uuid) -> Option<Advertised> {
     advertised_store()
