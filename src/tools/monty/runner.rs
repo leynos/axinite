@@ -19,7 +19,7 @@ use self::process::{
     ChildGuard, Pipes, drain_stderr, read_message, spawn, write_encoded, write_message,
 };
 use crate::context::JobContext;
-use crate::tools::monty::broker::{BrokerContext, BrokerDenial};
+use crate::tools::monty::broker::{BrokerContext, BrokerDenial, CallRequest};
 
 mod bounds;
 mod converse;
@@ -296,8 +296,10 @@ impl<W: AsyncWrite + Unpin, R: AsyncRead + Unpin> Session<'_, W, R> {
         let mediated = self
             .broker
             .mediate_until(
-                &call.name,
-                &call.arguments,
+                CallRequest {
+                    name: &call.name,
+                    arguments: &call.arguments,
+                },
                 self.job_ctx,
                 Some(self.deadline),
             )

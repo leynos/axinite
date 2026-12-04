@@ -66,20 +66,26 @@ fn defines_entrypoint(code: &str, entrypoint: &str) -> bool {
             }
             continue;
         }
-        if !line.starts_with(char::is_whitespace)
-            && !line.trim_start().starts_with('#')
-            && line.starts_with(&declaration)
-        {
+        if is_top_level_declaration(line, &declaration) {
             return true;
         }
-        for quote in ["\"\"\"", "'''"] {
-            if delimiter_count(line, quote) % 2 == 1 {
-                open_quote = Some(quote);
-                break;
-            }
-        }
+        open_quote = opened_quote(line);
     }
     false
+}
+
+/// Whether `line` begins the entrypoint declaration at column zero.
+fn is_top_level_declaration(line: &str, declaration: &str) -> bool {
+    !line.starts_with(char::is_whitespace)
+        && !line.trim_start().starts_with('#')
+        && line.starts_with(declaration)
+}
+
+/// The triple-quote that `line` leaves open, if any.
+fn opened_quote(line: &str) -> Option<&'static str> {
+    ["\"\"\"", "'''"]
+        .into_iter()
+        .find(|quote| delimiter_count(line, quote) % 2 == 1)
 }
 
 /// Count non-overlapping occurrences of `delimiter` in `line`.

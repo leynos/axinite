@@ -149,6 +149,15 @@ impl std::fmt::Display for BrokerDenial {
     }
 }
 
+/// One callback the broker is asked to mediate.
+#[derive(Debug, Clone, Copy)]
+pub struct CallRequest<'a> {
+    /// The tool the guest asked for.
+    pub name: &'a str,
+    /// The arguments the guest sent.
+    pub arguments: &'a Value,
+}
+
 /// The authority carried by a caller into one `exec_code` invocation.
 pub struct BrokerContext {
     table: SelectedTools,
@@ -231,7 +240,8 @@ impl BrokerContext {
         arguments: &Value,
         job_ctx: &JobContext,
     ) -> Result<Value, BrokerDenial> {
-        self.mediate_until(name, arguments, job_ctx, None).await
+        self.mediate_until(CallRequest { name, arguments }, job_ctx, None)
+            .await
     }
 
     /// Answers one callback, refusing to dispatch once `deadline` has passed.
@@ -248,11 +258,11 @@ impl BrokerContext {
     /// elapsed. No refusal dispatches a tool.
     pub async fn mediate_until(
         &self,
-        name: &str,
-        arguments: &Value,
+        request: CallRequest<'_>,
         job_ctx: &JobContext,
         deadline: Option<tokio::time::Instant>,
     ) -> Result<Value, BrokerDenial> {
+        let CallRequest { name, arguments } = request;
         if name == "exec_code" {
             return Err(BrokerDenial::new(
                 DenialCode::RecursionDenied,

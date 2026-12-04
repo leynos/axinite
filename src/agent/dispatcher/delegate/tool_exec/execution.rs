@@ -330,10 +330,12 @@ pub(super) async fn execute_one_tool(
         .await;
     send_tool_completed(
         delegate,
-        &tc.name,
-        &result,
-        &tc.arguments,
-        &sensitive_refs(&sensitive),
+        ToolCompletion {
+            name: &tc.name,
+            result: &result,
+            arguments: &tc.arguments,
+            sensitive: &sensitive_refs(&sensitive),
+        },
     )
     .await;
     result
@@ -360,22 +362,30 @@ async fn send_tool_started(delegate: &ChatDelegate<'_>, tool_name: &str) {
 /// it was given — for `exec_code`, that is guest-controlled exception text
 /// built from `params`, which may be sensitive — and a status update is a
 /// display sink, not a place for a raw value to surface.
-async fn send_tool_completed(
-    delegate: &ChatDelegate<'_>,
-    tool_name: &str,
-    result: &Result<String, Error>,
-    arguments: &serde_json::Value,
-    sensitive: &[&str],
-) {
+/// The payload of one completion status update.
+struct ToolCompletion<'a> {
+    name: &'a str,
+    result: &'a Result<String, Error>,
+    arguments: &'a serde_json::Value,
+    sensitive: &'a [&'a str],
+}
+
+async fn send_tool_completed(delegate: &ChatDelegate<'_>, completion: ToolCompletion<'_>) {
+    let ToolCompletion {
+        name,
+        result,
+        arguments,
+        sensitive,
+    } = completion;
     let sanitized =
-        crate::tools::execute::sanitized_status_result(delegate.agent.safety(), tool_name, result);
+        crate::tools::execute::sanitized_status_result(delegate.agent.safety(), name, result);
     let _ = delegate
         .agent
         .channels
         .send_status(
             &delegate.message.channel,
             StatusUpdate::tool_completed_with_sensitive(
-                tool_name.to_string(),
+                name.to_string(),
                 &sanitized,
                 arguments,
                 sensitive,
