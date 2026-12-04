@@ -87,17 +87,7 @@ async fn resolve_directory_install(
         Some(name) => name,
         None => extract_crate_name(&cargo_toml).await?,
     };
-    let profile = if release { "release" } else { "debug" };
-    let wasm_path = if skip_build {
-        find_existing_wasm_artefact(path, &tool_name, profile).await?
-    } else {
-        let source_dir = path.to_path_buf();
-        tokio::task::spawn_blocking(move || {
-            crate::registry::artifacts::build_wasm_component_sync(&source_dir, release)
-        })
-        .await
-        .map_err(|e| anyhow::anyhow!("tool build task failed: {e}"))??
-    };
+    let wasm_path = build_or_find_wasm(path, &tool_name, release, skip_build).await?;
     let caps_path = match capabilities {
         Some(path) => Some(path),
         None => {
@@ -110,6 +100,25 @@ async fn resolve_directory_install(
     };
 
     Ok((wasm_path, tool_name, caps_path))
+}
+
+/// Locate the existing WASM artefact, or build the tool, for a source directory.
+async fn build_or_find_wasm(
+    path: &Path,
+    tool_name: &str,
+    release: bool,
+    skip_build: bool,
+) -> anyhow::Result<PathBuf> {
+    if skip_build {
+        let profile = if release { "release" } else { "debug" };
+        return find_existing_wasm_artefact(path, tool_name, profile).await;
+    }
+    let source_dir = path.to_path_buf();
+    tokio::task::spawn_blocking(move || {
+        crate::registry::artifacts::build_wasm_component_sync(&source_dir, release)
+    })
+    .await
+    .map_err(|e| anyhow::anyhow!("tool build task failed: {e}"))?
 }
 
 async fn resolve_wasm_install(
@@ -135,6 +144,23 @@ async fn resolve_wasm_install(
     Ok((path.to_path_buf(), tool_name, caps_path))
 }
 
+/// Classify `path` and resolve its WASM file, tool name and capabilities file.
+async fn resolve_install_source(
+    path: &Path,
+    name: Option<String>,
+    capabilities: Option<PathBuf>,
+    release: bool,
+    skip_build: bool,
+) -> anyhow::Result<(PathBuf, String, Option<PathBuf>)> {
+    let metadata = ambient_fs::Metadata::from_std(fs::metadata(path).await?);
+    match classify_install_source(path, &metadata)? {
+        InstallSourceKind::SourceDirectory => {
+            resolve_directory_install(path, name, capabilities, release, skip_build).await
+        }
+        InstallSourceKind::WasmFile => resolve_wasm_install(path, name, capabilities).await,
+    }
+}
+
 /// Install a WASM tool.
 pub(super) async fn install_tool(
     path: PathBuf,
@@ -147,53 +173,79 @@ pub(super) async fn install_tool(
 ) -> anyhow::Result<()> {
     let target_dir = target.unwrap_or_else(default_tools_dir);
 
-    let metadata = ambient_fs::Metadata::from_std(fs::metadata(&path).await?);
-    let source_kind = classify_install_source(&path, &metadata)?;
-
-    let (wasm_path, tool_name, caps_path) = match source_kind {
-        InstallSourceKind::SourceDirectory => {
-            resolve_directory_install(&path, name, capabilities, release, skip_build).await?
-        }
-        InstallSourceKind::WasmFile => resolve_wasm_install(&path, name, capabilities).await?,
-    };
+    let (wasm_path, tool_name, caps_path) =
+        resolve_install_source(&path, name, capabilities, release, skip_build).await?;
 
     fs::create_dir_all(&target_dir).await?;
 
     let target_wasm = target_dir.join(format!("{}.wasm", tool_name));
     let target_caps = target_dir.join(format!("{}.capabilities.json", tool_name));
 
-    if fs::try_exists(&target_wasm).await? && !force {
+    refuse_unforced_overwrite(&tool_name, &target_wasm, force).await?;
+    validate_capabilities_file(caps_path.as_deref()).await?;
+
+    println!("Installing {} to {}", tool_name, target_wasm.display());
+    fs::copy(&wasm_path, &target_wasm).await?;
+    install_capabilities(caps_path, &target_caps).await?;
+
+    print_install_summary(&tool_name, &target_wasm, &target_caps).await
+}
+
+/// Fail when the target WASM exists and `--force` was not given.
+async fn refuse_unforced_overwrite(
+    tool_name: &str,
+    target_wasm: &Path,
+    force: bool,
+) -> anyhow::Result<()> {
+    if fs::try_exists(target_wasm).await? && !force {
         anyhow::bail!(
             "Tool '{}' already exists at {}. Use --force to overwrite.",
             tool_name,
             target_wasm.display()
         );
     }
+    Ok(())
+}
 
-    if let Some(ref caps) = caps_path {
-        let content = fs::read_to_string(caps).await?;
-        CapabilitiesFile::from_json(&content)
-            .map_err(|e| anyhow::anyhow!("Invalid capabilities file {}: {}", caps.display(), e))?;
-    }
+/// Parse the capabilities file, when there is one, so a bad file stops the install.
+async fn validate_capabilities_file(caps_path: Option<&Path>) -> anyhow::Result<()> {
+    let Some(caps) = caps_path else {
+        return Ok(());
+    };
+    let content = fs::read_to_string(caps).await?;
+    CapabilitiesFile::from_json(&content)
+        .map_err(|e| anyhow::anyhow!("Invalid capabilities file {}: {}", caps.display(), e))?;
+    Ok(())
+}
 
-    println!("Installing {} to {}", tool_name, target_wasm.display());
-    fs::copy(&wasm_path, &target_wasm).await?;
-
+/// Copy the capabilities file into place, or remove a stale one and warn.
+async fn install_capabilities(
+    caps_path: Option<PathBuf>,
+    target_caps: &Path,
+) -> anyhow::Result<()> {
     if let Some(caps) = caps_path {
         println!("  Copying capabilities from {}", caps.display());
-        fs::copy(&caps, &target_caps).await?;
-    } else {
-        if fs::try_exists(&target_caps).await? {
-            println!(
-                "  Removing stale capabilities from {}",
-                target_caps.display()
-            );
-            fs::remove_file(&target_caps).await?;
-        }
-        println!("  Warning: No capabilities file found. Tool will have no permissions.");
+        fs::copy(&caps, target_caps).await?;
+        return Ok(());
     }
+    if fs::try_exists(target_caps).await? {
+        println!(
+            "  Removing stale capabilities from {}",
+            target_caps.display()
+        );
+        fs::remove_file(target_caps).await?;
+    }
+    println!("  Warning: No capabilities file found. Tool will have no permissions.");
+    Ok(())
+}
 
-    let wasm_bytes = fs::read(&target_wasm).await?;
+/// Print the name, paths, size and hash of the installed tool.
+async fn print_install_summary(
+    tool_name: &str,
+    target_wasm: &Path,
+    target_caps: &Path,
+) -> anyhow::Result<()> {
+    let wasm_bytes = fs::read(target_wasm).await?;
     let hash = compute_binary_hash(&wasm_bytes);
     let hash_hex: String = hash.iter().map(|b| format!("{:02x}", b)).collect();
 
@@ -203,7 +255,7 @@ pub(super) async fn install_tool(
     println!("  Size: {} bytes", wasm_bytes.len());
     println!("  Hash: {}", &hash_hex[..16]);
 
-    if fs::try_exists(&target_caps).await? {
+    if fs::try_exists(target_caps).await? {
         println!("  Caps: {}", target_caps.display());
     }
 

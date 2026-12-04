@@ -8,7 +8,7 @@ use std::sync::Arc;
 use tokio::task::JoinSet;
 
 use crate::agent::dispatcher::delegate::ChatDelegate;
-use crate::channels::StatusUpdate;
+use crate::channels::{ChannelManager, StatusUpdate};
 use crate::context::JobContext;
 use crate::error::Error;
 use crate::safety::SafetyLayer;
@@ -18,9 +18,10 @@ use crate::tools::monty::broker::{BrokerContext, BrokerServices, CallerPolicy};
 use super::postflight::check_auth_required;
 
 mod parallel;
+
 mod status;
 
-use parallel::{ParallelCall, run_parallel_call, sensitive_params_of, sensitive_refs};
+use parallel::{sensitive_params_of, sensitive_refs};
 use status::{ToolCompletion, send_tool_completed, send_tool_started};
 
 /// The implementations advertised to the model this iteration, by name.
@@ -180,6 +181,83 @@ pub(super) async fn run_tool_batch_inline(
     }
 }
 
+/// Owned snapshot of everything one parallel tool task needs.
+///
+/// A spawned task cannot borrow from the delegate, so each field is cloned.
+struct ParallelToolTask {
+    pf_idx: usize,
+    tc: crate::llm::ToolCall,
+    tools: Arc<ToolRegistry>,
+    safety: Arc<SafetyLayer>,
+    channels: Arc<ChannelManager>,
+    job_ctx: JobContext,
+    channel: String,
+    metadata: serde_json::Value,
+}
+
+impl ParallelToolTask {
+    /// Clone the delegate state needed to run `tc` on its own task.
+    fn new(delegate: &ChatDelegate<'_>, pf_idx: usize, tc: &crate::llm::ToolCall) -> Self {
+        Self {
+            pf_idx,
+            tc: tc.clone(),
+            tools: delegate.agent.tools().clone(),
+            safety: delegate.agent.safety().clone(),
+            channels: delegate.agent.channels.clone(),
+            job_ctx: delegate.job_ctx.clone(),
+            channel: delegate.message.channel.clone(),
+            metadata: delegate.message.metadata.clone(),
+        }
+    }
+
+    /// Run the tool, reporting start and completion, and return its slot and result.
+    async fn run(self) -> (usize, Result<String, Error>) {
+        let _ = self
+            .channels
+            .send_status(
+                &self.channel,
+                StatusUpdate::ToolStarted {
+                    name: self.tc.name.clone(),
+                },
+                &self.metadata,
+            )
+            .await;
+
+        // Captured before execution: a registry change during the run must
+        // not leave the completion without the redaction list.
+        let sensitive = sensitive_params_of(&self.tools, &self.tc.name).await;
+        let result = execute_chat_tool_standalone(
+            &self.tools,
+            &self.safety,
+            &ToolCallSpec {
+                name: &self.tc.name,
+                params: &self.tc.arguments,
+            },
+            &self.job_ctx,
+        )
+        .await;
+
+        let sanitized =
+            crate::tools::execute::sanitized_status_result(&self.safety, &self.tc.name, &result);
+        let sensitive_refs: Vec<&str> = sensitive.iter().map(String::as_str).collect();
+        let _ = self
+            .channels
+            .send_status(
+                &self.channel,
+                StatusUpdate::tool_completed_with_sensitive(
+                    self.tc.name.clone(),
+                    &sanitized,
+                    &self.tc.arguments,
+                    &sensitive_refs,
+                ),
+                &self.metadata,
+            )
+            .await;
+
+        (self.pf_idx, result)
+    }
+}
+
 /// Run a batch of tools in parallel (for large batches).
 pub(super) async fn run_tool_batch_parallel(
     delegate: &ChatDelegate<'_>,
@@ -187,41 +265,34 @@ pub(super) async fn run_tool_batch_parallel(
     exec_results: &mut [Option<Result<String, Error>>],
 ) {
     let mut join_set = JoinSet::new();
-
     for (pf_idx, tc) in runnable {
-        let pf_idx = *pf_idx;
-        // Clone all data the spawned task needs — it cannot borrow from `delegate`.
-        let context = ParallelCall {
-            tools: delegate.agent.tools().clone(),
-            safety: delegate.agent.safety().clone(),
-            channels: delegate.agent.channels.clone(),
-            job_ctx: delegate.job_ctx.clone(),
-            channel: delegate.message.channel.clone(),
-            metadata: delegate.message.metadata.clone(),
-        };
-        let tc = tc.clone();
-
-        join_set.spawn(async move {
-            let result = run_parallel_call(context, tc).await;
-            (pf_idx, result)
-        });
+        join_set.spawn(ParallelToolTask::new(delegate, *pf_idx, tc).run());
     }
+    collect_parallel_results(&mut join_set, exec_results).await;
+    fill_failed_slots(runnable, exec_results);
+}
 
+/// Drain finished tasks into their result slots, logging panics and cancellations.
+async fn collect_parallel_results(
+    join_set: &mut JoinSet<(usize, Result<String, Error>)>,
+    exec_results: &mut [Option<Result<String, Error>>],
+) {
     while let Some(join_result) = join_set.join_next().await {
         match join_result {
-            Ok((pf_idx, result)) => {
-                exec_results[pf_idx] = Some(result);
+            Ok((pf_idx, result)) => exec_results[pf_idx] = Some(result),
+            Err(e) if e.is_panic() => {
+                tracing::error!("Chat tool execution task panicked: {}", e);
             }
-            Err(e) => {
-                if e.is_panic() {
-                    tracing::error!("Chat tool execution task panicked: {}", e);
-                } else {
-                    tracing::error!("Chat tool execution task cancelled: {}", e);
-                }
-            }
+            Err(e) => tracing::error!("Chat tool execution task cancelled: {}", e),
         }
     }
+}
 
+/// Give every slot whose task failed an execution error.
+fn fill_failed_slots(
+    runnable: &[(usize, crate::llm::ToolCall)],
+    exec_results: &mut [Option<Result<String, Error>>],
+) {
     for (pf_idx, tc) in runnable.iter() {
         if exec_results[*pf_idx].is_none() {
             tracing::error!(
@@ -283,3 +354,4 @@ pub(crate) async fn execute_chat_tool_standalone(
     crate::tools::execute::execute_tool_with_safety(tools, safety, spec.name, spec.params, job_ctx)
         .await
 }
+// weave: run 'weave explain src/agent/dispatcher/delegate/tool_exec/execution.rs' for per-hunk detail, 'weave check' to verify your resolution

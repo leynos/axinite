@@ -265,6 +265,23 @@ impl super::LiveWasmChannelActivation {
         }
     }
 
+    /// Refresh the signature key and HMAC secret, for whichever the channel declares.
+    async fn refresh_optional_secrets(
+        &self,
+        router: &Arc<crate::channels::wasm::WasmChannelRouter>,
+        name: &str,
+        sig_key_secret_name: Option<&SigKeySecretName>,
+        hmac_secret_name: Option<&HmacSecretName>,
+    ) {
+        if let Some(sig) = sig_key_secret_name {
+            self.refresh_sig_key(router, name, sig.as_ref()).await;
+        }
+
+        if let Some(hmac) = hmac_secret_name {
+            self.refresh_hmac_secret(router, name, hmac.as_ref()).await;
+        }
+    }
+
     /// Refresh credentials and webhook secret on an already-active channel.
     ///
     /// Called when the user saves new secrets via the setup form for a channel
@@ -273,32 +290,11 @@ impl super::LiveWasmChannelActivation {
         &self,
         name: &str,
     ) -> Result<ActivateResult, ExtensionError> {
-        let router = {
-            let rt_guard = self.channel_runtime.read().await;
-            match rt_guard.as_ref() {
-                Some(rt) => Arc::clone(&rt.wasm_channel_router),
-                None => {
-                    return Ok(ActivateResult {
-                        name: name.to_string(),
-                        kind: ExtensionKind::WasmChannel,
-                        tools_loaded: Vec::new(),
-                        message: format!("Channel '{}' is already active", name),
-                    });
-                }
-            }
-        };
-
-        let webhook_path = format!("/webhook/{}", name);
-        let existing_channel = match router.get_channel_for_path(&webhook_path).await {
-            Some(ch) => ch,
-            None => {
-                return Ok(ActivateResult {
-                    name: name.to_string(),
-                    kind: ExtensionKind::WasmChannel,
-                    tools_loaded: Vec::new(),
-                    message: format!("Channel '{}' is already active", name),
-                });
-            }
+        let Some((router, existing_channel)) = self.find_active_channel(name).await else {
+            return Ok(already_active_result(
+                name,
+                format!("Channel '{}' is already active", name),
+            ));
         };
 
         let chan = ChannelName(name.to_string());
@@ -310,31 +306,63 @@ impl super::LiveWasmChannelActivation {
         self.refresh_webhook_secret(&router, &chan, &webhook_secret_name)
             .await;
 
-        if let Some(ref sig) = sig_key_secret_name {
-            self.refresh_sig_key(&router, name, sig.as_ref()).await;
-        }
-
-        if let Some(ref hmac) = hmac_secret_name {
-            self.refresh_hmac_secret(&router, name, hmac.as_ref()).await;
-        }
+        self.refresh_optional_secrets(
+            &router,
+            name,
+            sig_key_secret_name.as_ref(),
+            hmac_secret_name.as_ref(),
+        )
+        .await;
 
         self.activation_errors.write().await.remove(name);
         self.broadcast_extension_status(name, "active", None).await;
 
-        let message = if cred_count > 0 {
-            format!(
-                "Channel '{}' is active (refreshed {} credentials)",
-                name, cred_count
-            )
-        } else {
-            format!("Channel '{}' is already active", name)
+        Ok(already_active_result(
+            name,
+            refresh_message(name, cred_count),
+        ))
+    }
+
+    /// Look up the router and the registered channel for an active channel.
+    ///
+    /// `None` when there is no channel runtime or the router has no channel at
+    /// the webhook path.
+    async fn find_active_channel(
+        &self,
+        name: &str,
+    ) -> Option<(
+        Arc<crate::channels::wasm::WasmChannelRouter>,
+        Arc<crate::channels::wasm::WasmChannel>,
+    )> {
+        let router = {
+            let rt_guard = self.channel_runtime.read().await;
+            Arc::clone(&rt_guard.as_ref()?.wasm_channel_router)
         };
 
-        Ok(ActivateResult {
-            name: name.to_string(),
-            kind: ExtensionKind::WasmChannel,
-            tools_loaded: Vec::new(),
-            message,
-        })
+        let webhook_path = format!("/webhook/{}", name);
+        let existing_channel = router.get_channel_for_path(&webhook_path).await?;
+        Some((router, existing_channel))
+    }
+}
+
+/// Describe a refresh of an active channel by how many credentials it reinjected.
+fn refresh_message(name: &str, cred_count: usize) -> String {
+    if cred_count > 0 {
+        format!(
+            "Channel '{}' is active (refreshed {} credentials)",
+            name, cred_count
+        )
+    } else {
+        format!("Channel '{}' is already active", name)
+    }
+}
+
+/// The result reported for a WASM channel that is already active.
+fn already_active_result(name: &str, message: String) -> ActivateResult {
+    ActivateResult {
+        name: name.to_string(),
+        kind: ExtensionKind::WasmChannel,
+        tools_loaded: Vec::new(),
+        message,
     }
 }

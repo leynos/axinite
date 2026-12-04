@@ -1869,6 +1869,19 @@ run `make lint` or `make lint-whitaker`. CI installs Whitaker through the shared
 `install-whitaker` action and passes `installer-version: '0.2.12'`, so the
 tool's behaviour remains reproducible across workflow runs.
 
+Cognitive complexity is gated by Whitaker, not by Clippy. Clippy's
+`cognitive_complexity` scores code after macro expansion, so it counts
+branching a macro generated, and neither `Cargo.toml` nor `clippy.toml` enables
+it. Whitaker's experimental `macro_aware_cognitive_complexity` gates it, and
+`dylint.toml` opts in with the `experimental` key in its `[whitaker]` table.
+The ceiling was a ratchet that fell as functions were refactored;
+`max_complexity` now sits at CodeScene's ceiling of 9, so no function may score
+higher. Fix a finding by extracting named helpers, never by raising the
+threshold. A Whitaker suite installed before the lint existed does not register
+it and silently leaves the gate inactive, so rerun `whitaker-installer` to
+refresh the suite after updating a checkout. The installer version pin does not
+choose the suite, which follows the default branch.
+
 ## 10. Integration test fixture wiring
 
 Integration test harnesses should load fixture-only helpers at the harness
@@ -4390,6 +4403,19 @@ Only `trybuild` invokes Cargo from inside a test. The schema-helper target
 includes each accepted public call-site fixture as a module and calls both
 fixture entry points from its `ui` test; Cargo compiles those bodies with the
 integration target before nextest starts the test process.
+
+`tests/trybuild.rs` also holds `a_nested_fixture_preparation`, the preparation
+test the concordat NC-010 rule looks for (the name ends in
+`nested_fixture_preparation`). It runs one small fixture so that trybuild's
+cold dependency build lands in a test of its own, and the contract sessions
+start from a built tree. Under nextest the leading `a_` makes it sort first,
+and the serial group runs the tests one at a time; plain `cargo test` runs them
+in parallel and gives no ordering guarantee, so there the first session to take
+trybuild's lock pays the cold build. Because it pays what the database-surface
+session used to pay, it shares that session's 2,400-second override. A cold run
+measured 527 s for it and about 36 s for each contract session; a warm run
+measured 11 s for it. It runs under the same features as the sessions because
+trybuild reads the features from the build that produced the test binary.
 
 The `compile-contracts` test group sets `max-threads = 1`. The `default` and
 `ci` overrides assign both required binaries to this group, and `coverage`
