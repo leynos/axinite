@@ -9,13 +9,15 @@ use std::sync::{Arc, OnceLock};
 
 use monty_protocol::{
     CallOutcome, HelperToParent, HostCall, MAX_FRAME_BYTES, ParentToHelper, ResumeRun,
-    TerminalOutcome,
+    TerminalOutcome, encode_frame,
 };
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use self::bounds::{append_bounded, truncate};
-use self::process::{ChildGuard, Pipes, drain_stderr, read_message, spawn, write_message};
+use self::process::{
+    ChildGuard, Pipes, drain_stderr, read_message, spawn, write_encoded, write_message,
+};
 use crate::context::JobContext;
 use crate::tools::monty::broker::{BrokerContext, BrokerDenial};
 
@@ -116,6 +118,10 @@ impl Supervisor {
     ) -> Result<RunOutcome, RunError> {
         let request = conversation.request;
         let guest_limits = request.limits.guest();
+        // Encode the start request before anything is spawned: a request that
+        // cannot fit the frame ceiling is invalid input, not a helper crash.
+        let start = encode_frame(&ParentToHelper::StartRun(conversation.start(guest_limits)))
+            .map_err(|_| RunError::RequestTooLarge)?;
         let spawned = spawn(&self.program).await?;
         // The guard reaps the child if this future is dropped mid-run, so the
         // permit above is never released while a helper is still exiting.
@@ -128,17 +134,14 @@ impl Supervisor {
         let stderr_task = tokio::spawn(drain_stderr(stderr));
         let run = tokio::time::timeout_at(deadline, async {
             greet(&mut stdout).await?;
-            write_message(
-                &mut stdin,
-                &ParentToHelper::StartRun(conversation.start(guest_limits)),
-            )
-            .await?;
+            write_encoded(&mut stdin, &start).await?;
             Session {
                 stdin: &mut stdin,
                 stdout: &mut stdout,
                 request: conversation.request,
                 broker: conversation.broker,
                 job_ctx: conversation.job_ctx,
+                deadline,
             }
             .drive()
             .await
@@ -162,6 +165,10 @@ struct Session<'a, W, R> {
     request: &'a RunRequest,
     broker: &'a Arc<BrokerContext>,
     job_ctx: &'a JobContext,
+    /// The absolute deadline the run was admitted with. Checked inside the
+    /// broker before dispatch and before a resume is sent, because the outer
+    /// timeout polls the run future before the timer.
+    deadline: tokio::time::Instant,
 }
 
 /// The run-wide callback budgets the parent enforces itself.
@@ -283,11 +290,25 @@ impl<W: AsyncWrite + Unpin, R: AsyncRead + Unpin> Session<'_, W, R> {
         call: HostCall,
         budget: &mut CallbackBudget,
     ) -> Result<Option<RunError>, RunError> {
-        let (outcome, denial) = match self
+        if tokio::time::Instant::now() >= self.deadline {
+            return Err(RunError::Timeout);
+        }
+        let mediated = self
             .broker
-            .mediate(&call.name, &call.arguments, self.job_ctx)
-            .await
-        {
+            .mediate_until(
+                &call.name,
+                &call.arguments,
+                self.job_ctx,
+                Some(self.deadline),
+            )
+            .await;
+        // The broker refuses to dispatch once the deadline has passed. If the
+        // clock ran out while it was working, the run times out even when the
+        // effect happened just before the boundary: no resume is sent.
+        if tokio::time::Instant::now() >= self.deadline {
+            return Err(RunError::Timeout);
+        }
+        let (outcome, denial) = match mediated {
             Ok(value) => {
                 budget.charge_result(&value)?;
                 (CallOutcome::Value { value }, None)
@@ -303,6 +324,9 @@ impl<W: AsyncWrite + Unpin, R: AsyncRead + Unpin> Session<'_, W, R> {
                 )
             }
         };
+        if tokio::time::Instant::now() >= self.deadline {
+            return Err(RunError::Timeout);
+        }
         write_message(
             self.stdin,
             &ParentToHelper::ResumeRun(ResumeRun {
@@ -319,6 +343,13 @@ impl<W: AsyncWrite + Unpin, R: AsyncRead + Unpin> Session<'_, W, R> {
 fn terminal_outcome(outcome: TerminalOutcome, output: String) -> Result<RunOutcome, RunError> {
     match outcome {
         TerminalOutcome::Completed { result, state } => {
+            // The real helper validates this, but the parent must not depend
+            // on a helper it is isolating from to honour its own contract.
+            if !state.is_object() {
+                return Err(RunError::RuntimeCrash(
+                    "helper returned a non-object state".to_string(),
+                ));
+            }
             if serde_json::to_vec(&result).map_or(true, |bytes| bytes.len() > MAX_TERMINAL_BYTES)
                 || serde_json::to_vec(&state).map_or(true, |bytes| bytes.len() > MAX_TERMINAL_BYTES)
             {

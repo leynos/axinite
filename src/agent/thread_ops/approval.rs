@@ -50,6 +50,7 @@ mod deferred_preflight;
 mod primary;
 mod turn_flow;
 
+pub(crate) use broker::remember_advertised;
 pub(crate) use context::{ApprovalParams, TurnScope};
 
 #[cfg(test)]

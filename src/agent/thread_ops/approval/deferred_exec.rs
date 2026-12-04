@@ -14,6 +14,16 @@ use crate::error::Error;
 
 use super::context::MsgEnv;
 
+/// The sensitive parameter names of `name`, captured before it runs.
+async fn sensitive_params_of(tools: &crate::tools::ToolRegistry, name: &str) -> Vec<String> {
+    tools.get(name).await.map_or_else(Vec::new, |tool| {
+        tool.sensitive_params()
+            .iter()
+            .map(|parameter| (*parameter).to_string())
+            .collect()
+    })
+}
+
 /// Deferred execution environment.
 #[derive(Clone)]
 pub(super) struct DeferredEnv<'a> {
@@ -67,6 +77,9 @@ impl Agent {
                 )
                 .await;
 
+            // Captured before execution: a registry change during the run
+            // must not leave the completion without the redaction list.
+            let sensitive = sensitive_params_of(self.tools(), &tc.name).await;
             let result = match self
                 .deferred_job_context(exec, &tc.name, &tc.arguments)
                 .await
@@ -78,18 +91,18 @@ impl Agent {
                 Err(error) => Err(error),
             };
 
-            let deferred_tool = self.tools().get(&tc.name).await;
             let sanitized =
                 crate::tools::execute::sanitized_status_result(self.safety(), &tc.name, &result);
+            let sensitive_refs: Vec<&str> = sensitive.iter().map(String::as_str).collect();
             let _ = self
                 .channels
                 .send_status(
                     &exec.env.channel,
-                    StatusUpdate::tool_completed(
+                    StatusUpdate::tool_completed_with_sensitive(
                         tc.name.clone(),
                         &sanitized,
                         &tc.arguments,
-                        deferred_tool.as_deref(),
+                        &sensitive_refs,
                     ),
                     &exec.env.metadata,
                 )
@@ -170,6 +183,8 @@ impl Agent {
                     )
                     .await;
 
+                let sensitive = sensitive_params_of(&tools, &tc.name).await;
+
                 let result = match job_ctx {
                     Ok(job_ctx) => {
                         execute_chat_tool_standalone(
@@ -186,17 +201,17 @@ impl Agent {
                     Err(error) => Err(error),
                 };
 
-                let par_tool = tools.get(&tc.name).await;
                 let sanitized =
                     crate::tools::execute::sanitized_status_result(&safety, &tc.name, &result);
+                let sensitive_refs: Vec<&str> = sensitive.iter().map(String::as_str).collect();
                 let _ = channels
                     .send_status(
                         &env.channel,
-                        StatusUpdate::tool_completed(
+                        StatusUpdate::tool_completed_with_sensitive(
                             tc.name.clone(),
                             &sanitized,
                             &tc.arguments,
-                            par_tool.as_deref(),
+                            &sensitive_refs,
                         ),
                         &env.metadata,
                     )

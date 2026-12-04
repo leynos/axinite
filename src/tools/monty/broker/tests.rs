@@ -310,12 +310,10 @@ async fn schema_violation_is_a_contract_error_without_effects() {
             .mediate("alpha", &arguments, &JobContext::default())
             .await
             .expect_err("denied");
-        assert!(
-            matches!(
-                denial.code,
-                DenialCode::ContractError | DenialCode::NotAllowed
-            ),
-            "unexpected denial: {denial:?}"
+        assert_eq!(
+            denial.code,
+            DenialCode::ContractError,
+            "malformed arguments are a contract error, not a policy refusal: {denial:?}"
         );
     }
     assert_eq!(calls.load(Ordering::SeqCst), 0);

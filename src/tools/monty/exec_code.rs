@@ -69,11 +69,11 @@ impl ExecCodeTool {
             return Err(invalid(format!("code exceeds {MAX_SOURCE_BYTES} bytes")));
         }
         let allowed = parse_allowed(object.get("allowed_tools"))?;
-        let entrypoint = object
-            .get("entrypoint")
-            .and_then(Value::as_str)
-            .unwrap_or("main")
-            .to_string();
+        let entrypoint = match object.get("entrypoint") {
+            None => "main".to_string(),
+            Some(Value::String(value)) => value.clone(),
+            Some(_) => return Err(invalid("entrypoint must be a string")),
+        };
         if !is_python_identifier(&entrypoint) || monty_protocol::is_reserved_entrypoint(&entrypoint)
         {
             return Err(invalid(
@@ -136,12 +136,12 @@ impl NativeTool for ExecCodeTool {
                 // Free-form objects: any members are accepted, but the value
                 // must be an object because the helper parses it as one.
                 "params": {
-                    "type": "object",
+                    "type": ["object", "null"],
                     "properties": {},
-                    "description": "Inputs passed as `params`."
+                    "description": "Inputs passed as `params`; null means none."
                 },
                 "state": {
-                    "type": "object",
+                    "type": ["object", "null"],
                     "properties": {},
                     "description": "Initial state passed as `state`."
                 },
@@ -302,8 +302,18 @@ fn bounded(
 
 fn run_error(error: RunError) -> ToolError {
     match error {
+        // A refused callback is an authorization outcome; a callback whose
+        // tool was allowed and then failed is an execution outcome.
+        RunError::ToolDenied(denial)
+            if matches!(denial.code, monty_protocol::DenialCode::ToolFailed) =>
+        {
+            ToolError::ExecutionFailed(format!("{}: {}", denial_name(denial.code), denial.message))
+        }
         RunError::ToolDenied(denial) => {
             ToolError::NotAuthorized(format!("{}: {}", denial_name(denial.code), denial.message))
+        }
+        RunError::RequestTooLarge => {
+            ToolError::InvalidParameters("the code run request exceeds the frame limit".to_string())
         }
         other => ToolError::ExecutionFailed(other.to_string()),
     }
@@ -354,5 +364,75 @@ mod tests {
                 "{error:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_supplied_non_string_entrypoint_is_rejected() {
+        let Err(error) = ExecCodeTool::new().parse(&json!({
+            "code": "return {'state': {}}",
+            "allowed_tools": [],
+            "entrypoint": 42
+        })) else {
+            panic!("a non-string entrypoint must not default to `main`");
+        };
+        assert!(
+            matches!(error, ToolError::InvalidParameters(ref message) if message.contains("entrypoint")),
+            "{error:?}"
+        );
+    }
+
+    #[test]
+    fn explicit_null_params_and_state_are_accepted() {
+        let request = ExecCodeTool::new()
+            .parse(&json!({
+                "code": "return {'state': {}}",
+                "allowed_tools": [],
+                "params": null,
+                "state": null
+            }))
+            .expect("null means no inputs");
+        assert_eq!(request.inputs, json!({}));
+        assert_eq!(request.state, json!({}));
+    }
+
+    #[test]
+    fn the_advertised_schema_accepts_null_params_and_state() {
+        let schema = ExecCodeTool::new().parameters_schema();
+        monty_protocol::validate_schema(&schema).expect("the advertised schema is valid");
+        monty_protocol::validate_arguments(
+            &schema,
+            &json!({
+                "code": "return {'state': {}}",
+                "allowed_tools": [],
+                "params": null,
+                "state": null
+            }),
+        )
+        .expect("a client validating against the schema must accept null");
+    }
+
+    #[test]
+    fn a_failed_callback_is_an_execution_failure() {
+        let denied = RunError::ToolDenied(BrokerDenial::new(
+            monty_protocol::DenialCode::ToolFailed,
+            "the upstream service failed",
+        ));
+        assert!(
+            matches!(run_error(denied), ToolError::ExecutionFailed(message) if message.contains("the upstream service failed"))
+        );
+
+        let refused = RunError::ToolDenied(BrokerDenial::new(
+            monty_protocol::DenialCode::PolicyDenied,
+            "the caller refused it",
+        ));
+        assert!(matches!(run_error(refused), ToolError::NotAuthorized(_)));
+    }
+
+    #[test]
+    fn an_oversized_request_is_invalid_input() {
+        assert!(matches!(
+            run_error(RunError::RequestTooLarge),
+            ToolError::InvalidParameters(_)
+        ));
     }
 }

@@ -58,6 +58,20 @@ impl<'a> NativeLoopDelegate for ChatDelegate<'a> {
         }
         let tool_defs = attenuation.tools;
 
+        // Snapshot the implementations, not only the names: authority is issued
+        // only for the exact objects the model was offered, so a replacement
+        // under the same name cannot run behind this turn.
+        let mut advertised = std::collections::HashMap::with_capacity(tool_defs.len());
+        for definition in &tool_defs {
+            if let Some(tool) = self.agent.tools().get(&definition.name).await {
+                advertised.insert(definition.name.clone(), tool);
+            }
+        }
+        *self
+            .advertised_tools
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = advertised;
+
         // Update context for this iteration
         reason_ctx.available_tools = tool_defs;
         reason_ctx.system_prompt = Some(if force_text {

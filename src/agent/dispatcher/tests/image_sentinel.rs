@@ -120,6 +120,7 @@ fn make_delegate<'a>(
         thread_id: uuid::Uuid::new_v4(),
         message,
         job_ctx: JobContext::with_user(&message.user_id, &message.channel, "test session"),
+        advertised_tools: std::sync::Mutex::new(std::collections::HashMap::new()),
         active_skills: vec![],
         cached_prompt: String::new(),
         cached_prompt_no_tools: String::new(),

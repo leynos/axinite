@@ -3,7 +3,6 @@
 //! Runs the preflight-approved tool calls, batches them where safe, and
 //! captures raw results for the later postflight phase to interpret.
 
-use std::collections::HashSet;
 use std::sync::Arc;
 
 use tokio::task::JoinSet;
@@ -18,12 +17,15 @@ use crate::tools::monty::broker::{BrokerContext, BrokerServices, CallerPolicy};
 
 use super::postflight::check_auth_required;
 
+/// The implementations advertised to the model this iteration, by name.
+type AdvertisedTools = std::collections::HashMap<String, std::sync::Arc<dyn crate::tools::Tool>>;
+
 /// Allocate the exec-results buffer and dispatch Phase 2 tool execution.
 pub(super) async fn run_phase2(
     delegate: &ChatDelegate<'_>,
     preflight_len: usize,
     runnable: &[(usize, crate::llm::ToolCall)],
-    advertised: &HashSet<String>,
+    advertised: &AdvertisedTools,
 ) -> Vec<Option<Result<String, Error>>> {
     let mut exec_results: Vec<Option<Result<String, Error>>> =
         (0..preflight_len).map(|_| None).collect();
@@ -93,7 +95,7 @@ pub(super) fn runs_alone(tool_name: &str) -> bool {
 pub(super) async fn prepare_job_context(
     delegate: &ChatDelegate<'_>,
     tc: &crate::llm::ToolCall,
-    advertised: &HashSet<String>,
+    advertised: &AdvertisedTools,
 ) -> Result<JobContext, Error> {
     let mut job_ctx = delegate.job_ctx.clone();
     if tc.name != "exec_code" {
@@ -107,8 +109,26 @@ pub(super) async fn prepare_job_context(
         hooks: Some(Arc::clone(delegate.agent.hooks())),
         policy,
     };
-    job_ctx.broker = Some(Arc::new(build_broker(services, &names).await?));
+    // Only the implementations the model was offered may run here. A name
+    // that is no longer registered, or whose implementation was replaced
+    // after advertisement, is refused before the helper starts.
+    let entries =
+        crate::tools::monty::broker::advertised_entries(&services.tools, advertised, &names)
+            .await
+            .map_err(invalid_exec_code_request)?;
+    job_ctx.broker = Some(Arc::new(
+        BrokerContext::from_entries(services, entries).map_err(invalid_exec_code_request)?,
+    ));
     Ok(job_ctx)
+}
+
+/// Report a refused authority build as an invalid `exec_code` request.
+fn invalid_exec_code_request(error: crate::tools::monty::capabilities::SelectionError) -> Error {
+    crate::error::ToolError::InvalidParameters {
+        name: "exec_code".to_string(),
+        reason: error.to_string(),
+    }
+    .into()
 }
 
 /// Read the tool names an `exec_code` call asked to expose to its guest.
@@ -131,25 +151,14 @@ fn requested_tools(tc: &crate::llm::ToolCall) -> Vec<String> {
 /// The ceiling is the set the loop advertised to the model this turn, not a
 /// fresh registry query: a tool registered after advertisement was never
 /// offered, so it must not become reachable through `exec_code` either.
-async fn caller_policy(delegate: &ChatDelegate<'_>, advertised: &HashSet<String>) -> CallerPolicy {
+async fn caller_policy(delegate: &ChatDelegate<'_>, advertised: &AdvertisedTools) -> CallerPolicy {
     let session = delegate.session.lock().await;
     CallerPolicy {
         user_id: delegate.message.user_id.clone(),
         hook_context: "chat".to_string(),
         auto_approved: session.auto_approved_tools.clone(),
-        permitted: Some(advertised.clone()),
+        permitted: Some(advertised.keys().cloned().collect()),
     }
-}
-
-/// Build the broker, reporting a refusal as an invalid-parameter error.
-async fn build_broker(services: BrokerServices, names: &[String]) -> Result<BrokerContext, Error> {
-    BrokerContext::new(services, names)
-        .await
-        .map_err(|error| crate::error::ToolError::InvalidParameters {
-            name: "exec_code".to_string(),
-            reason: error.to_string(),
-        })
-        .map_err(Error::from)
 }
 
 /// Run a batch of tools inline (sequential execution for small batches).
@@ -157,7 +166,7 @@ pub(super) async fn run_tool_batch_inline(
     delegate: &ChatDelegate<'_>,
     runnable: &[(usize, crate::llm::ToolCall)],
     exec_results: &mut [Option<Result<String, Error>>],
-    advertised: &HashSet<String>,
+    advertised: &AdvertisedTools,
 ) {
     for (pf_idx, tc) in runnable {
         let result = execute_one_tool(delegate, tc, advertised).await;
@@ -232,6 +241,21 @@ pub(super) struct ParallelCall {
     metadata: serde_json::Value,
 }
 
+/// The sensitive parameter names of `name`, captured before it runs.
+async fn sensitive_params_of(tools: &ToolRegistry, name: &str) -> Vec<String> {
+    tools.get(name).await.map_or_else(Vec::new, |tool| {
+        tool.sensitive_params()
+            .iter()
+            .map(|parameter| (*parameter).to_string())
+            .collect()
+    })
+}
+
+/// Borrow a captured sensitive-parameter list for a status update.
+fn sensitive_refs(sensitive: &[String]) -> Vec<&str> {
+    sensitive.iter().map(String::as_str).collect()
+}
+
 /// Announces, executes and reports one call from a parallel batch.
 ///
 /// The status sinks here are the same as the inline path's: the started
@@ -260,6 +284,9 @@ async fn run_parallel_call(
         )
         .await;
 
+    // Captured before execution: a registry change during the run must not
+    // leave the completion without the redaction list.
+    let sensitive = sensitive_params_of(&tools, &tc.name).await;
     let result = execute_chat_tool_standalone(
         &tools,
         &safety,
@@ -271,16 +298,15 @@ async fn run_parallel_call(
     )
     .await;
 
-    let par_tool = tools.get(&tc.name).await;
     let sanitized = crate::tools::execute::sanitized_status_result(&safety, &tc.name, &result);
     let _ = channels
         .send_status(
             &channel,
-            StatusUpdate::tool_completed(
+            StatusUpdate::tool_completed_with_sensitive(
                 tc.name.clone(),
                 &sanitized,
                 &tc.arguments,
-                par_tool.as_deref(),
+                &sensitive_refs(&sensitive),
             ),
             &metadata,
         )
@@ -293,15 +319,23 @@ async fn run_parallel_call(
 pub(super) async fn execute_one_tool(
     delegate: &ChatDelegate<'_>,
     tc: &crate::llm::ToolCall,
-    advertised: &HashSet<String>,
+    advertised: &AdvertisedTools,
 ) -> Result<String, Error> {
     send_tool_started(delegate, &tc.name).await;
+    let sensitive = sensitive_params_of(delegate.agent.tools(), &tc.name).await;
     let job_ctx = prepare_job_context(delegate, tc, advertised).await?;
     let result = delegate
         .agent
         .execute_chat_tool(&tc.name, &tc.arguments, &job_ctx)
         .await;
-    send_tool_completed(delegate, &tc.name, &result, &tc.arguments).await;
+    send_tool_completed(
+        delegate,
+        &tc.name,
+        &result,
+        &tc.arguments,
+        &sensitive_refs(&sensitive),
+    )
+    .await;
     result
 }
 
@@ -331,8 +365,8 @@ async fn send_tool_completed(
     tool_name: &str,
     result: &Result<String, Error>,
     arguments: &serde_json::Value,
+    sensitive: &[&str],
 ) {
-    let disp_tool = delegate.agent.tools().get(tool_name).await;
     let sanitized =
         crate::tools::execute::sanitized_status_result(delegate.agent.safety(), tool_name, result);
     let _ = delegate
@@ -340,11 +374,11 @@ async fn send_tool_completed(
         .channels
         .send_status(
             &delegate.message.channel,
-            StatusUpdate::tool_completed(
+            StatusUpdate::tool_completed_with_sensitive(
                 tool_name.to_string(),
                 &sanitized,
                 arguments,
-                disp_tool.as_deref(),
+                sensitive,
             ),
             &delegate.message.metadata,
         )

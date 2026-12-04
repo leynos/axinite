@@ -162,12 +162,22 @@ async fn a_dropped_run_future_leaves_no_helper_process() {
     );
 
     let ctx = context_with(vec![], &[]).await;
-    let cancelled = tokio::time::timeout(
-        Duration::from_millis(400),
-        run(&script, &ctx, "return {'state': {}}", &[]),
-    )
-    .await;
-    assert!(cancelled.is_err(), "the run should outlive the timeout");
+
+    // Start the run, then wait for the fake helper to record its pid. Elapsed
+    // time is not evidence that it started: a delayed spawn would make the
+    // cancellation race a missing pidfile instead of a live process.
+    let running =
+        tokio::spawn(async move { run(&script, &ctx, "return {'state': {}}", &[]).await });
+    let startup_deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while !pidfile.exists() {
+        assert!(
+            tokio::time::Instant::now() < startup_deadline,
+            "the fake helper did not start"
+        );
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    running.abort();
+    let _ = running.await;
 
     let pid = std::fs::read_to_string(&pidfile)
         .expect("the fake helper records its pid")
@@ -219,4 +229,56 @@ async fn a_crashed_helper_is_followed_by_a_successful_run() {
         healthy.is_ok(),
         "the next run should succeed from the same admission pool: {healthy:?}"
     );
+}
+
+/// A completion whose `state` is not an object is refused.
+///
+/// The real helper validates the guest's state, but the parent must not rely
+/// on a process it is isolating from to honour the parent's contract.
+#[tokio::test]
+async fn a_completion_with_non_object_state_is_refused() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let frames = temp.path().join("frames.bin");
+    write_frames(
+        &frames,
+        &[
+            r#"{"kind":"hello","protocol_version":1}"#,
+            r#"{"kind":"terminal","run_id":"fixed-run","outcome":{"status":"completed","result":null,"state":[]}}"#,
+        ],
+    );
+    let script = write_script(
+        temp.path(),
+        "bad-state",
+        &format!("#!/bin/sh\ncat {}\nexec sleep 30\n", frames.display()),
+    );
+    let ctx = context_with(vec![], &[]).await;
+    let broker = ctx.broker.clone().expect("broker");
+
+    let error = Supervisor::with_program(HelperProgram::at(&script))
+        .run(request("fixed-run"), &broker, &ctx)
+        .await
+        .expect_err("non-object state");
+
+    assert!(
+        matches!(&error, RunError::RuntimeCrash(message) if message.contains("non-object state")),
+        "{error:?}"
+    );
+}
+
+/// A start request too large for one frame is refused before spawning.
+#[tokio::test]
+async fn an_oversized_request_is_refused_before_spawning() {
+    let ctx = context_with(vec![], &[]).await;
+    let broker = ctx.broker.clone().expect("broker");
+    let mut oversized = request("huge-run");
+    oversized.code = "x".repeat(300 * 1024);
+
+    // Nothing exists at this path, so reaching the spawn step would report
+    // `Spawn`; the encoded-frame refusal must come first.
+    let error = Supervisor::with_program(HelperProgram::at("/nonexistent/axinite-monty-helper"))
+        .run(oversized, &broker, &ctx)
+        .await
+        .expect_err("oversized request");
+
+    assert!(matches!(error, RunError::RequestTooLarge), "{error:?}");
 }

@@ -626,10 +626,12 @@ Delivered (2026-11-18): roadmap item 2.2.1.
 
 - `crates/monty-protocol` is the shared, bounded wire contract; both the parent
   supervisor and the helper parse with the same validation.
-- `crates/monty-helper` is an out-of-workspace package that owns the embedded
-  interpreter, the process-wide four-run permit pool, the per-run deadline, the
-  address-space ceiling and the guest wrapper. It is built with its pinned
-  nightly because its `.cargo/config.toml` supplies the recursion floor.
+- `crates/monty-helper` is an out-of-workspace package that serves exactly one
+  run: it owns the embedded interpreter, the per-run deadline, the
+  address-space ceiling and the guest wrapper. The parent supervisor in
+  `src/tools/monty/runner.rs` owns the process-wide four-run admission pool.
+  The helper is built with its pinned nightly because its
+  `.cargo/config.toml` supplies the recursion floor.
 - `crates/monty-capabilities` projects caller facts through the verified
   ordered kernel in `src/kernel.rs`. Production and Verus include the same
   annotated file; parser-backed tests check the shared-source boundary and its
@@ -662,11 +664,12 @@ Limitations recorded rather than closed:
   global allocator; the address-space ceiling, the deadline and the recursion
   floor are the bounds that also cover memory allocated outside it.
 
-Lessons: the entrypoint reservation must reuse the one tool-name list, or an
-entrypoint can shadow a tool; a deadline that releases its permit before
-kill/reap admits a replacement process while the old one still runs; and Verus's
-`by (bit_vector)` needs bitwise hypotheses and a single-line implication
-rather than `open spec_fn` unfolding.
+Lessons: entrypoint validation must use the shared
+`monty_protocol::is_reserved_entrypoint` rule rather than the reserved
+tool-name list, which rejects the default `main` entrypoint; a deadline that
+releases its permit before kill/reap admits a replacement process while the old
+one still runs; and Verus's `by (bit_vector)` needs bitwise hypotheses and a
+single-line implication rather than `open spec_fn` unfolding.
 
 At each plateau record the observable result, remaining limitations, gate
 transcripts, deviations, and lessons here. At completion reconcile any

@@ -30,6 +30,13 @@ pub(super) struct ChatDelegate<'a> {
     pub(super) thread_id: Uuid,
     pub(super) message: &'a IncomingMessage,
     pub(super) job_ctx: JobContext,
+    /// The implementations advertised to the model this iteration, by name.
+    ///
+    /// The name set alone cannot identify a tool: the registry may replace an
+    /// entry under the same name after advertisement. `exec_code` authority is
+    /// issued only for these exact implementations.
+    pub(super) advertised_tools:
+        std::sync::Mutex<std::collections::HashMap<String, Arc<dyn crate::tools::Tool>>>,
     pub(super) active_skills: Vec<crate::skills::LoadedSkill>,
     pub(super) cached_prompt: String,
     pub(super) cached_prompt_no_tools: String,

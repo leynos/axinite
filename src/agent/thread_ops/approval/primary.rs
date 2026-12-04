@@ -324,11 +324,28 @@ impl Agent {
         // d) Auto-approve (thread already transitioned to Processing in take_pending_approval_if_awaiting)
         self.auto_approve_if_always(&scope.session, params.always, &pending.tool_name)
             .await;
+        // The advertised snapshot lives until this continuation returns: the
+        // primary and every deferred call build their authority from it.
+        let _snapshot = super::broker::forget_on_drop(pending.request_id);
 
         // e) Build context and execute primary tool
-        let job_ctx = self
+        let job_ctx = match self
             .build_job_context_for_approval(&scope.env, &pending)
-            .await?;
+            .await
+        {
+            Ok(job_ctx) => job_ctx,
+            Err(error) => {
+                // The pending approval is already taken and the thread is in
+                // `Processing`; without this the turn would stay blocked.
+                super::broker::forget_advertised(pending.request_id);
+                return self
+                    .fail_turn_and_error(
+                        &scope,
+                        format!("could not start the approved tool: {error}"),
+                    )
+                    .await;
+            }
+        };
         let (tool_result, _) = self
             .execute_primary_tool_and_notify(&scope.env, &pending, &job_ctx)
             .await;

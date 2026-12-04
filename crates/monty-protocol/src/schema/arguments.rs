@@ -16,7 +16,19 @@ pub fn validate_arguments(schema: &Value, arguments: &Value) -> Result<(), Schem
     let object = arguments
         .as_object()
         .ok_or_else(|| SchemaError::new("arguments", "arguments must be a JSON object"))?;
-    validate_object(schema, object, "arguments", 0)
+    validate_object(schema, object, "arguments", 0)?;
+    check_root_enum(schema, arguments)
+}
+
+/// Enforce a root-level `enum`, which the object walk does not inspect.
+fn check_root_enum(schema: &Value, arguments: &Value) -> Result<(), SchemaError> {
+    match schema.get("enum").and_then(Value::as_array) {
+        Some(values) if !values.contains(arguments) => Err(SchemaError::new(
+            "arguments",
+            "value is not in the declared enum",
+        )),
+        _ => Ok(()),
+    }
 }
 
 fn validate_object(
@@ -208,10 +220,11 @@ impl<'a> Check<'a> {
         if !(self.value.is_array() && self.types.contains(&"array")) {
             return Ok(());
         }
-        let items = self
-            .object
-            .get("items")
-            .ok_or_else(|| SchemaError::new(self.path, "array schema lacks items"))?;
+        // Admission accepts an array schema without `items`; in JSON Schema that
+        // means any item is allowed, so argument validation must not reject it.
+        let Some(items) = self.object.get("items") else {
+            return Ok(());
+        };
         for (index, item) in self.value.as_array().into_iter().flatten().enumerate() {
             validate_value(
                 items,

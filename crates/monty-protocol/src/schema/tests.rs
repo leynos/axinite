@@ -118,3 +118,36 @@ fn freeform_property_accepts_any_bounded_json() {
     });
     validate_arguments(&schema, &json!({"data": {"any": [1, null]}})).expect("freeform");
 }
+
+#[test]
+fn an_array_without_items_accepts_any_elements() {
+    let schema = serde_json::json!({
+        "type": "object",
+        "properties": {"tags": {"type": "array"}},
+        "required": ["tags"],
+        "additionalProperties": false
+    });
+    validate_schema(&schema).expect("admission accepts a bare array schema");
+    validate_arguments(&schema, &serde_json::json!({"tags": []})).expect("empty array");
+    validate_arguments(&schema, &serde_json::json!({"tags": [1, "x", null]}))
+        .expect("a missing items schema constrains nothing");
+}
+
+#[test]
+fn a_root_enum_is_enforced() {
+    let schema = serde_json::json!({
+        "type": "object",
+        "properties": {"mode": {"type": "string"}},
+        "required": ["mode"],
+        "additionalProperties": false,
+        "enum": [{"mode": "read"}]
+    });
+    validate_schema(&schema).expect("admission accepts the enum");
+    validate_arguments(&schema, &serde_json::json!({"mode": "read"})).expect("a member");
+    let error = validate_arguments(&schema, &serde_json::json!({"mode": "write"}))
+        .expect_err("a non-member");
+    assert!(
+        error.message.contains("enum"),
+        "expected an enum refusal, got {error}"
+    );
+}

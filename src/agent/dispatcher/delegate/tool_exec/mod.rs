@@ -16,12 +16,15 @@ use crate::channels::StatusUpdate;
 use crate::error::Error;
 use crate::llm::{ChatMessage, ReasoningContext};
 
+/// The implementations advertised to the model this iteration, by name.
+type AdvertisedTools = std::collections::HashMap<String, std::sync::Arc<dyn crate::tools::Tool>>;
+
 /// The batch facts an approval request is built from.
 struct PendingRequest<'a> {
     candidate: preflight::ApprovalCandidate,
     tool_calls: &'a [crate::llm::ToolCall],
     reason_ctx: &'a ReasoningContext,
-    advertised: &'a std::collections::HashSet<String>,
+    advertised: &'a AdvertisedTools,
 }
 
 async fn build_pending_approval(
@@ -38,13 +41,17 @@ async fn build_pending_approval(
         &candidate.tool_call.arguments,
         candidate.tool.sensitive_params(),
     );
-    let permitted_tools = advertised.iter().cloned().collect();
+    let permitted_tools = advertised.keys().cloned().collect();
     let auto_approved_tools = {
         let session = delegate.session.lock().await;
         session.auto_approved_tools.iter().cloned().collect()
     };
+    let request_id = Uuid::new_v4();
+    // The serialisable pending carries names; the implementations it was
+    // advertised with stay in this process for the continuation to verify.
+    crate::agent::thread_ops::approval::remember_advertised(request_id, advertised.clone());
     PendingApproval {
-        request_id: Uuid::new_v4(),
+        request_id,
         tool_name: candidate.tool_call.name.clone(),
         parameters: candidate.tool_call.arguments.clone(),
         display_parameters: display_params,
@@ -67,16 +74,17 @@ pub(crate) async fn execute_tool_calls(
 ) -> Result<Option<crate::agent::agentic_loop::LoopOutcome>, Error> {
     use crate::agent::agentic_loop::LoopOutcome;
 
-    // The set the loop advertised to the model this iteration. Every later
-    // admission decision for this batch — preflight, `exec_code` authority and
-    // an approval's carried ceiling — is taken from this snapshot rather than a
-    // fresh registry query, so a tool registered after advertisement cannot be
-    // reached by a call the model was never offered.
-    let advertised: std::collections::HashSet<String> = reason_ctx
-        .available_tools
-        .iter()
-        .map(|definition| definition.name.clone())
-        .collect();
+    // The implementations the loop advertised to the model this iteration.
+    // Every later admission decision for this batch — preflight, `exec_code`
+    // authority and an approval's carried ceiling — is taken from this
+    // snapshot rather than a fresh registry query, so a tool registered or
+    // replaced after advertisement cannot be reached by a call the model was
+    // never offered or saw differently.
+    let advertised: AdvertisedTools = delegate
+        .advertised_tools
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
 
     // Phase 1: run preflight (hooks, approval checks) FIRST so mutated
     // arguments are available before we commit anything to context or history.

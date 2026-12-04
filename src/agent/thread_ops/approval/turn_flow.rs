@@ -98,7 +98,7 @@ impl Agent {
     }
 
     /// Fail turn and return error submission result.
-    async fn fail_turn_and_error(
+    pub(super) async fn fail_turn_and_error(
         &self,
         scope: &TurnScope,
         error: String,
@@ -182,6 +182,7 @@ impl Agent {
         pending: &PendingApproval,
     ) -> Result<SubmissionResult, Error> {
         // Rejected - complete the turn with a rejection message and persist
+        super::broker::forget_advertised(pending.request_id);
         let rejection = format!(
             "Tool '{}' was rejected. The agent will not execute this tool.\n\n\
              You can continue the conversation or try a different approach.",

@@ -85,6 +85,10 @@ pub fn encode_frame<T: Serialize>(message: &T) -> Result<Vec<u8>, FrameError> {
         false => FrameError::InvalidJson(error),
     })?;
     let payload = writer.bytes;
+    // The reader applies structural limits, so the writer must apply the same
+    // ones: a frame this function returns has to be one `read_frame` accepts.
+    let text = std::str::from_utf8(&payload).map_err(|_| FrameError::InvalidUtf8)?;
+    validate_json_text(text)?;
     let length =
         u32::try_from(payload.len()).map_err(|_| FrameError::OutputTooLarge(payload.len()))?;
     let mut framed = Vec::with_capacity(LENGTH_PREFIX_BYTES + payload.len());
@@ -234,6 +238,19 @@ mod tests {
         let mut payload = vec![0_u8; length];
         reader.read_exact(&mut payload).ok()?;
         Some(payload)
+    }
+
+    #[test]
+    fn encoding_refuses_a_value_the_reader_would_reject() {
+        let mut value = serde_json::json!([]);
+        for _ in 0..=crate::json::MAX_JSON_DEPTH {
+            value = serde_json::json!([value]);
+        }
+        let error = encode_frame(&value).expect_err("the reader would reject this");
+        assert!(
+            matches!(error, FrameError::Limit(_)),
+            "the writer applies the reader's limits: {error:?}"
+        );
     }
 
     #[test]

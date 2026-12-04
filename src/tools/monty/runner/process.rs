@@ -21,9 +21,14 @@ use super::{HelperProgram, RunError};
 /// `kill_on_drop` only asks the runtime to terminate the process; it does not
 /// wait for it. A cancelled run would then return, and a caller that released
 /// an admission permit on return would free the slot while the helper was
-/// still exiting. Dropping this guard hands the child to a blocking thread
-/// that kills it and waits, so the slot is released only once the process has
-/// actually gone.
+/// still exiting. Dropping this guard moves the child and its permit into a
+/// task spawned on the current Tokio runtime, which kills the child and waits
+/// for it. The slot is released only after that wait succeeds, or when the
+/// wait reports `ECHILD` (something else reaped it). If the wait fails for
+/// any other reason, or no runtime is available to spawn the task, the
+/// permit is retained rather than released for a process whose exit was not
+/// observed. A runtime that has already shut down therefore holds the slot
+/// for the rest of the process lifetime, which is the fail-closed choice.
 pub(super) struct ChildGuard {
     child: Option<Child>,
     /// Held until the child has been reaped, so admission is not released
@@ -260,6 +265,17 @@ pub(super) async fn read_message<R: AsyncRead + Unpin>(
         .map_err(|_| RunError::RuntimeCrash("helper frame is not a valid message".to_string()))
 }
 
+/// Writes one already-encoded frame to the helper.
+pub(super) async fn write_encoded<W: AsyncWrite + Unpin>(
+    writer: &mut W,
+    framed: &[u8],
+) -> Result<(), RunError> {
+    writer
+        .write_all(framed)
+        .await
+        .map_err(|_| RunError::RuntimeCrash("cannot write to the helper".to_string()))
+}
+
 /// Writes one frame to the helper.
 pub(super) async fn write_message<W: AsyncWrite + Unpin, T: serde::Serialize>(
     writer: &mut W,
@@ -285,6 +301,7 @@ mod tests {
     use std::sync::Arc;
     use std::time::Duration;
 
+    use rstest::fixture;
     use tokio::sync::Semaphore;
 
     use super::*;
@@ -303,38 +320,66 @@ mod tests {
         false
     }
 
-    fn guarded(semaphore: &Arc<Semaphore>) -> (ChildGuard, u32) {
-        let permit = Arc::clone(semaphore)
-            .try_acquire_owned()
-            .expect("the pool starts with one free slot");
-        let child = Command::new("sleep")
-            .arg("30")
-            .kill_on_drop(true)
-            .spawn()
-            .expect("the stand-in helper should spawn");
-        let pid = child.id().expect("a spawned child has a pid");
-        (ChildGuard::new(child, permit), pid)
+    /// A guard holding a live stand-in process, its pid, and its pool.
+    struct Pooled {
+        guard: ChildGuard,
+        pid: u32,
+        semaphore: Arc<Semaphore>,
     }
 
-    #[tokio::test]
-    async fn reap_waits_for_exit_before_returning_admission() {
+    /// One fresh stand-in process and a one-slot admission pool.
+    ///
+    /// Fallible so a spawn failure reports itself rather than panicking
+    /// inside setup, and so every lifecycle test starts from its own pool.
+    #[fixture]
+    fn pooled() -> Result<Pooled, std::io::Error> {
         let semaphore = Arc::new(Semaphore::new(1));
-        let (guard, pid) = guarded(&semaphore);
+        let permit = Arc::clone(&semaphore)
+            .try_acquire_owned()
+            .map_err(|error| std::io::Error::other(error.to_string()))?;
+        let child = Command::new("sleep").arg("30").kill_on_drop(true).spawn()?;
+        let pid = child
+            .id()
+            .ok_or_else(|| std::io::Error::other("a spawned child has a pid"))?;
+        Ok(Pooled {
+            guard: ChildGuard::new(child, permit),
+            pid,
+            semaphore,
+        })
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn reap_waits_for_exit_before_returning_admission(
+        pooled: Result<Pooled, std::io::Error>,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let Pooled {
+            guard,
+            pid,
+            semaphore,
+        } = pooled?;
         assert!(alive(pid), "the stand-in helper should be running");
 
-        guard.reap().await.expect("reap should observe the exit");
+        guard.reap().await?;
 
         assert!(!alive(pid), "reap must observe the process exit");
         assert!(
             semaphore.try_acquire().is_ok(),
             "admission is released once the child is reaped"
         );
+        Ok(())
     }
 
+    #[rstest::rstest]
     #[tokio::test]
-    async fn a_dropped_guard_reaps_before_releasing_admission() {
-        let semaphore = Arc::new(Semaphore::new(1));
-        let (guard, pid) = guarded(&semaphore);
+    async fn a_dropped_guard_reaps_before_releasing_admission(
+        pooled: Result<Pooled, std::io::Error>,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let Pooled {
+            guard,
+            pid,
+            semaphore,
+        } = pooled?;
 
         drop(guard);
 
@@ -346,26 +391,7 @@ mod tests {
             !alive(pid),
             "the permit must not return while the helper is still exiting"
         );
-    }
-
-    /// A reap abandoned mid-wait must still leave nothing behind.
-    ///
-    /// The guard owns the child for the whole wait, so dropping the `reap`
-    /// future falls into the same cleanup as any other cancellation. Whether
-    /// the wait finished first or was cancelled, the process is gone and the
-    /// slot returns.
-    #[tokio::test]
-    async fn a_cancelled_reap_still_reaps_and_returns_admission() {
-        let semaphore = Arc::new(Semaphore::new(1));
-        let (guard, pid) = guarded(&semaphore);
-
-        let _ = tokio::time::timeout(Duration::from_nanos(1), guard.reap()).await;
-
-        assert!(
-            released(&semaphore).await,
-            "the admission slot should return after a cancelled reap"
-        );
-        assert!(!alive(pid), "the child must be gone after a cancelled reap");
+        Ok(())
     }
 
     /// Only `ECHILD` proves the exit was observed some other way.

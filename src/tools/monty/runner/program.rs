@@ -93,18 +93,16 @@ mod tests {
 
     #[test]
     fn the_environment_override_wins_over_the_sibling_search() {
+        // A platform-native absolute path: `/nonexistent` is not absolute on
+        // Windows, where the override would then be refused.
+        let directory = tempfile::tempdir().expect("temp dir");
+        let override_path = directory.path().join(HELPER_NAME);
         let env = EnvContext::for_testing(
-            HashMap::from([(
-                HELPER_ENV.to_string(),
-                "/nonexistent/axinite-monty-helper".to_string(),
-            )]),
+            HashMap::from([(HELPER_ENV.to_string(), override_path.display().to_string())]),
             HashMap::new(),
         );
         let program = HelperProgram::resolve_from(&env).expect("the override resolves");
-        assert_eq!(
-            program.path(),
-            std::path::Path::new("/nonexistent/axinite-monty-helper")
-        );
+        assert_eq!(program.path(), override_path);
     }
 
     #[test]

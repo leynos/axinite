@@ -52,15 +52,39 @@ fn push_body_form(wrapped: &mut String, code: &str, entrypoint: &str) {
 
 /// Report whether `code` already declares the entrypoint function.
 ///
-/// The check is deliberately narrow: the guest may only name an identifier,
-/// so a top-level `async def <entrypoint>(` line is unambiguous. A nested
-/// definition is indented and so does not match, which keeps a body that
-/// happens to define a same-named local from being mistaken for the
-/// entrypoint.
+/// The check is deliberately narrow: a declaration must start at column zero,
+/// so a nested definition (which is indented) does not match. Text inside a
+/// triple-quoted string is skipped, because a docstring or a literal that
+/// happens to contain the declaration must not be mistaken for one.
 fn defines_entrypoint(code: &str, entrypoint: &str) -> bool {
     let declaration = format!("async def {entrypoint}(");
-    code.lines()
-        .any(|line| !line.starts_with(char::is_whitespace) && line.starts_with(&declaration))
+    let mut open_quote: Option<&str> = None;
+    for line in code.lines() {
+        if let Some(quote) = open_quote {
+            if delimiter_count(line, quote) % 2 == 1 {
+                open_quote = None;
+            }
+            continue;
+        }
+        if !line.starts_with(char::is_whitespace)
+            && !line.trim_start().starts_with('#')
+            && line.starts_with(&declaration)
+        {
+            return true;
+        }
+        for quote in ["\"\"\"", "'''"] {
+            if delimiter_count(line, quote) % 2 == 1 {
+                open_quote = Some(quote);
+                break;
+            }
+        }
+    }
+    false
+}
+
+/// Count non-overlapping occurrences of `delimiter` in `line`.
+fn delimiter_count(line: &str, delimiter: &str) -> usize {
+    line.match_indices(delimiter).count()
 }
 
 fn has_statement(code: &str) -> bool {
@@ -104,6 +128,32 @@ mod tests {
     }
 
     #[test]
+    #[test]
+    fn a_declaration_inside_a_string_is_not_the_entrypoint() {
+        let code = "text = \"\"\"\nasync def main(params, state):\n\"\"\"\nreturn {'result': text, 'state': state}";
+        let wrapped = wrapper(code, "main");
+        // Body form: every source line is indented under the generated
+        // function, so the trailing `return` stays inside it.
+        assert!(
+            wrapped.starts_with("async def main(params, state):\n    text = "),
+            "a string literal must not suppress the body wrapper: {wrapped}"
+        );
+        assert!(
+            wrapped.contains("    return {'result': text, 'state': state}\n"),
+            "the return must be wrapped into the function: {wrapped}"
+        );
+    }
+
+    #[test]
+    fn a_real_complete_entrypoint_is_preserved() {
+        let code = "async def main(params, state):\n    return {'result': 1, 'state': state}";
+        let wrapped = wrapper(code, "main");
+        assert_eq!(
+            wrapped,
+            "async def main(params, state):\n    return {'result': 1, 'state': state}\n\nawait main(params, state)\n"
+        );
+    }
+
     fn handles_a_body_without_a_trailing_newline() {
         let wrapped = wrapper("x = 1", "main");
         assert!(wrapped.contains("    x = 1\n"));

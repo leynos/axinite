@@ -15,6 +15,25 @@ use crate::tools::{ToolOutput, ToolRegistry, redact_params};
 /// This is the single canonical implementation of tool execution. All consumers
 /// (chat dispatcher, job worker, container runtime, scheduler subtasks) use this
 /// function instead of maintaining their own copies.
+///
+/// # Parameters
+///
+/// - `tools`: the registry the name is resolved against.
+/// - `safety`: the layer every output is routed through.
+/// - `tool_name`: the registered name to look up and execute.
+/// - `params`: the arguments, validated against the tool's schema.
+/// - `job_ctx`: the caller and job the tool runs for.
+///
+/// # Returns
+///
+/// The serialized tool output.
+///
+/// # Errors
+///
+/// Returns a not-found error for an unregistered name, and any validation,
+/// timeout, execution or serialization error the tool produces. The error text
+/// is the tool's own and has not been sanitized; callers that expose it outside
+/// the model's channel must pass it through [`sanitized_status_result`].
 pub async fn execute_tool_with_safety(
     tools: &ToolRegistry,
     safety: &SafetyLayer,
@@ -37,8 +56,24 @@ pub async fn execute_tool_with_safety(
 /// This is the shared pipeline used by both ordinary name lookup and the
 /// Monty broker: validate → timeout → execute → serialize. The broker resolves
 /// and pins the tool identity before calling it, so this function never
-/// consults the registry. Errors are sanitized before they are traced; the
-/// caller decides how the sanitized failure is surfaced.
+/// consults the registry.
+///
+/// # Parameters
+///
+/// - `tool`: the resolved implementation to run.
+/// - `safety`: the layer the parameters and output are routed through.
+/// - `params`: the arguments, validated against the tool's schema.
+/// - `job_ctx`: the caller and job the tool runs for.
+///
+/// # Returns
+///
+/// The serialized tool output.
+///
+/// # Errors
+///
+/// Returns any validation, timeout, execution or serialization error. The
+/// error text is sanitized before it is traced but is returned unsanitized, so
+/// a caller that surfaces it to a status sink must sanitize it again.
 pub async fn execute_resolved_tool_with_safety(
     tool: &dyn crate::tools::Tool,
     safety: &SafetyLayer,
@@ -170,6 +205,22 @@ fn trace_outcome<E: std::fmt::Display>(
 /// the data it was given, and for `exec_code` that text is guest-controlled.
 /// Callers that surface a result outside the model's channel use this so the
 /// redaction happens once, identically, on every path.
+///
+/// # Parameters
+///
+/// - `safety`: the layer the error text is sanitized through.
+/// - `tool_name`: the tool the result belongs to.
+/// - `result`: the outcome to rewrite.
+///
+/// # Returns
+///
+/// The original output for a success; a sanitized execution failure for an
+/// error.
+///
+/// # Errors
+///
+/// This function never fails on behalf of a successful result: it returns
+/// `Ok`. An input error is reported as an `Err` carrying the sanitized text.
 pub fn sanitized_status_result(
     safety: &SafetyLayer,
     tool_name: &str,

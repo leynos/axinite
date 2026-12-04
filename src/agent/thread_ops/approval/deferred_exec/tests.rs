@@ -167,11 +167,24 @@ fn env<'a>(pending: &'a PendingApproval) -> DeferredEnv<'a> {
     }
 }
 
+/// Record the implementations advertised for `pending`, as the dispatcher
+/// does when it creates the approval request.
+async fn advertise(agent: &Agent, pending: &PendingApproval, names: &[&str]) {
+    let mut advertised = std::collections::HashMap::new();
+    for name in names {
+        if let Some(tool) = agent.tools().get(name).await {
+            advertised.insert((*name).to_string(), tool);
+        }
+    }
+    crate::agent::thread_ops::approval::remember_advertised(pending.request_id, advertised);
+}
+
 #[tokio::test]
 async fn each_deferred_exec_code_call_issues_its_own_authority() {
     let agent = make_agent().await;
     let pending = pending();
     let exec = env(&pending);
+    advertise(&agent, &pending, &["alpha", "beta"]).await;
 
     let first = agent
         .deferred_job_context(
@@ -205,6 +218,7 @@ async fn a_deferred_ordinary_tool_runs_without_a_broker() {
     let agent = make_agent().await;
     let pending = pending();
     let exec = env(&pending);
+    advertise(&agent, &pending, &["alpha", "beta"]).await;
 
     let ctx = agent
         .deferred_job_context(&exec, "deferred_tool", &serde_json::json!({}))
@@ -220,6 +234,7 @@ async fn a_deferred_exec_code_outside_the_ceiling_is_refused() {
     let mut pending = pending();
     pending.permitted_tools = vec!["alpha".to_string()];
     let exec = env(&pending);
+    advertise(&agent, &pending, &["alpha", "beta"]).await;
 
     let refused = agent
         .deferred_job_context(
@@ -252,6 +267,7 @@ async fn a_deferred_exec_code_reaches_its_tool_with_a_broker() {
     .await;
     let pending = pending();
     let exec = env(&pending);
+    advertise(&agent, &pending, &["alpha", "beta"]).await;
 
     let results = agent
         .execute_runnable_deferred(&[exec_code_call("call-1", "alpha")], &exec)
@@ -279,6 +295,7 @@ async fn a_parallel_deferred_batch_issues_authority_per_call() {
     .await;
     let pending = pending();
     let exec = env(&pending);
+    advertise(&agent, &pending, &["alpha", "beta"]).await;
 
     let results = agent
         .execute_runnable_deferred(

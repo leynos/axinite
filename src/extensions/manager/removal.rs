@@ -28,6 +28,9 @@ impl ExtensionManager {
             .await
             .into_iter()
             .filter(|t| t.starts_with(&format!("{}_", name)))
+            // A server named `exec` must not take the built-in `exec_code`
+            // with it: built-ins are not the extension's to remove.
+            .filter(|t| !crate::tools::ToolRegistry::is_protected_tool_name(t))
             .collect();
 
         for tool_name in &tool_names {

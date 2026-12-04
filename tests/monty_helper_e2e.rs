@@ -117,7 +117,9 @@ async fn a_remote_tool_rejection_reaches_the_caller() {
     .await
     .expect_err("remote rejection");
 
-    assert!(matches!(error, ToolError::NotAuthorized(_)), "{error:?}");
+    // The callback was allowed and ran; the upstream refusal is an execution
+    // failure, not a policy refusal by the parent.
+    assert!(matches!(error, ToolError::ExecutionFailed(_)), "{error:?}");
     assert!(error.to_string().contains("tool_failed"), "{error}");
     assert_eq!(calls.load(Ordering::SeqCst), 1);
 }

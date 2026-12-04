@@ -111,4 +111,7 @@ pub enum RunError {
     /// The run exceeded its wall-clock budget.
     #[error("the code run exceeded its deadline")]
     Timeout,
+    /// The start request cannot be encoded within the frame ceiling.
+    #[error("the code run request exceeds the frame limit")]
+    RequestTooLarge,
 }

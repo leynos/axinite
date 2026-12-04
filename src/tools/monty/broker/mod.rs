@@ -6,7 +6,7 @@
 //! the callback must pass through. A callback that fails any check returns a
 //! typed [`BrokerDenial`] and performs no side effect.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use monty_protocol::{DenialCode, MAX_FRAME_BYTES, validate_arguments};
@@ -15,11 +15,44 @@ use serde_json::Value;
 use crate::context::JobContext;
 use crate::hooks::{HookEvent, HookOutcome};
 use crate::safety::SafetyLayer;
-use crate::tools::monty::capabilities::{SelectedTools, SelectionError};
+use crate::tools::monty::capabilities::{SelectedTools, SelectionError, ToolEntry};
 use crate::tools::{
     ApprovalRequirement, Tool, ToolRegistry, execute::execute_resolved_tool_with_safety,
     redact_params,
 };
+
+/// Resolve `requested` to the implementations advertised for this turn.
+///
+/// `advertised` is the caller's per-turn snapshot from name to implementation.
+/// A name outside it was never offered, and a name whose registered
+/// implementation is no longer the advertised one was replaced after it was
+/// offered. Both are refused: a name alone does not identify a tool.
+///
+/// # Errors
+///
+/// Returns [`SelectionError`] for a name outside the snapshot, a name the
+/// registry no longer resolves, or a replaced implementation.
+pub async fn advertised_entries(
+    tools: &ToolRegistry,
+    advertised: &HashMap<String, Arc<dyn Tool>>,
+    requested: &[String],
+) -> Result<Vec<ToolEntry>, SelectionError> {
+    let mut entries = Vec::with_capacity(requested.len());
+    for name in requested {
+        let Some(pinned) = advertised.get(name) else {
+            return Err(SelectionError::OutsideCallerAuthority { name: name.clone() });
+        };
+        let current = tools
+            .get(name)
+            .await
+            .ok_or_else(|| SelectionError::Unknown { name: name.clone() })?;
+        if !Arc::ptr_eq(&current, pinned) {
+            return Err(SelectionError::Replaced { name: name.clone() });
+        }
+        entries.push(ToolEntry::new(Arc::clone(pinned)));
+    }
+    Ok(entries)
+}
 
 /// The largest tool result the broker will hand to the helper.
 ///
@@ -155,6 +188,28 @@ impl BrokerContext {
         Ok(Self { table, services })
     }
 
+    /// Builds the authority from implementations that were already resolved.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SelectionError`] when an entry lies outside the caller's
+    /// ceiling or its schema is outside the guest's supported subset.
+    pub fn from_entries(
+        services: BrokerServices,
+        entries: Vec<ToolEntry>,
+    ) -> Result<Self, SelectionError> {
+        if let Some(entry) = entries
+            .iter()
+            .find(|entry| !services.policy.permits(entry.name()))
+        {
+            return Err(SelectionError::OutsideCallerAuthority {
+                name: entry.name().to_string(),
+            });
+        }
+        let table = SelectedTools::from_entries(entries)?;
+        Ok(Self { table, services })
+    }
+
     /// The selected table, for the start message.
     pub fn table(&self) -> &SelectedTools {
         &self.table
@@ -175,6 +230,28 @@ impl BrokerContext {
         name: &str,
         arguments: &Value,
         job_ctx: &JobContext,
+    ) -> Result<Value, BrokerDenial> {
+        self.mediate_until(name, arguments, job_ctx, None).await
+    }
+
+    /// Answers one callback, refusing to dispatch once `deadline` has passed.
+    ///
+    /// The caller's overall timeout cannot be relied on for this: the run
+    /// future and its timeout are polled together, so an already-ready
+    /// callback could dispatch on the poll where the deadline also expires.
+    /// The check here sits after every awaited check and immediately before
+    /// the tool runs.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`BrokerDenial`] when the call is refused or the deadline has
+    /// elapsed. No refusal dispatches a tool.
+    pub async fn mediate_until(
+        &self,
+        name: &str,
+        arguments: &Value,
+        job_ctx: &JobContext,
+        deadline: Option<tokio::time::Instant>,
     ) -> Result<Value, BrokerDenial> {
         if name == "exec_code" {
             return Err(BrokerDenial::new(
@@ -206,10 +283,14 @@ impl BrokerContext {
             arguments: &arguments,
             job_ctx,
         };
-        self.check_and_dispatch(&callback).await
+        self.check_and_dispatch(&callback, deadline).await
     }
 
-    async fn check_and_dispatch(&self, callback: &Callback<'_>) -> Result<Value, BrokerDenial> {
+    async fn check_and_dispatch(
+        &self,
+        callback: &Callback<'_>,
+        deadline: Option<tokio::time::Instant>,
+    ) -> Result<Value, BrokerDenial> {
         let Callback {
             name,
             index,
@@ -252,6 +333,15 @@ impl BrokerContext {
                 ),
             )
         })?;
+
+        // Last check before the effect: the hook and registry awaits above
+        // may have consumed the remaining budget.
+        if deadline.is_some_and(|deadline| tokio::time::Instant::now() >= deadline) {
+            return Err(BrokerDenial::new(
+                DenialCode::ToolFailed,
+                "run deadline elapsed before dispatch",
+            ));
+        }
 
         self.dispatch(entry.tool().as_ref(), callback).await
     }

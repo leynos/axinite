@@ -82,6 +82,16 @@ pub enum SelectionError {
         /// The name the caller's ceiling refused.
         name: String,
     },
+    /// The registered implementation is not the one that was advertised.
+    ///
+    /// A name alone does not identify a tool: the registry may replace an
+    /// entry under the same name after the model was offered it. Running the
+    /// replacement would execute code the model never saw.
+    #[error("tool {name:?} was replaced after it was advertised")]
+    Replaced {
+        /// The name whose implementation changed.
+        name: String,
+    },
 }
 
 /// One selected tool, pinned for a single run.

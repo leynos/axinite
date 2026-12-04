@@ -161,7 +161,7 @@ struct CallInFlight<'a> {
 async fn classify_tool_call(
     delegate: &ChatDelegate<'_>,
     call: CallInFlight<'_>,
-    advertised: &std::collections::HashSet<String>,
+    advertised: &std::collections::HashMap<String, std::sync::Arc<dyn crate::tools::Tool>>,
 ) -> ToolCallOutcome {
     let CallInFlight {
         idx,
@@ -172,7 +172,7 @@ async fn classify_tool_call(
     // this turn. A tool registered, replaced or un-attenuated after that
     // snapshot was taken was never offered, so it is refused here before a
     // hook or the registry can act on it.
-    if !advertised.contains(&rewritten.name) {
+    if !advertised.contains_key(&rewritten.name) {
         return ToolCallOutcome::Rejected(format!(
             "Tool '{}' was not advertised to the model in this turn",
             rewritten.name
@@ -208,7 +208,7 @@ async fn classify_tool_call(
 pub(super) async fn group_tool_calls(
     delegate: &ChatDelegate<'_>,
     tool_calls: &[crate::llm::ToolCall],
-    advertised: &std::collections::HashSet<String>,
+    advertised: &std::collections::HashMap<String, std::sync::Arc<dyn crate::tools::Tool>>,
 ) -> Result<(ToolBatch, Option<ApprovalCandidate>), Error> {
     let mut preflight: Vec<(crate::llm::ToolCall, PreflightOutcome)> = Vec::new();
     let mut runnable: Vec<(usize, crate::llm::ToolCall)> = Vec::new();
