@@ -73,7 +73,7 @@ jobs:
       # installs no second cargo-binstall.
       - name: Setup Rust
         id: setup-rust
-        uses: leynos/shared-actions/.github/actions/setup-rust@6cec89bac47a21cf756d68d638a9a510998e57f8
+        uses: leynos/shared-actions/.github/actions/setup-rust@51c817c24f20cd5e15376aaabeabd62a54bfc902
         with:
           rustflags: ''
           cache-provider: external
