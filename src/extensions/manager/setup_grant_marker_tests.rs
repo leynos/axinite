@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use super::setup_failing_store::FailingSecretsStore;
-use super::setup_fixture::{build_fixture_with, secret_op};
+use super::setup_fixture::{build_fixture, build_fixture_with, secret_op};
 use crate::extensions::ToolAuthState;
 use crate::secrets::{CreateSecretParams, NativeSecretsStore};
 
@@ -94,5 +94,94 @@ async fn a_purge_obligation_survives_a_failed_write_and_a_restart() {
             .await
             .expect("auth status"),
         ToolAuthState::NeedsAuth
+    );
+}
+
+/// Re-authorizing removes the stale grant and marker before storing the new one.
+#[tokio::test]
+async fn authorizing_again_removes_the_stale_grant_and_marker() {
+    let fixture = build_fixture("jmap", OAUTH_TOOL_MANIFEST);
+    for name in ["api_token", "api_token_scopes", "api_token_refresh_token"] {
+        fixture
+            .secrets
+            .create("test", CreateSecretParams::new(name, "old"))
+            .await
+            .expect("seed the stale grant");
+    }
+    fixture
+        .manager
+        .record_oauth_purge_pending("jmap")
+        .await
+        .expect("record the obligation");
+
+    fixture
+        .manager
+        .reconcile_grant_before_authorization("jmap")
+        .await
+        .expect("reconcile before authorizing");
+
+    assert!(
+        !fixture
+            .manager
+            .oauth_purge_pending("jmap")
+            .await
+            .expect("marker readable"),
+        "the stale obligation is cleared"
+    );
+    assert!(
+        !fixture
+            .secrets
+            .exists("test", "api_token")
+            .await
+            .expect("store readable"),
+        "the stale grant is removed before the new one is stored"
+    );
+
+    // A new authorization stores its token; a later submission must not purge it.
+    fixture
+        .secrets
+        .create("test", CreateSecretParams::new("api_token", "new"))
+        .await
+        .expect("store the new grant");
+    fixture
+        .manager
+        .apply_setup("jmap", Vec::new())
+        .await
+        .expect("an endpoint-only submission still reports");
+    assert!(
+        fixture
+            .secrets
+            .exists("test", "api_token")
+            .await
+            .expect("store readable"),
+        "the newly authorized grant survives later submissions"
+    );
+}
+
+/// A failed kind lookup stops the submission before any credential write.
+#[tokio::test]
+async fn a_kind_lookup_failure_blocks_the_credential_write() {
+    let fixture = build_fixture("jmap", OAUTH_TOOL_MANIFEST);
+    for directory in ["tools", "channels"] {
+        ambient_fs::remove_file(fixture._dir.path().join(directory).join("jmap.wasm"))
+            .expect("remove the installed marker");
+    }
+
+    let error = fixture
+        .manager
+        .apply_setup("jmap", vec![secret_op("token", "s3cret")])
+        .await
+        .expect_err("an unidentifiable extension cannot be written");
+    assert!(matches!(
+        error,
+        crate::extensions::ExtensionError::NotInstalled(_)
+    ));
+    assert!(
+        !fixture
+            .secrets
+            .exists("test", "token")
+            .await
+            .expect("store readable"),
+        "no credential is written when the grant obligation cannot be recorded"
     );
 }

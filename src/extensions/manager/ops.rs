@@ -159,11 +159,12 @@ impl ExtensionManager {
         kind_filter.is_none() || kind_filter == Some(kind)
     }
 
-    /// Narrow lookup for callers that only need the installed kind.
+    /// Narrow lookup for display callers that only need the installed kind.
     ///
     /// A name that is not installed reports `None`; other lookup errors are
-    /// also folded into `None` because callers use this only for display.
-    pub async fn installed_kind(&self, name: &str) -> Option<ExtensionKind> {
+    /// also folded into `None`. This is display-only: a write decision must
+    /// use the fallible kind lookup instead.
+    pub async fn installed_kind_for_display(&self, name: &str) -> Option<ExtensionKind> {
         self.determine_installed_kind(name).await.ok()
     }
 

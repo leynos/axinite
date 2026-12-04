@@ -164,6 +164,14 @@ impl ExtensionManager {
             return Ok(AuthResult::no_auth_required(name, ExtensionKind::WasmTool));
         };
 
+        // A pending purge belongs to the previous credential. Remove that
+        // grant and its marker before storing or authorizing a new one.
+        if auth.oauth.is_some() {
+            self.reconcile_grant_before_authorization(name)
+                .await
+                .map_err(|error| ExtensionError::AuthFailed(error.to_string()))?;
+        }
+
         // Check env var first: store its value as a secret
         if let Some(value) = env_var_token(&auth) {
             self.store_tool_secret(name, &auth.secret_name, &value)
@@ -202,11 +210,31 @@ impl ExtensionManager {
         &self,
         name: &str,
     ) -> Option<crate::tools::wasm::CapabilitiesFile> {
+        self.read_tool_capabilities(name).await.ok().flatten()
+    }
+
+    /// Read a WASM tool's capabilities file, distinguishing absence from
+    /// unreadable or invalid content.
+    pub(super) async fn read_tool_capabilities(
+        &self,
+        name: &str,
+    ) -> Result<Option<crate::tools::wasm::CapabilitiesFile>, ExtensionError> {
         let cap_path = self
             .wasm_tools_dir
             .join(format!("{}.capabilities.json", name));
-        let cap_bytes = tokio::fs::read(&cap_path).await.ok()?;
-        crate::tools::wasm::CapabilitiesFile::from_bytes(&cap_bytes).ok()
+        match tokio::fs::read(&cap_path).await {
+            Ok(bytes) => crate::tools::wasm::CapabilitiesFile::from_bytes(&bytes)
+                .map(Some)
+                .map_err(|error| {
+                    ExtensionError::Other(format!(
+                        "invalid capabilities file for '{name}': {error}"
+                    ))
+                }),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(ExtensionError::Other(format!(
+                "failed to read capabilities file for '{name}': {error}"
+            ))),
+        }
     }
 
     /// Collect merged OAuth scopes from all installed tools sharing the same secret_name.

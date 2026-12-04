@@ -6,7 +6,6 @@
 //! - [`error`] holds semantic failures and rejection categories.
 //! - [`endpoint`] validates endpoint URLs offline.
 //! - [`policy`] plans setup operations without performing I/O.
-//! - [`manifest`] normalizes shipped capabilities manifests, including the
 //!   legacy `required_secrets` form, into typed declarations.
 //! - [`binding`] defines scoped ciphertext records and the driven repository
 //!   port.
@@ -18,7 +17,6 @@
 pub mod binding;
 pub mod endpoint;
 pub mod error;
-pub mod manifest;
 pub mod model;
 pub mod policy;
 pub mod service;
@@ -42,16 +40,12 @@ mod endpoint_tests;
 mod planning_tests;
 #[cfg(test)]
 mod service_tests;
-#[cfg(test)]
-mod tests;
-
 pub use binding::{
     BindingFuture, BindingRecord, BindingScope, BindingStoreError, EndpointBindingRepository,
     MAX_BINDING_BATCH, NativeEndpointBindingRepository, StoredBinding,
 };
 pub use endpoint::{validate_endpoint_url, validation_policy_version};
 pub use error::{EndpointRejection, SetupError};
-pub use manifest::{normalize_channel_setup, normalize_tool_setup};
 pub use model::{
     CredentialName, ENDPOINT_ENVELOPE_VERSION, ENDPOINT_VALIDATION_POLICY_VERSION, EndpointField,
     EndpointKind, EndpointName, EndpointUrl, FieldKey, FieldKeyKind, MAX_ENDPOINT_KIND_BYTES,

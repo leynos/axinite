@@ -32,7 +32,7 @@ pub async fn extensions_setup_handler(
         .map_err(|e| internal_error("Failed to load extension setup schema", e))?;
 
     let kind = ext_mgr
-        .installed_kind(&name)
+        .installed_kind_for_display(&name)
         .await
         .map(|kind| kind.to_string())
         .unwrap_or_default();

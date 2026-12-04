@@ -512,6 +512,18 @@ survive a restart. Without a master key the endpoint fields are unavailable:
 the panel reports that binding storage is unavailable rather than pretending
 the fields are empty.
 
+#### Removing an extension
+
+Removing an extension clears its stored endpoint bindings before the extension
+is deleted.
+
+- If the extension declares endpoint fields and binding storage is
+  unavailable, removal is refused with "endpoint binding storage is
+  unavailable". Restore `SECRETS_MASTER_KEY`, the OS keychain access, or the
+  database, and retry.
+- A failed binding cleanup stops removal and leaves the extension in place.
+  Fix the fault and retry the removal.
+
 ### Feature flags
 
 The UI reads its flags from `GET /api/features`. Each flag resolves in this

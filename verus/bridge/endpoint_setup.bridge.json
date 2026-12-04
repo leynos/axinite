@@ -45,7 +45,7 @@
     "src/extensions/setup/policy.rs": "7393c4bb680291e3c7e18594408e3351cd4e0af802cafbc459e2b2555db06116",
     "src/extensions/setup/model.rs": "dd4b771bfc8100acbfc77ca7590cb78981f6170aa85451806f2a5db74fa04356",
     "src/extensions/setup/service.rs": "081b1d4679896d4cdc74392122d45649f6c8d5c779e25810336139d62a336440",
-    "src/extensions/manager/setup_schema.rs": "fb7ca4258deea47b7c7fd5bb9c73680929b288a55ac056f4cd3f4620ab5d845e",
+    "src/extensions/manager/setup_schema.rs": "3e6d98b9ef58def3a72b7b2da1075b7a6a5b07104d5b2abf84336c27b2587eda",
     "verus/endpoint_setup.rs": "0ef049a8b41d9c65072aefda7d11ac02aa20be45e9c12f2dd6db81f53d429095",
     "src/extensions/manager/setup_state.rs": "925124462b92f8b591a5b3f0403ef1e239bed9a145e4b9850ab372e37eadcd1c"
   },

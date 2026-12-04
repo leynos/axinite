@@ -75,3 +75,5 @@ pub use types::{
 };
 
 pub use store::in_memory::InMemorySecretsStore;
+
+mod binding_crypto;

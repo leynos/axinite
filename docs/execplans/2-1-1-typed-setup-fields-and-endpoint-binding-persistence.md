@@ -1192,6 +1192,29 @@ explicit operations; never imply that an error proves no commit occurred.
     (4/0 and 28/0), `make rust-audit` (0 vulnerabilities), and E2E
     (44 passed, 1 skipped) on the working tree. The final committed-tree
     scrutineer run and the hosted re-review remain.
+- [x] 2026-12-04: Rebased onto `main` at `7fb164b3` (Ed25519 advisory fix);
+  lockfiles were reconciled to the target's `ed25519-dalek 3.0.0` state. The
+  hosted re-review of `6be8c6aa` raised five findings and five pre-merge checks:
+  - **Grant reconciliation.** Re-authorizing a tool removes the stale grant and
+    its purge marker before storing the new grant, so a later submission
+    cannot delete a grant the user has just approved. A marker-read failure
+    after a credential write is reported through `settle_setup` with the
+    field outcomes retained.
+  - **Provider checks.** Telegram 429 is an unavailable check, not a rejected
+    token. `oauth_grant_configured` is fallible and its kind/capabilities
+    errors stop the submission before a write; the display-only kind lookup is
+    renamed.
+  - **Domain boundaries.** Manifest normalization moved to the manager as the
+    adapter composition layer, `BindingCrypto` has no implementation in the
+    domain tree, and the environment read is recorded as an ADR exception.
+  - **Clients and docs.** Chat-card OAuth links require HTTPS, the RFC states
+    the optional-field rule, the RFC/guide/migration/user-guide records cover
+    removal and the audit exception, and the E2E setup now uses an
+    out-of-worktree virtualenv.
+  - **Tests.** Added activation success/failure and OAuth URL tests, SSE
+    publication tests, grant reconciliation and kind-gate tests, and the OAuth
+    read-back case. The E2E synthetic `.wasm` marker cannot activate, so
+    activation success is covered by the manager tests instead.
 
 ## Surprises & discoveries
 

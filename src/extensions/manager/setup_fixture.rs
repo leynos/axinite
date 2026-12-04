@@ -5,6 +5,7 @@
 
 use std::sync::Arc;
 
+use crate::extensions::activation::{WasmChannelActivationPort, WasmToolActivationPort};
 use crate::extensions::setup::binding_test_support::{MemoryRepository, crypto};
 use crate::extensions::setup::{
     CredentialName, EndpointBindingRepository, EndpointName, FieldKey, SetupOperation,
@@ -82,6 +83,42 @@ fn build_fixture_full(
     store: Option<Arc<dyn SecretsStore + Send + Sync>>,
     with_bindings: bool,
 ) -> Fixture {
+    build_fixture_ports(
+        name,
+        manifest,
+        store,
+        with_bindings,
+        Arc::new(NoOpWasmToolActivation),
+        Arc::new(NoOpWasmChannelActivation),
+    )
+}
+
+/// Build a fixture with explicit activation ports.
+pub(super) fn build_fixture_with_ports(
+    name: &str,
+    manifest: &str,
+    store: Option<Arc<dyn SecretsStore + Send + Sync>>,
+    tool_activation: Arc<dyn WasmToolActivationPort>,
+    channel_activation: Arc<dyn WasmChannelActivationPort>,
+) -> Fixture {
+    build_fixture_ports(
+        name,
+        manifest,
+        store,
+        true,
+        tool_activation,
+        channel_activation,
+    )
+}
+
+fn build_fixture_ports(
+    name: &str,
+    manifest: &str,
+    store: Option<Arc<dyn SecretsStore + Send + Sync>>,
+    with_bindings: bool,
+    tool_activation: Arc<dyn WasmToolActivationPort>,
+    channel_activation: Arc<dyn WasmChannelActivationPort>,
+) -> Fixture {
     let dir = tempfile::tempdir().expect("temp dir");
     let tools_dir = dir.path().join("tools");
     let channels_dir = dir.path().join("channels");
@@ -107,8 +144,8 @@ fn build_fixture_full(
         relay_config: None,
         gateway_token: None,
         mcp_activation: Arc::new(NoOpMcpActivation),
-        wasm_tool_activation: Arc::new(NoOpWasmToolActivation),
-        wasm_channel_activation: Arc::new(NoOpWasmChannelActivation),
+        wasm_tool_activation: tool_activation,
+        wasm_channel_activation: channel_activation,
         mcp_clients: crate::extensions::McpClientsMap::default(),
         secrets: Arc::clone(&secrets),
         tool_registry: Arc::new(ToolRegistry::new()),

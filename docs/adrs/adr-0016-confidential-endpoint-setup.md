@@ -117,6 +117,11 @@ writes against removal cleanup only inside one application instance; a
 multi-instance deployment needs database-level serialization for the same
 guarantee.
 
+`auth_requirement_state` reads a declared environment variable with
+`std::env::var` because the manager has no injected environment snapshot. The
+read is isolated to that readiness check and is tracked for migration to an
+environment port by issue #333.
+
 ## Implementation record
 
 The module layout the implementation settled on:

@@ -1,8 +1,8 @@
-//! Behavioural tests for setup declaration normalization.
+//! Behavioural tests for the adapter manifest normalization.
 
-use super::error::SetupError;
-use super::manifest::{normalize_channel_setup, normalize_tool_setup};
-use super::model::{EndpointField, SecretField, SetupField};
+use crate::extensions::setup::{EndpointField, SecretField, SetupError, SetupField};
+
+use super::setup_manifest::{normalize_channel_setup, normalize_tool_setup};
 
 use crate::channels::wasm::{
     AutoGenerateSchema, SecretSetupSchema, SetupSchema as ChannelSetupSchema,

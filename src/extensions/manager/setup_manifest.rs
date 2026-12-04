@@ -1,19 +1,16 @@
-//! Normalization of capabilities manifests into typed setup declarations.
+//! Adapter translation of capabilities manifests into typed declarations.
 //!
-//! This is the only place where the shipped `setup.required_secrets` form is
-//! understood. Every runtime consumer works with [`SetupField`] values, so a
-//! legacy secret declaration and a typed secret declaration are
-//! indistinguishable after normalization.
+//! This composition-layer module is the only place where the shipped
+//! `setup.required_secrets` form and the adapter schema types are understood.
+//! Every runtime consumer works with domain [`SetupField`] values.
 
 use crate::channels::wasm::SecretSetupSchema;
 use crate::channels::wasm::SetupSchema as ChannelSetupSchema;
-use crate::tools::wasm::{ToolSecretSetupSchema, ToolSetupFieldSchema};
-
-use super::error::SetupError;
-use super::model::{
-    CredentialName, EndpointField, EndpointKind, EndpointName, SecretField, SetupField,
+use crate::extensions::setup::{
+    CredentialName, EndpointField, EndpointKind, EndpointName, SecretField, SetupError, SetupField,
+    validate_declarations,
 };
-use super::policy::validate_declarations;
+use crate::tools::wasm::{ToolSecretSetupSchema, ToolSetupFieldSchema};
 
 /// Normalize a tool's setup schema into typed declarations.
 ///

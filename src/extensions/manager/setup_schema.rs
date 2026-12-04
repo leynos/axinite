@@ -5,14 +5,12 @@
 //! source of truth for readiness: a field is satisfied only when the stores
 //! say so, and a store failure is an error rather than an empty answer.
 
-use crate::extensions::setup::{
-    BindingScope, EndpointStatus, SetupField, SetupOperation, normalize_channel_setup,
-    normalize_tool_setup,
-};
+use crate::extensions::setup::{BindingScope, EndpointStatus, SetupField, SetupOperation};
 use crate::extensions::{ExtensionError, ExtensionKind, ToolAuthState};
 use crate::tools::wasm::CapabilitiesFile;
 
 use super::ExtensionManager;
+use super::setup_manifest::{normalize_channel_setup, normalize_tool_setup};
 
 pub use super::setup_state::{
     AuthRequirement, BlockerReason, SecretStatus, SetupBlocker, SetupSnapshot,

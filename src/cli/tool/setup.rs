@@ -5,7 +5,8 @@ use std::path::PathBuf;
 
 use tokio::fs;
 
-use crate::extensions::setup::{EndpointField, SecretField, SetupField, normalize_tool_setup};
+use crate::extensions::manager::normalize_tool_setup;
+use crate::extensions::setup::{EndpointField, SecretField, SetupField};
 use crate::secrets::CreateSecretParams;
 use crate::tools::wasm::CapabilitiesFile;
 

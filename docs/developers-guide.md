@@ -1804,6 +1804,12 @@ interoperability is checked independently of Dalek's signer. These application
 tests complement the upstream arithmetic fix; they do not claim exhaustive
 coverage of every CPU backend.
 
+`make audit` ignores RUSTSEC-2026-0371, which marks `zbus_names` unmaintained.
+The crate is pulled in only by the Linux D-Bus credential-store path (`zbus` →
+`secret-service`), no patched release exists, and it is not on the
+endpoint-setup path. Removing the exception therefore means dropping that
+integration; revisit it when `zbus_names` is replaced.
+
 ## 9. Repository bootstrap
 
 From the repository root:
@@ -2926,13 +2932,15 @@ Migration guidance:
 
 ## 23. End-to-end (E2E) prerequisites
 
-For browser-based tests:
+For browser-based tests, build the virtualenv outside the worktree because
+`make interrogate` scans `tests/`:
 
 ```bash
-python3 --version
 cd tests/e2e
-pip install -e .
-playwright install --with-deps chromium
+uv venv --python 3.12 /tmp/axinite-e2e-venv
+uv pip install --python /tmp/axinite-e2e-venv/bin/python -e .
+/tmp/axinite-e2e-venv/bin/playwright install --with-deps chromium
+/tmp/axinite-e2e-venv/bin/python -m pytest scenarios/
 ```
 
 The CI E2E workflow currently builds the binary once, uploads it, and fans test
@@ -5123,6 +5131,7 @@ policy stays testable without I/O and both database backends share one contract.
 | Planner          | `src/extensions/setup/policy.rs`                                              | `plan_setup(declarations, operations)` → ordered effects; rejects an invalid batch before any write. |
 | Manifests        | `src/extensions/setup/manifest.rs`                                            | Normalizes legacy `required_secrets` and typed `fields`; rejects mixing both.                        |
 | Records and port | `src/extensions/setup/binding.rs`                                             | Scoped ciphertext records plus the dyn/native repository pair.                                       |
+| Sealing port     | `src/extensions/setup/service_crypto.rs`                                      | `BindingCrypto` trait: seal and authenticate bytes without owning record policy.                     |
 | Service          | `src/extensions/setup/service.rs`                                             | Seals with associated data, deletes, and derives `Configured`/`Missing`/`Stale`/`Corrupt`.           |
 | Adapters         | `src/db/endpoint_bindings/`                                                   | PostgreSQL and libSQL implementations and the backend-selecting factory.                             |
 | Manager          | `src/extensions/manager/setup_{schema,apply,activation,generate,provider}.rs` | Reads declarations, executes effects, reports per-field outcomes, and gates activation.              |

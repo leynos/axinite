@@ -254,3 +254,79 @@ async fn an_unknown_request_member_is_rejected() {
     assert_eq!(json["category"], "malformed_request");
     assert!(!response.contains("value"));
 }
+
+#[cfg(all(feature = "libsql", feature = "test-helpers"))]
+#[tokio::test]
+async fn a_settled_submission_publishes_one_auth_completed_event() {
+    use futures::StreamExt;
+
+    let fixture = setup_fixture();
+    let mut events = fixture
+        .state
+        .sse
+        .subscribe_raw()
+        .expect("subscribe to the gateway stream");
+    let body = serde_json::json!({
+        "secrets": {"token": "s3cret"},
+        "endpoints": {"set": {"calendar": "https://mail.example.com/caldav"}}
+    })
+    .to_string();
+
+    let (status, response) = send(
+        setup_router(Arc::clone(&fixture.state)),
+        "POST",
+        Some(&body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let json: serde_json::Value = serde_json::from_str(&response).expect("json");
+
+    let event = tokio::time::timeout(std::time::Duration::from_secs(1), events.next())
+        .await
+        .expect("an event is published")
+        .expect("the stream stays open");
+    match event {
+        crate::channels::web::types::SseEvent::AuthCompleted {
+            extension_name,
+            success,
+            message,
+        } => {
+            assert_eq!(extension_name, "jmap");
+            assert!(success);
+            assert_eq!(message, json["message"].as_str().expect("message"));
+        }
+        other => panic!("unexpected event: {other:?}"),
+    }
+}
+
+#[cfg(all(feature = "libsql", feature = "test-helpers"))]
+#[tokio::test]
+async fn a_rejected_submission_publishes_no_auth_completed_event() {
+    use futures::StreamExt;
+
+    let fixture = setup_fixture();
+    let mut events = fixture
+        .state
+        .sse
+        .subscribe_raw()
+        .expect("subscribe to the gateway stream");
+    let body = serde_json::json!({
+        "endpoints": {"set": {"calendar": "http://plain.example.com/"}}
+    })
+    .to_string();
+
+    let (status, _) = send(
+        setup_router(Arc::clone(&fixture.state)),
+        "POST",
+        Some(&body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(200), events.next())
+            .await
+            .is_err(),
+        "a rejected submission must not publish an auth_completed event"
+    );
+}

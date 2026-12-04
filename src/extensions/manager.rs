@@ -22,6 +22,8 @@ mod setup_apply;
 mod setup_effects;
 mod setup_generate;
 mod setup_grant;
+mod setup_manifest;
+pub use setup_manifest::{normalize_channel_setup, normalize_tool_setup};
 mod setup_provider;
 mod setup_result;
 mod setup_schema;
@@ -355,6 +357,8 @@ fn combine_install_errors(
 }
 
 #[cfg(test)]
+mod setup_activation_tests;
+#[cfg(test)]
 mod setup_bdd;
 #[cfg(test)]
 mod setup_channel_auth_tests;
@@ -366,6 +370,8 @@ pub(crate) mod setup_failing_store;
 mod setup_fixture;
 #[cfg(test)]
 mod setup_grant_marker_tests;
+#[cfg(test)]
+mod setup_manifest_tests;
 #[cfg(test)]
 mod setup_readiness_tests;
 #[cfg(test)]

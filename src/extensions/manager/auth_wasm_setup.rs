@@ -26,7 +26,7 @@ impl ExtensionManager {
         // `required_secrets` would miss a tool that declares its OAuth client
         // credentials through the typed schema.
         let Ok(declarations) =
-            crate::extensions::setup::normalize_tool_setup(&setup.required_secrets, &setup.fields)
+            super::setup_manifest::normalize_tool_setup(&setup.required_secrets, &setup.fields)
         else {
             return (None, None);
         };

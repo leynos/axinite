@@ -144,8 +144,9 @@ Roadmap 2.1.1 now delivers the setup half of this proposal in `axinite`:
   `EndpointBindingService` as AES-256-GCM ciphertext whose associated data
   binds the user, extension, endpoint, kind, envelope version, and validation
   policy, on both PostgreSQL and libSQL;
-- activation requires every declared field, and a credential write purges the
-  tool's previous OAuth grant.
+- activation requires every declared required field; an absent optional field
+  does not block readiness, but a stale or corrupt optional field does. A
+  credential write purges the tool's previous OAuth grant.
 
 Delegated request execution (capability schema, WIT plumbing, redaction, and
 approval) remains proposed. See

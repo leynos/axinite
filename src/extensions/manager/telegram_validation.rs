@@ -49,12 +49,21 @@ pub(super) async fn validate_telegram_bot_token(token: &str) -> Result<(), Teleg
     if status.is_success() {
         return Ok(());
     }
-    if status.is_client_error() {
-        return Err(TelegramTokenError::Rejected(status));
+    Err(status_error(status))
+}
+
+/// Classify a failed response without quoting the token or request URL.
+fn status_error(status: reqwest::StatusCode) -> TelegramTokenError {
+    // A rate-limited check says nothing about the token itself.
+    if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
+        return TelegramTokenError::Unavailable(format!(
+            "Telegram API rate limited the check ({status})"
+        ));
     }
-    Err(TelegramTokenError::Unavailable(format!(
-        "Telegram API returned {status}"
-    )))
+    if status.is_client_error() {
+        return TelegramTokenError::Rejected(status);
+    }
+    TelegramTokenError::Unavailable(format!("Telegram API returned {status}"))
 }
 
 /// Format a failed request without the URL that embeds the token.
@@ -66,7 +75,23 @@ fn request_error(error: reqwest::Error) -> TelegramTokenError {
 mod tests {
     //! Error-formatting tests for the token-bearing request URL.
 
-    use super::{TelegramTokenError, request_error};
+    use super::{TelegramTokenError, request_error, status_error};
+
+    #[test]
+    fn a_rate_limited_check_is_unavailable_not_rejected() {
+        assert!(matches!(
+            status_error(reqwest::StatusCode::TOO_MANY_REQUESTS),
+            TelegramTokenError::Unavailable(_)
+        ));
+        assert!(matches!(
+            status_error(reqwest::StatusCode::UNAUTHORIZED),
+            TelegramTokenError::Rejected(_)
+        ));
+        assert!(matches!(
+            status_error(reqwest::StatusCode::BAD_GATEWAY),
+            TelegramTokenError::Unavailable(_)
+        ));
+    }
 
     #[test]
     fn a_rejected_token_names_only_the_status() {

@@ -97,7 +97,9 @@ impl ExtensionManager {
         mut operations: Vec<SetupOperation>,
     ) -> Result<SetupApplication, ExtensionError> {
         // Serialize with removal's scope cleanup: a submission must not write
-        // a binding after the extension's scope has been cleared.
+        // a binding after the extension's scope has been cleared. This lock is
+        // process-local; multi-instance deployments need database-level
+        // serialization (ADR 0016).
         let lock = self.setup_lock(name).await;
         let _guard = lock.lock().await;
 
@@ -112,8 +114,13 @@ impl ExtensionManager {
 
         // A written credential invalidates any existing OAuth grant, even
         // when this submission ends ambiguously or the read-back fails. An
-        // endpoint-only edit leaves the grant alone.
-        let grant_cleanup_error = self.purge_grant_if_needed(name, &execution).await?;
+        // endpoint-only edit leaves the grant alone. A failure to read the
+        // marker after the write is treated as a failed cleanup so the
+        // recorded outcomes survive and activation stays blocked.
+        let grant_cleanup_error = match self.purge_grant_if_needed(name, &execution).await {
+            Ok(error) => error,
+            Err(error) => Some(error.to_string()),
+        };
 
         self.settle_setup(name, execution, grant_cleanup_error)
             .await
@@ -207,7 +214,7 @@ impl ExtensionManager {
     ) -> Result<Option<String>, ExtensionError> {
         // Only a tool with an OAuth grant can owe a purge; skipping the read
         // keeps an unavailable marker store from failing unrelated tools.
-        if !self.oauth_grant_configured(name).await {
+        if !self.oauth_grant_configured(name).await? {
             return Ok(None);
         }
         let purge_pending = self.oauth_purge_pending(name).await?;
@@ -247,7 +254,7 @@ impl ExtensionManager {
             .effects()
             .iter()
             .any(|effect| matches!(effect, PlannedEffect::WriteSecret { .. }));
-        if !writes_secret || !self.oauth_grant_configured(name).await {
+        if !writes_secret || !self.oauth_grant_configured(name).await? {
             return Ok(());
         }
         self.record_oauth_purge_pending(name).await

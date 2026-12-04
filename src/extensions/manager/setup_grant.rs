@@ -52,6 +52,21 @@ impl ExtensionManager {
         Ok(())
     }
 
+    /// Remove a stale grant and its marker before a new grant is stored.
+    ///
+    /// The next authorization must not inherit the obligation to purge the
+    /// previous credential, or a later submission would delete the grant the
+    /// user has just approved.
+    pub(super) async fn reconcile_grant_before_authorization(
+        &self,
+        name: &str,
+    ) -> Result<(), ExtensionError> {
+        if self.oauth_purge_pending(name).await? {
+            self.purge_tool_oauth_tokens(name).await?;
+        }
+        Ok(())
+    }
+
     /// Whether a previous credential write still owes an OAuth grant purge.
     pub(super) async fn oauth_purge_pending(&self, name: &str) -> Result<bool, ExtensionError> {
         self.secrets
@@ -69,17 +84,20 @@ impl ExtensionManager {
     }
 
     /// Whether the tool has an OAuth grant that a credential write invalidates.
-    pub(super) async fn oauth_grant_configured(&self, name: &str) -> bool {
+    ///
+    /// A failed kind lookup or capabilities read is an error, not "no grant":
+    /// the caller must not write a credential without recording the purge.
+    pub(super) async fn oauth_grant_configured(&self, name: &str) -> Result<bool, ExtensionError> {
         if !matches!(
-            self.determine_installed_kind(name).await,
-            Ok(ExtensionKind::WasmTool)
+            self.determine_installed_kind(name).await?,
+            ExtensionKind::WasmTool
         ) {
-            return false;
+            return Ok(false);
         }
-        self.load_tool_capabilities(name)
-            .await
+        let capabilities = self.read_tool_capabilities(name).await?;
+        Ok(capabilities
             .and_then(|cap| cap.auth)
-            .is_some_and(|auth| auth.oauth.is_some())
+            .is_some_and(|auth| auth.oauth.is_some()))
     }
 
     /// Record that the grant purge must be retried.

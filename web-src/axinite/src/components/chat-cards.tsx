@@ -186,7 +186,7 @@ export const AuthCard = (props: {
             screen, so we render this same card in token-only mode (no OAuth
             button) and rely on the manual token path instead.
           */}
-          <Show when={props.authUrl && isHttpUrl(props.authUrl)}>
+          <Show when={props.authUrl && isHttpsUrl(props.authUrl)}>
             <button
               class="chat-preview__auth-card-oauth"
               type="button"
