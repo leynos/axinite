@@ -332,6 +332,17 @@ dependency, or proof-design deviation requires renewed approval.
     release target runs the staged parent itself and the CI worker job runs
     the pair inside the image; both require the pass line. Sentinel scans now
     cover the status and thread-history sinks and the approval display.
+  - [x] (2026-12-04) Integrated `main` after the prerequisite landed. The
+    Ed25519 prerequisite merged as `7fb164b3`, so the branch merged
+    `origin/main` (16 commits, including the complexity ratchets) and the PR
+    retargeted to `main`. Four merge conflicts kept main's extracted
+    structure and re-applied this branch's semantics. The merged tree then
+    cleared main's ratcheted Whitaker findings and one CodeScene finding.
+    Evidence at `19e18bb6`: twelve gates green (4,782 workspace tests,
+    2,143 workflow contracts, 34 helper, 5 behavioural, 26 process, release
+    doctor round trip and 26 staged tests, 4 + 27 Verus obligations,
+    spelling, markdownlint, audit); hosted `test.yml` green with 39 checks
+    passed and only the two review bots skipped; CodeScene and Gecko pass.
   - [ ] Delivery to the PR through the babysitting process.
 - [x] (2026-11-18) Docs updated; roadmap item 2.2.1 checked.
 
