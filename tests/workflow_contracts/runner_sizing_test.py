@@ -162,11 +162,11 @@ def test_the_sampler_starts_after_the_checkout(job: Job) -> None:
 #: pull request that changes it.
 REVIEWED_SHAPES: dict[tuple[str, str], tuple[str, str]] = {
     ("code_style.yml", "format"): (
-        "ubicloud-standard-4",
+        "ubicloud-standard-2",
         (
-            "compiles nothing, but `make nixie` renders Mermaid through a headless "
-            "browser and the sampler measured 6,741 MiB of the smaller shape's "
-            "7,940 MiB, which leaves no room for a cold run"
+            "compiles nothing and sits on the developer feedback path; `make nixie` "
+            "renders Mermaid through merman-cli, and the sampler measured a 2,334 MiB "
+            "peak, 29 % of the 7,940 MiB a -2 presents (run 47342040144)"
         ),
     ),
     ("code_style.yml", "clippy"): (
@@ -224,11 +224,12 @@ REVIEWED_SHAPES: dict[tuple[str, str], tuple[str, str]] = {
         "compiles the workspace to wasm32-wasip2, 277 s",
     ),
     ("test.yml", "msrv"): (
-        "ubicloud-standard-4",
+        "ubicloud-standard-2",
         (
             "checks every target of the workspace on the stable MSRV compiler and "
-            "runs no tests; provisional, on the shape of the other whole-workspace "
-            "compiles, until the first run reports a peak"
+            "runs no tests, off the critical path; it peaked at 4,029 MiB, 51 % of "
+            "the 7,940 MiB a -2 presents, with every Rust compile a cache hit "
+            "(run 47093301625)"
         ),
     ),
     ("test.yml", "docker-build"): (
