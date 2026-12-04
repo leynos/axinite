@@ -183,6 +183,18 @@ pub async fn run(
     NativeTool::execute(&ExecCodeTool::with_helper(helper), params, ctx).await
 }
 
+/// Runs one guest program with explicit `params`.
+pub async fn run_with_params(
+    helper: &Path,
+    ctx: &JobContext,
+    code: &str,
+    allowed: &[&str],
+    params: Value,
+) -> Result<ToolOutput, ToolError> {
+    let arguments = json!({"code": code, "allowed_tools": allowed, "params": params});
+    NativeTool::execute(&ExecCodeTool::with_helper(helper), arguments, ctx).await
+}
+
 /// Writes an executable shell script into `directory`.
 pub fn write_script(directory: &Path, name: &str, body: &str) -> PathBuf {
     let path = directory.join(name);

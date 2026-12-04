@@ -23,7 +23,9 @@ use axinite::safety::SafetyLayer;
 use axinite::tools::monty::broker::{BrokerContext, BrokerServices, CallerPolicy};
 use axinite::tools::{ApprovalRequirement, ToolError, ToolRegistry};
 use serde_json::{Value, json};
-use support::{context_with, failing_stub, policy, run, skip_without_helper, stub};
+use support::{
+    context_with, failing_stub, policy, run, run_with_params, skip_without_helper, stub,
+};
 
 #[tokio::test]
 async fn runs_a_guest_that_calls_an_allowed_tool() {
@@ -283,4 +285,39 @@ async fn a_script_error_is_reported_as_a_failed_run() {
         .expect_err("script error");
     assert!(matches!(error, ToolError::ExecutionFailed(_)), "{error:?}");
     assert!(error.to_string().contains("boom"), "{error}");
+}
+
+/// A sentinel that matches none of the leak detector's credential shapes.
+const OPAQUE_SENTINEL: &str = "SENTINEL-TOKEN-7f3c9a1e";
+
+/// A guest exception that echoes a sensitive input is scrubbed.
+///
+/// The value is an ordinary string, so the pattern-based leak detector cannot
+/// recognise it; the exact values the call marked sensitive must be removed.
+#[tokio::test]
+async fn a_guest_error_echoing_an_opaque_sentinel_is_redacted() {
+    let Some(helper) = skip_without_helper() else {
+        return;
+    };
+    let ctx = context_with(vec![], &[]).await;
+
+    let error = run_with_params(
+        &helper,
+        &ctx,
+        "raise ValueError(params['token'])",
+        &[],
+        json!({"token": OPAQUE_SENTINEL}),
+    )
+    .await
+    .expect_err("the guest raises");
+
+    let message = error.to_string();
+    assert!(
+        !message.contains(OPAQUE_SENTINEL),
+        "the sensitive value must not reach the error: {message}"
+    );
+    assert!(
+        message.contains("[REDACTED]"),
+        "the sensitive value should be replaced: {message}"
+    );
 }

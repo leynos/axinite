@@ -16,7 +16,7 @@ use crate::safety::SafetyLayer;
 use crate::tools::ToolRegistry;
 use crate::tools::monty::broker::{BrokerContext, BrokerServices, CallerPolicy};
 use crate::tools::monty::exec_code::MAX_DEADLINE;
-use crate::tools::monty::runner::{HelperProgram, RunLimits, RunRequest, Supervisor};
+use crate::tools::monty::runner::{HelperProgram, RunError, RunLimits, RunRequest, Supervisor};
 
 use super::CheckResult;
 
@@ -32,7 +32,12 @@ pub(super) async fn check_monty_helper() -> CheckResult {
     }
 }
 
-/// Run the probe against an explicit helper.
+/// Run the probes against an explicit helper.
+///
+/// Two runs are measured separately: a startup and return with no callback,
+/// and a callback the empty broker must deny. The second exercises the
+/// parent-mediated callback path inside whatever installation holds the pair,
+/// including the worker image.
 async fn check_monty_with_program(program: HelperProgram) -> CheckResult {
     let path = program.path().display().to_string();
     let broker = match empty_broker().await {
@@ -40,8 +45,9 @@ async fn check_monty_with_program(program: HelperProgram) -> CheckResult {
         Err(error) => return CheckResult::Fail(format!("cannot build an empty broker: {error}")),
     };
     let context = JobContext::with_user("doctor", "doctor", "Monty helper diagnostic");
+
     let started = Instant::now();
-    let outcome = Supervisor::with_program(program)
+    let outcome = Supervisor::with_program(program.clone())
         .run(
             RunRequest {
                 run_id: "doctor".to_string(),
@@ -55,17 +61,47 @@ async fn check_monty_with_program(program: HelperProgram) -> CheckResult {
             &context,
         )
         .await;
-    let elapsed = started.elapsed();
-
+    let startup = started.elapsed();
     match outcome {
-        Ok(_) if elapsed <= MAX_DEADLINE => CheckResult::Pass(format!(
-            "{path} completed one round trip in {elapsed:?} (tool limit {MAX_DEADLINE:?})"
-        )),
-        Ok(_) => CheckResult::Fail(format!(
-            "{path} took {elapsed:?}, beyond the {MAX_DEADLINE:?} tool limit"
-        )),
-        Err(error) => CheckResult::Fail(format!("{path} failed: {error}")),
+        Ok(_) if startup <= MAX_DEADLINE => {}
+        Ok(_) => {
+            return CheckResult::Fail(format!(
+                "{path} took {startup:?}, beyond the {MAX_DEADLINE:?} tool limit"
+            ));
+        }
+        Err(error) => return CheckResult::Fail(format!("{path} failed: {error}")),
     }
+
+    let started = Instant::now();
+    let denied = Supervisor::with_program(program)
+        .run(
+            RunRequest {
+                run_id: "doctor-callback".to_string(),
+                code: "await ghost()\nreturn {'state': {}}".to_string(),
+                entrypoint: "main".to_string(),
+                params: json!({}),
+                state: json!({}),
+                limits: RunLimits::default(),
+            },
+            &broker,
+            &context,
+        )
+        .await;
+    let callback = started.elapsed();
+    match denied {
+        Err(RunError::ToolDenied(denial))
+            if matches!(denial.code, monty_protocol::DenialCode::NotAllowed) => {}
+        other => {
+            return CheckResult::Fail(format!(
+                "{path} did not deny an unselected callback: {other:?}"
+            ));
+        }
+    }
+
+    CheckResult::Pass(format!(
+        "{path}: startup and return {startup:?}, callback denial {callback:?} \
+         (tool limit {MAX_DEADLINE:?})"
+    ))
 }
 
 /// A broker that authorizes nothing, for a run that makes no callbacks.
