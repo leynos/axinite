@@ -77,20 +77,44 @@ pub(super) fn build_fixture_with(
     build_fixture_full(name, manifest, store, true)
 }
 
+/// Activation ports injected into a fixture.
+pub(super) struct ActivationPorts {
+    pub(super) tool: Arc<dyn WasmToolActivationPort>,
+    pub(super) channel: Arc<dyn WasmChannelActivationPort>,
+}
+
+impl ActivationPorts {
+    /// The no-op ports, which report every activation as failed.
+    fn noop() -> Self {
+        Self {
+            tool: Arc::new(NoOpWasmToolActivation),
+            channel: Arc::new(NoOpWasmChannelActivation),
+        }
+    }
+}
+
+/// Inputs for one fixture build, grouped to keep the builder signature small.
+struct FixtureOptions<'a> {
+    name: &'a str,
+    manifest: &'a str,
+    store: Option<Arc<dyn SecretsStore + Send + Sync>>,
+    with_bindings: bool,
+    ports: ActivationPorts,
+}
+
 fn build_fixture_full(
     name: &str,
     manifest: &str,
     store: Option<Arc<dyn SecretsStore + Send + Sync>>,
     with_bindings: bool,
 ) -> Fixture {
-    build_fixture_ports(
+    build_fixture_ports(FixtureOptions {
         name,
         manifest,
         store,
         with_bindings,
-        Arc::new(NoOpWasmToolActivation),
-        Arc::new(NoOpWasmChannelActivation),
-    )
+        ports: ActivationPorts::noop(),
+    })
 }
 
 /// Build a fixture with explicit activation ports.
@@ -98,27 +122,25 @@ pub(super) fn build_fixture_with_ports(
     name: &str,
     manifest: &str,
     store: Option<Arc<dyn SecretsStore + Send + Sync>>,
-    tool_activation: Arc<dyn WasmToolActivationPort>,
-    channel_activation: Arc<dyn WasmChannelActivationPort>,
+    ports: ActivationPorts,
 ) -> Fixture {
-    build_fixture_ports(
+    build_fixture_ports(FixtureOptions {
         name,
         manifest,
         store,
-        true,
-        tool_activation,
-        channel_activation,
-    )
+        with_bindings: true,
+        ports,
+    })
 }
 
-fn build_fixture_ports(
-    name: &str,
-    manifest: &str,
-    store: Option<Arc<dyn SecretsStore + Send + Sync>>,
-    with_bindings: bool,
-    tool_activation: Arc<dyn WasmToolActivationPort>,
-    channel_activation: Arc<dyn WasmChannelActivationPort>,
-) -> Fixture {
+fn build_fixture_ports(options: FixtureOptions<'_>) -> Fixture {
+    let FixtureOptions {
+        name,
+        manifest,
+        store,
+        with_bindings,
+        ports,
+    } = options;
     let dir = tempfile::tempdir().expect("temp dir");
     let tools_dir = dir.path().join("tools");
     let channels_dir = dir.path().join("channels");
@@ -144,8 +166,8 @@ fn build_fixture_ports(
         relay_config: None,
         gateway_token: None,
         mcp_activation: Arc::new(NoOpMcpActivation),
-        wasm_tool_activation: tool_activation,
-        wasm_channel_activation: channel_activation,
+        wasm_tool_activation: ports.tool,
+        wasm_channel_activation: ports.channel,
         mcp_clients: crate::extensions::McpClientsMap::default(),
         secrets: Arc::clone(&secrets),
         tool_registry: Arc::new(ToolRegistry::new()),

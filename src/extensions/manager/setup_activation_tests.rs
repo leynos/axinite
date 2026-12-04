@@ -7,7 +7,8 @@
 use std::sync::Arc;
 
 use super::setup_fixture::{
-    CHANNEL_MANIFEST, TOOL_MANIFEST, build_fixture_with_ports, endpoint_op, secret_op,
+    ActivationPorts, CHANNEL_MANIFEST, TOOL_MANIFEST, build_fixture_with_ports, endpoint_op,
+    secret_op,
 };
 use crate::extensions::activation::{
     ActivationFuture, WasmChannelActivationPort, WasmToolActivationPort,
@@ -67,8 +68,10 @@ fn tool_fixture(succeed: bool) -> super::setup_fixture::Fixture {
         "jmap",
         TOOL_MANIFEST,
         None,
-        Arc::new(ToolActivation { succeed }),
-        Arc::new(ChannelActivation { succeed }),
+        ActivationPorts {
+            tool: Arc::new(ToolActivation { succeed }),
+            channel: Arc::new(ChannelActivation { succeed }),
+        },
     )
 }
 
@@ -77,8 +80,10 @@ fn channel_fixture(succeed: bool) -> super::setup_fixture::Fixture {
         "demo-channel",
         CHANNEL_MANIFEST,
         None,
-        Arc::new(ToolActivation { succeed }),
-        Arc::new(ChannelActivation { succeed }),
+        ActivationPorts {
+            tool: Arc::new(ToolActivation { succeed }),
+            channel: Arc::new(ChannelActivation { succeed }),
+        },
     );
     // The fixture writes both installed markers; remove the tool marker so
     // the extension is identified as a channel.
@@ -206,8 +211,10 @@ async fn a_credential_write_on_an_oauth_tool_forwards_the_authorization_url() {
         "jmap",
         OAUTH_MANIFEST,
         None,
-        Arc::new(ToolActivation { succeed: true }),
-        Arc::new(ChannelActivation { succeed: true }),
+        ActivationPorts {
+            tool: Arc::new(ToolActivation { succeed: true }),
+            channel: Arc::new(ChannelActivation { succeed: true }),
+        },
     );
 
     let application = fixture
