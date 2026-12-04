@@ -114,6 +114,18 @@ impl std::fmt::Debug for ToolEntry {
 
 impl ToolEntry {
     /// Creates a pinned entry from an already-resolved tool.
+    ///
+    /// The tool's name, description and parameter schema are captured here
+    /// without validation; [`SelectedTools::from_entries`] rejects an
+    /// unsupported schema when the entry joins a table.
+    ///
+    /// # Parameters
+    ///
+    /// - `tool`: the implementation to pin.
+    ///
+    /// # Returns
+    ///
+    /// An entry holding that implementation and its captured metadata.
     pub fn new(tool: Arc<dyn Tool>) -> Self {
         let name = tool.name().to_string();
         let description = tool.description().to_string();
@@ -167,6 +179,14 @@ impl SelectedTools {
     /// entry is available and requested, and its bit survives only when its
     /// schema is inside the guest's supported subset.
     ///
+    /// # Parameters
+    ///
+    /// - `entries`: the resolved implementations to pin.
+    ///
+    /// # Returns
+    ///
+    /// An immutable, name-sorted table and its admitted view.
+    ///
     /// # Errors
     ///
     /// Returns [`SelectionError`] for an oversized, duplicated, reserved or
@@ -201,6 +221,15 @@ impl SelectedTools {
     }
 
     /// Resolves requested names against `registry`, then pins them.
+    ///
+    /// # Parameters
+    ///
+    /// - `registry`: the registry the names are resolved against.
+    /// - `requested`: the names to pin.
+    ///
+    /// # Returns
+    ///
+    /// An immutable, name-sorted table and its admitted view.
     ///
     /// # Errors
     ///
@@ -243,6 +272,14 @@ impl SelectedTools {
     }
 
     /// Finds an entry by exact name.
+    ///
+    /// # Parameters
+    ///
+    /// - `name`: the tool name to look up.
+    ///
+    /// # Returns
+    ///
+    /// The entry's index, or `None` when the table does not hold the name.
     pub fn index_of(&self, name: &str) -> Option<usize> {
         self.entries
             .binary_search_by(|entry| entry.name.as_str().cmp(name))
@@ -250,6 +287,15 @@ impl SelectedTools {
     }
 
     /// Whether the index is admitted by the run's view.
+    ///
+    /// # Parameters
+    ///
+    /// - `index`: the table index to test.
+    ///
+    /// # Returns
+    ///
+    /// `true` when the run's view holds that bit; an index beyond 64 is never
+    /// admitted.
     pub fn admits(&self, index: usize) -> bool {
         u64::try_from(index).is_ok_and(|index| admits(self.view, index))
     }

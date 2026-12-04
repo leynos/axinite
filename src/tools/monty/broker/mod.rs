@@ -3,8 +3,11 @@
 //! A [`BrokerContext`] is the immutable authority a caller issues for one
 //! `exec_code` invocation: the selected tools, their pinned identities, the
 //! caller's current auto-approval snapshot, and the safety and hook services
-//! the callback must pass through. A callback that fails any check returns a
-//! typed [`BrokerDenial`] and performs no side effect.
+//! the callback must pass through. A callback refused before dispatch returns
+//! a typed [`BrokerDenial`] and performs no side effect. Two failures can only
+//! be detected after dispatch — a result over the frame limit, or arguments
+//! the tool's own contract rejects at execution time — and those leave
+//! whatever effect the tool already performed.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -20,6 +23,7 @@ use crate::tools::{
     ApprovalRequirement, Tool, ToolRegistry, execute::execute_resolved_tool_with_safety,
     redact_params,
 };
+use monty_capabilities::MAX_SELECTED_TOOLS;
 
 mod advertised;
 mod mediate;
@@ -154,6 +158,15 @@ impl BrokerContext {
     /// the registry is consulted, so a run cannot name a tool the caller's
     /// skill attenuation removed.
     ///
+    /// # Parameters
+    ///
+    /// - `services`: the registry, safety layer, hooks and caller policy.
+    /// - `requested`: the tool names to resolve from the live registry.
+    ///
+    /// # Returns
+    ///
+    /// The authority, with its immutable name-sorted table.
+    ///
     /// # Errors
     ///
     /// Returns [`SelectionError`] when the requested names cannot be resolved
@@ -170,6 +183,16 @@ impl BrokerContext {
     }
 
     /// Builds the authority from implementations that were already resolved.
+    ///
+    /// # Parameters
+    ///
+    /// - `services`: the registry, safety layer, hooks and caller policy.
+    /// - `entries`: the implementations to pin, already resolved by the
+    ///   caller from what it advertised.
+    ///
+    /// # Returns
+    ///
+    /// The authority, with its immutable name-sorted table.
     ///
     /// # Errors
     ///

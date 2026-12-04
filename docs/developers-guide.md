@@ -5117,8 +5117,11 @@ The parent never links `monty`. `src/tools/monty/` contains the parent side:
 - `exec_code` is the public native tool.
 
 The supervisor resolves the executable from `AXINITE_MONTY_HELPER`, then from
-the parent executable's directory. `make install` installs both binaries into
-`CARGO_HOME/bin`; the Docker images copy both into `/usr/local/bin`.
+the parent executable's directory. The override must be an absolute path: a
+relative value is refused, and because the override is consulted first an
+invalid one does not fall back to the sibling search. `make install` installs
+both binaries into `CARGO_HOME/bin`; the Docker images copy both into
+`/usr/local/bin`.
 
 ### Wire protocol
 

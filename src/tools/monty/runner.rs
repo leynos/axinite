@@ -68,6 +68,15 @@ impl Supervisor {
     }
 
     /// Creates a supervisor for an explicit executable.
+    ///
+    /// # Parameters
+    ///
+    /// - `program`: the helper to launch; the path is not checked here, so a
+    ///   missing executable fails at spawn.
+    ///
+    /// # Returns
+    ///
+    /// A supervisor sharing the process-wide admission pool.
     pub fn with_program(program: HelperProgram) -> Self {
         Self {
             permits: permits(),
@@ -77,10 +86,21 @@ impl Supervisor {
 
     /// Runs one request, admitting it or failing fast when saturated.
     ///
+    /// # Parameters
+    ///
+    /// - `request`: the guest source, inputs and limits.
+    /// - `broker`: the callback authority for this run; every guest callback
+    ///   is answered through it.
+    /// - `job_ctx`: the caller and job the run belongs to.
+    ///
+    /// # Returns
+    ///
+    /// The guest's result and state once the helper reports completion.
+    ///
     /// # Errors
     ///
     /// Returns [`RunError`] for admission, spawn, protocol, timeout, script
-    /// and callback failures.
+    /// and callback failures. The deadline is measured from admission.
     pub async fn run(
         &self,
         request: RunRequest,
@@ -93,8 +113,11 @@ impl Supervisor {
             .try_acquire_owned()
             .map_err(|_| RunError::Overloaded)?;
         // The budget is wall-clock from admission, so it is measured before
-        // anything else this run does, including spawn and the handshake.
-        let deadline = tokio::time::Instant::now() + request.limits.deadline;
+        // anything else this run does, including spawn and the handshake. A
+        // direct caller can supply a duration no instant can represent.
+        let deadline = tokio::time::Instant::now()
+            .checked_add(request.limits.deadline)
+            .ok_or(RunError::InvalidLimit)?;
         // The permit moves into the guard, so it is released by the same
         // cleanup that reaps the child — including when this future is
         // cancelled. `run_admitted` therefore cannot release it early.
@@ -261,6 +284,12 @@ impl<W: AsyncWrite + Unpin, R: AsyncRead + Unpin> Session<'_, W, R> {
                 }
                 HelperToParent::Terminal(terminal) => {
                     self.check_run(&terminal.run_id, "terminal for another run")?;
+                    // The run future is polled before the outer timer, so a
+                    // terminal that is ready on the same poll must still
+                    // respect the deadline.
+                    if tokio::time::Instant::now() >= self.deadline {
+                        return Err(RunError::Timeout);
+                    }
                     return terminal_outcome(terminal.outcome, output);
                 }
                 HelperToParent::Hello(_) => {
@@ -312,7 +341,11 @@ impl<W: AsyncWrite + Unpin, R: AsyncRead + Unpin> Session<'_, W, R> {
         }
         let (outcome, denial) = match mediated {
             Ok(value) => {
-                budget.charge_result(&value)?;
+                budget.charge_result(&value).map_err(|_| {
+                    RunError::PostDispatchFailure(
+                        "the callback result exceeded the run's byte budget".to_string(),
+                    )
+                })?;
                 (CallOutcome::Value { value }, None)
             }
             Err(denial) => {

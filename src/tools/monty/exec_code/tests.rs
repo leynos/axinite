@@ -96,3 +96,18 @@ fn an_oversized_request_is_invalid_input() {
         ToolError::InvalidParameters(_)
     ));
 }
+
+#[test]
+fn an_unknown_limit_key_is_rejected() {
+    let Err(error) = ExecCodeTool::new().parse(&serde_json::json!({
+        "code": "return {'state': {}}",
+        "allowed_tools": [],
+        "limits": {"deadline_millis": 1}
+    })) else {
+        panic!("an unknown limit key must not be silently ignored");
+    };
+    assert!(
+        matches!(&error, ToolError::InvalidParameters(message) if message.contains("deadline_millis")),
+        "{error:?}"
+    );
+}

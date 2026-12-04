@@ -148,28 +148,44 @@ impl Drop for ChildGuard {
         // The permit moves into the same task that waits for the child, so
         // the admission slot is reclaimed only once the helper has actually
         // exited — including when this future was cancelled.
-        let permit = self._permit.take();
+        let permit = RetainedPermit(self._permit.take());
         // `Drop` cannot await, so the reap moves to a detached task on the
         // current runtime. That task outlives this future's cancellation.
         let Ok(handle) = tokio::runtime::Handle::try_current() else {
             tracing::error!("no runtime to reap the helper; retaining its admission slot");
-            if let Some(permit) = permit {
-                std::mem::forget(permit);
-            }
             return;
         };
         handle.spawn(async move {
             match child.wait().await {
-                Ok(_) => drop(permit),
-                Err(error) if exit_was_observed(&error) => drop(permit),
+                Ok(_) => permit.release(),
+                Err(error) if exit_was_observed(&error) => permit.release(),
                 Err(error) => {
                     tracing::error!(%error, "helper exit was never observed; retaining its admission slot");
-                    if let Some(permit) = permit {
-                        std::mem::forget(permit);
-                    }
                 }
             }
         });
+    }
+}
+
+/// An admission permit that is retained unless the exit was observed.
+///
+/// The runtime drops a detached task when it shuts down, before its wait can
+/// complete. Dropping this holder then intentionally leaks the permit, so
+/// shutdown cannot release a slot for a process whose exit was never seen.
+struct RetainedPermit(Option<tokio::sync::OwnedSemaphorePermit>);
+
+impl RetainedPermit {
+    /// Release the slot; the child's exit has been observed.
+    fn release(mut self) {
+        drop(self.0.take());
+    }
+}
+
+impl Drop for RetainedPermit {
+    fn drop(&mut self) {
+        if let Some(permit) = self.0.take() {
+            std::mem::forget(permit);
+        }
     }
 }
 

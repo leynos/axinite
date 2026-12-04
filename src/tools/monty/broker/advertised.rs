@@ -18,6 +18,14 @@ pub async fn advertised_entries(
     advertised: &HashMap<String, Arc<dyn Tool>>,
     requested: &[String],
 ) -> Result<Vec<ToolEntry>, SelectionError> {
+    // Refuse an oversized request before allocating or resolving anything;
+    // the table constructor applies the same limit later for other callers.
+    if requested.len() > MAX_SELECTED_TOOLS {
+        return Err(SelectionError::TooMany {
+            count: requested.len(),
+            max: MAX_SELECTED_TOOLS,
+        });
+    }
     let mut entries = Vec::with_capacity(requested.len());
     for name in requested {
         let Some(pinned) = advertised.get(name) else {

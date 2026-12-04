@@ -9,10 +9,20 @@ impl BrokerContext {
     /// dispatch. A hook may rewrite the arguments; when it does, every check
     /// is repeated against the rewritten call before anything executes.
     ///
+    /// # Parameters
+    ///
+    /// - `name`: the tool the guest asked for.
+    /// - `arguments`: the guest-supplied arguments.
+    /// - `job_ctx`: the caller and job the callback runs for.
+    ///
+    /// # Returns
+    ///
+    /// The tool's result as JSON.
+    ///
     /// # Errors
     ///
-    /// Returns a [`BrokerDenial`] when the call is refused. No refusal
-    /// dispatches a tool.
+    /// Returns a [`BrokerDenial`] when the call is refused. A refusal before
+    /// dispatch performs no side effect.
     pub async fn mediate(
         &self,
         name: &str,
@@ -31,10 +41,20 @@ impl BrokerContext {
     /// The check here sits after every awaited check and immediately before
     /// the tool runs.
     ///
+    /// # Parameters
+    ///
+    /// - `request`: the tool name and the guest-supplied arguments.
+    /// - `job_ctx`: the caller and job the callback runs for.
+    /// - `deadline`: the run's absolute deadline; `None` disables the check.
+    ///
+    /// # Returns
+    ///
+    /// The tool's result as JSON.
+    ///
     /// # Errors
     ///
     /// Returns a [`BrokerDenial`] when the call is refused or the deadline has
-    /// elapsed. No refusal dispatches a tool.
+    /// elapsed. A refusal before dispatch performs no side effect.
     pub async fn mediate_until(
         &self,
         request: CallRequest<'_>,

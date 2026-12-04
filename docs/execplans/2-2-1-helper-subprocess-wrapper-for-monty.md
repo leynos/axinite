@@ -661,8 +661,9 @@ Limitations recorded rather than closed:
   the CI job is the verified path.
 - The helper arms a hard allocator ceiling for each run and refuses a budget
   above its own ceiling. The ceiling covers allocations through the helper's
-  global allocator; the address-space ceiling, the deadline and the recursion
-  floor are the bounds that also cover memory allocated outside it.
+  global allocator; the address-space ceiling and the deadline cover memory
+  outside it. The recursion floor is a rustc build setting that bounds stack
+  depth; it is not a memory bound.
 
 Lessons: entrypoint validation must use the shared
 `monty_protocol::is_reserved_entrypoint` rule rather than the reserved
@@ -1278,10 +1279,11 @@ pins. `scripts/prover_cli.py` preserves command failures and forces
 `CARGO_INCREMENTAL=0` for prover child commands. Its checked-in configuration
 is the authoritative runner interface.
 
-Default `make verus` selects `verus/tooling_smoke/main.rs`; default Kani runs
-`tests/verification/kani-smoke`. Thus a passing `make formal-pr` alone cannot
-accept M3: the explicit Monty proof command above must verify a non-zero number
-of substantive obligations with zero errors. `FORMAL-SKIP` is not acceptance.
+Default `make verus` selects both `verus/tooling_smoke/main.rs` and
+`verus/monty_capabilities.rs`, and `make formal-pr` runs `make verus`; a passing
+`make formal-pr` therefore verifies the Monty capability proof as well as the
+smoke proof. Default Kani runs `tests/verification/kani-smoke`. `FORMAL-SKIP`
+is not acceptance.
 M3 also runs the shared smoke proofs and tooling tests to retain their
 negative-control coverage. Existing formal CI runs on pull requests, main
 pushes, a weekly schedule, and manual dispatch, outside `make all`.

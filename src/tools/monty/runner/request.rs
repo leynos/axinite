@@ -114,4 +114,13 @@ pub enum RunError {
     /// The start request cannot be encoded within the frame ceiling.
     #[error("the code run request exceeds the frame limit")]
     RequestTooLarge,
+    /// The requested deadline cannot be represented as an instant.
+    #[error("the code run deadline is not representable")]
+    InvalidLimit,
+    /// A callback's tool ran, but its result could not be delivered.
+    ///
+    /// The effect may already have happened, so the failure is not a safe
+    /// retry signal.
+    #[error("a tool callback ran but its result could not be returned: {0}")]
+    PostDispatchFailure(String),
 }

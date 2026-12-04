@@ -21,7 +21,9 @@ use crate::tools::{ToolOutput, ToolRegistry, redact_params};
 /// - `tools`: the registry the name is resolved against.
 /// - `safety`: the layer every output is routed through.
 /// - `tool_name`: the registered name to look up and execute.
-/// - `params`: the arguments, validated against the tool's schema.
+/// - `params`: the arguments. The shared safety validation applies; the
+///   tool's own parameter schema is not consulted, so a caller that needs
+///   schema validation (the Monty broker) applies it before this call.
 /// - `job_ctx`: the caller and job the tool runs for.
 ///
 /// # Returns
@@ -30,7 +32,7 @@ use crate::tools::{ToolOutput, ToolRegistry, redact_params};
 ///
 /// # Errors
 ///
-/// Returns a not-found error for an unregistered name, and any validation,
+/// Returns a not-found error for an unregistered name, and any safety,
 /// timeout, execution or serialization error the tool produces. The error text
 /// is the tool's own and has not been sanitized; callers that expose it outside
 /// the model's channel must pass it through [`sanitized_status_result`].
@@ -62,7 +64,9 @@ pub async fn execute_tool_with_safety(
 ///
 /// - `tool`: the resolved implementation to run.
 /// - `safety`: the layer the parameters and output are routed through.
-/// - `params`: the arguments, validated against the tool's schema.
+/// - `params`: the arguments. The shared safety validation applies; the
+///   tool's own parameter schema is not consulted, so a caller that needs
+///   schema validation (the Monty broker) applies it before this call.
 /// - `job_ctx`: the caller and job the tool runs for.
 ///
 /// # Returns

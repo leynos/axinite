@@ -219,7 +219,9 @@ impl Agent {
                     let mut sess = scope.session.lock().await;
                     if let Some(thread) = sess.threads.get_mut(&scope.thread_id) {
                         thread.pending_auth = None;
-                        thread.clear_pending_approval();
+                        if let Some(pending) = thread.pending_approval.take() {
+                            super::forget_advertised(pending.request_id);
+                        }
                     }
                 }
                 tracing::info!(

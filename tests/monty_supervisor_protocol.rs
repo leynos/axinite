@@ -282,3 +282,19 @@ async fn an_oversized_request_is_refused_before_spawning() {
 
     assert!(matches!(error, RunError::RequestTooLarge), "{error:?}");
 }
+
+/// A deadline no instant can represent fails before anything is spawned.
+#[tokio::test]
+async fn an_unrepresentable_deadline_is_refused_before_spawning() {
+    let ctx = context_with(vec![], &[]).await;
+    let broker = ctx.broker.clone().expect("broker");
+    let mut unrepresentable = request("huge-deadline");
+    unrepresentable.limits.deadline = std::time::Duration::MAX;
+
+    let error = Supervisor::with_program(HelperProgram::at("/nonexistent/axinite-monty-helper"))
+        .run(unrepresentable, &broker, &ctx)
+        .await
+        .expect_err("unrepresentable deadline");
+
+    assert!(matches!(error, RunError::InvalidLimit), "{error:?}");
+}

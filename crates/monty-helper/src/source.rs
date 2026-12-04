@@ -82,7 +82,14 @@ fn is_top_level_declaration(line: &str, declaration: &str) -> bool {
 }
 
 /// The triple-quote that `line` leaves open, if any.
+///
+/// A comment-only line opens nothing: its text is not code, so a `# \"\"\"`
+/// comment must not hide the declaration that follows it. A trailing comment
+/// after code is not modelled, which can only make the scan more cautious.
 fn opened_quote(line: &str) -> Option<&'static str> {
+    if line.trim_start().starts_with('#') {
+        return None;
+    }
     ["\"\"\"", "'''"]
         .into_iter()
         .find(|quote| delimiter_count(line, quote) % 2 == 1)

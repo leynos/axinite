@@ -18,6 +18,14 @@ pub struct HelperProgram(PathBuf);
 
 impl HelperProgram {
     /// Uses an explicit executable path.
+    ///
+    /// # Parameters
+    ///
+    /// - `path`: the helper path, stored without checking that it exists.
+    ///
+    /// # Returns
+    ///
+    /// A program that launches exactly that path.
     pub fn at(path: impl Into<PathBuf>) -> Self {
         Self(path.into())
     }
@@ -39,10 +47,20 @@ impl HelperProgram {
     /// The snapshot supplies [`HELPER_ENV`]; process environment reads stay
     /// behind [`EnvContext`] so a test can supply its own view.
     ///
+    /// # Parameters
+    ///
+    /// - `env`: the environment snapshot supplying [`HELPER_ENV`].
+    ///
+    /// # Returns
+    ///
+    /// The override when it is absolute, otherwise the sibling beside the
+    /// running executable.
+    ///
     /// # Errors
     ///
-    /// Returns [`RunError::HelperUnavailable`] when no executable can be
-    /// resolved.
+    /// Returns [`RunError::HelperUnavailable`] for a relative override or when
+    /// no sibling executable exists. A relative override does not fall back to
+    /// the sibling search.
     pub fn resolve_from(env: &EnvContext) -> Result<Self, RunError> {
         if let Some(path) = env.get(HELPER_ENV) {
             // The plan requires a trusted absolute path: a relative override

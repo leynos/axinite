@@ -268,6 +268,16 @@ fn parse_limits(value: Option<&Value>) -> Result<RunLimits, ToolError> {
     let object = object
         .as_object()
         .ok_or_else(|| invalid("limits must be a JSON object"))?;
+    // The advertised schema sets `additionalProperties: false`; the parser
+    // must not silently ignore a misspelled key that the schema would reject.
+    if let Some(key) = object.keys().find(|key| {
+        !matches!(
+            key.as_str(),
+            "deadline_ms" | "max_memory_bytes" | "max_recursion_depth"
+        )
+    }) {
+        return Err(invalid(format!("limits.{key} is not a known limit")));
+    }
     if let Some(deadline) = bounded(object, "deadline_ms", 1, MAX_DEADLINE.as_millis() as u64)? {
         limits.deadline = Duration::from_millis(deadline);
     }
@@ -309,11 +319,25 @@ fn run_error(error: RunError) -> ToolError {
         {
             ToolError::ExecutionFailed(format!("{}: {}", denial_name(denial.code), denial.message))
         }
+        // The callback's arguments violated the tool's contract: a
+        // caller-side error, not a policy refusal.
+        RunError::ToolDenied(denial)
+            if matches!(denial.code, monty_protocol::DenialCode::ContractError) =>
+        {
+            ToolError::InvalidParameters(format!(
+                "{}: {}",
+                denial_name(denial.code),
+                denial.message
+            ))
+        }
         RunError::ToolDenied(denial) => {
             ToolError::NotAuthorized(format!("{}: {}", denial_name(denial.code), denial.message))
         }
         RunError::RequestTooLarge => {
             ToolError::InvalidParameters("the code run request exceeds the frame limit".to_string())
+        }
+        RunError::InvalidLimit => {
+            ToolError::InvalidParameters("the code run deadline is not representable".to_string())
         }
         other => ToolError::ExecutionFailed(other.to_string()),
     }
