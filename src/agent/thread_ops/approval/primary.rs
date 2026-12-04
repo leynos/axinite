@@ -29,6 +29,13 @@ enum ApprovalClaim {
     Approved(PendingApproval),
 }
 
+/// The state one primary tool's continuation needs.
+struct PrimaryOutcome<'a> {
+    pending: &'a PendingApproval,
+    job_ctx: &'a JobContext,
+    tool_result: &'a Result<String, Error>,
+}
+
 impl Agent {
     /// Claim the pending approval and settle every case that needs no execution.
     async fn claim_approved_pending(
@@ -265,8 +272,15 @@ impl Agent {
             .execute_primary_tool_and_notify(&scope.env, &pending, &job_ctx)
             .await;
 
-        self.complete_primary_tool(scope, &pending, &job_ctx, &tool_result)
-            .await
+        self.complete_primary_tool(
+            scope,
+            PrimaryOutcome {
+                pending: &pending,
+                job_ctx: &job_ctx,
+                tool_result: &tool_result,
+            },
+        )
+        .await
     }
 
     /// Record the primary result, handle auth and deferred calls, and continue
@@ -274,10 +288,13 @@ impl Agent {
     async fn complete_primary_tool(
         &self,
         scope: TurnScope,
-        pending: &PendingApproval,
-        job_ctx: &JobContext,
-        tool_result: &Result<String, Error>,
+        outcome: PrimaryOutcome<'_>,
     ) -> Result<SubmissionResult, Error> {
+        let PrimaryOutcome {
+            pending,
+            job_ctx,
+            tool_result,
+        } = outcome;
         // f) Record result and check for auth intercept
         let (result_content, _) = self
             .record_sanitized_primary_result(&scope, pending, tool_result)
