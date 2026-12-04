@@ -55,30 +55,49 @@ pub(super) struct Settled<W> {
 
 impl<W: AsyncWrite + Unpin> Settled<W> {
     /// Close the run out, reaping the child on every path.
-    pub(super) async fn finish(mut self, run_id: &str) -> Result<RunOutcome, RunError> {
-        match self.run {
-            Ok(Ok(outcome)) => {
-                let _ = self.stdin.shutdown().await;
-                finish_child(self.guarded.child()).await;
-                // A run that produced a result still has to prove its helper
-                // is gone before admission is returned.
-                self.guarded.reap().await?;
-                Ok(outcome)
-            }
+    pub(super) async fn finish(self, run_id: &str) -> Result<RunOutcome, RunError> {
+        let Settled {
+            run,
+            guarded,
+            mut stdin,
+        } = self;
+        match run {
+            Ok(Ok(outcome)) => finish_completed(guarded, &mut stdin, outcome).await,
             Ok(Err(error)) => {
-                terminate(self.guarded.child(), run_id, &mut self.stdin).await;
-                if let Err(cleanup) = self.guarded.reap().await {
-                    tracing::error!(%cleanup, "cleanup after a failed run also failed");
-                }
+                cleanup_after_failure(guarded, &mut stdin, run_id, "a failed run").await;
                 Err(error)
             }
             Err(_) => {
-                terminate(self.guarded.child(), run_id, &mut self.stdin).await;
-                if let Err(cleanup) = self.guarded.reap().await {
-                    tracing::error!(%cleanup, "cleanup after a timeout also failed");
-                }
+                cleanup_after_failure(guarded, &mut stdin, run_id, "a timeout").await;
                 Err(RunError::Timeout)
             }
         }
+    }
+}
+
+/// Shut the helper down and reap it after a completed run.
+async fn finish_completed<W: AsyncWrite + Unpin>(
+    mut guarded: ChildGuard,
+    stdin: &mut W,
+    outcome: RunOutcome,
+) -> Result<RunOutcome, RunError> {
+    let _ = stdin.shutdown().await;
+    finish_child(guarded.child()).await;
+    // A run that produced a result still has to prove its helper is gone
+    // before admission is returned.
+    guarded.reap().await?;
+    Ok(outcome)
+}
+
+/// Terminate and reap a run that did not finish, logging cleanup failures.
+async fn cleanup_after_failure<W: AsyncWrite + Unpin>(
+    mut guarded: ChildGuard,
+    stdin: &mut W,
+    run_id: &str,
+    context: &str,
+) {
+    terminate(guarded.child(), run_id, stdin).await;
+    if let Err(cleanup) = guarded.reap().await {
+        tracing::error!(%cleanup, "cleanup after {context} also failed");
     }
 }

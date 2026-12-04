@@ -16,6 +16,7 @@ unsafe_code = "forbid"
 verus_builtin_macros = { version = "0.0.0-2026-09-20-0158", git = "https://github.com/verus-lang/verus", rev = "426d8b01e7ffb910a36c15e1f870ff985bb61eef" }
 
 [dev-dependencies]
+ambient-fs = { path = "../ambient-fs" }
 pretty_assertions = "1"
 proptest = "1.6.0"
 rstest = "0.26.1"

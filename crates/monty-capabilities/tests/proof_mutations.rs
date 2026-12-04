@@ -10,7 +10,7 @@ const KERNEL: &str = include_str!("../src/kernel.rs");
 
 fn verify(root: &Path, scratch: &Path, source: &str) -> std::io::Result<Output> {
     let proof = scratch.join("proof.rs");
-    std::fs::write(
+    ambient_fs::write(
         &proof,
         format!("use vstd::prelude::*;\n{source}\nfn main() {{}}\n"),
     )?;

@@ -4975,6 +4975,7 @@ dependencies = [
 name = "monty-capabilities"
 version = "0.1.0"
 dependencies = [
+ "ambient-fs",
  "googletest",
  "pretty_assertions",
  "proc-macro2",
