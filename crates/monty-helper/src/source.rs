@@ -134,7 +134,6 @@ mod tests {
     }
 
     #[test]
-    #[test]
     fn a_declaration_inside_a_string_is_not_the_entrypoint() {
         let code = "text = \"\"\"\nasync def main(params, state):\n\"\"\"\nreturn {'result': text, 'state': state}";
         let wrapped = wrapper(code, "main");
@@ -160,6 +159,7 @@ mod tests {
         );
     }
 
+    #[test]
     fn handles_a_body_without_a_trailing_newline() {
         let wrapped = wrapper("x = 1", "main");
         assert!(wrapped.contains("    x = 1\n"));
