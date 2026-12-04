@@ -630,8 +630,8 @@ Delivered (2026-11-18): roadmap item 2.2.1.
   run: it owns the embedded interpreter, the per-run deadline, the
   address-space ceiling and the guest wrapper. The parent supervisor in
   `src/tools/monty/runner.rs` owns the process-wide four-run admission pool.
-  The helper is built with its pinned nightly because its
-  `.cargo/config.toml` supplies the recursion floor.
+  The helper is built with its pinned nightly because its `.cargo/config.toml`
+  supplies the recursion floor.
 - `crates/monty-capabilities` projects caller facts through the verified
   ordered kernel in `src/kernel.rs`. Production and Verus include the same
   annotated file; parser-backed tests check the shared-source boundary and its
