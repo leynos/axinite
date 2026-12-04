@@ -46,6 +46,27 @@ async fn check_monty_with_program(program: HelperProgram) -> CheckResult {
     };
     let context = JobContext::with_user("doctor", "doctor", "Monty helper diagnostic");
 
+    let startup = match probe_startup(&program, &broker, &context).await {
+        Ok(elapsed) => elapsed,
+        Err(reason) => return CheckResult::Fail(format!("{path} {reason}")),
+    };
+    let callback = match probe_callback(&program, &broker, &context).await {
+        Ok(elapsed) => elapsed,
+        Err(reason) => return CheckResult::Fail(format!("{path} {reason}")),
+    };
+
+    CheckResult::Pass(format!(
+        "{path}: startup and return {startup:?}, callback denial {callback:?} \
+         (tool limit {MAX_DEADLINE:?})"
+    ))
+}
+
+/// One run with no callback, returning how long it took.
+async fn probe_startup(
+    program: &HelperProgram,
+    broker: &Arc<BrokerContext>,
+    context: &JobContext,
+) -> Result<std::time::Duration, String> {
     let started = Instant::now();
     let outcome = Supervisor::with_program(program.clone())
         .run(
@@ -57,23 +78,28 @@ async fn check_monty_with_program(program: HelperProgram) -> CheckResult {
                 state: json!({}),
                 limits: RunLimits::default(),
             },
-            &broker,
-            &context,
+            broker,
+            context,
         )
         .await;
-    let startup = started.elapsed();
+    let elapsed = started.elapsed();
     match outcome {
-        Ok(_) if startup <= MAX_DEADLINE => {}
-        Ok(_) => {
-            return CheckResult::Fail(format!(
-                "{path} took {startup:?}, beyond the {MAX_DEADLINE:?} tool limit"
-            ));
-        }
-        Err(error) => return CheckResult::Fail(format!("{path} failed: {error}")),
+        Ok(_) if elapsed <= MAX_DEADLINE => Ok(elapsed),
+        Ok(_) => Err(format!(
+            "took {elapsed:?}, beyond the {MAX_DEADLINE:?} tool limit"
+        )),
+        Err(error) => Err(format!("failed: {error}")),
     }
+}
 
+/// One run whose callback the empty broker must deny, returning its duration.
+async fn probe_callback(
+    program: &HelperProgram,
+    broker: &Arc<BrokerContext>,
+    context: &JobContext,
+) -> Result<std::time::Duration, String> {
     let started = Instant::now();
-    let denied = Supervisor::with_program(program)
+    let denied = Supervisor::with_program(program.clone())
         .run(
             RunRequest {
                 run_id: "doctor-callback".to_string(),
@@ -83,25 +109,20 @@ async fn check_monty_with_program(program: HelperProgram) -> CheckResult {
                 state: json!({}),
                 limits: RunLimits::default(),
             },
-            &broker,
-            &context,
+            broker,
+            context,
         )
         .await;
-    let callback = started.elapsed();
+    let elapsed = started.elapsed();
     match denied {
         Err(RunError::ToolDenied(denial))
-            if matches!(denial.code, monty_protocol::DenialCode::NotAllowed) => {}
-        other => {
-            return CheckResult::Fail(format!(
-                "{path} did not deny an unselected callback: {other:?}"
-            ));
+            if matches!(denial.code, monty_protocol::DenialCode::NotAllowed)
+                && elapsed <= MAX_DEADLINE =>
+        {
+            Ok(elapsed)
         }
+        other => Err(format!("did not deny an unselected callback: {other:?}")),
     }
-
-    CheckResult::Pass(format!(
-        "{path}: startup and return {startup:?}, callback denial {callback:?} \
-         (tool limit {MAX_DEADLINE:?})"
-    ))
 }
 
 /// A broker that authorizes nothing, for a run that makes no callbacks.

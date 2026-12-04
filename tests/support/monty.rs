@@ -183,15 +183,26 @@ pub async fn run(
     NativeTool::execute(&ExecCodeTool::with_helper(helper), params, ctx).await
 }
 
-/// Runs one guest program with explicit `params`.
-pub async fn run_with_params(
+/// The guest inputs one run may supply besides its source.
+pub struct RunInputs<'a> {
+    /// Tool names the guest may call.
+    pub allowed: &'a [&'a str],
+    /// The `params` object the guest receives.
+    pub params: Value,
+}
+
+/// Runs one guest program with explicit inputs.
+pub async fn run_with_inputs(
     helper: &Path,
     ctx: &JobContext,
     code: &str,
-    allowed: &[&str],
-    params: Value,
+    inputs: RunInputs<'_>,
 ) -> Result<ToolOutput, ToolError> {
-    let arguments = json!({"code": code, "allowed_tools": allowed, "params": params});
+    let arguments = json!({
+        "code": code,
+        "allowed_tools": inputs.allowed,
+        "params": inputs.params,
+    });
     NativeTool::execute(&ExecCodeTool::with_helper(helper), arguments, ctx).await
 }
 
