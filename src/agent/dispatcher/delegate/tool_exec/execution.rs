@@ -17,6 +17,12 @@ use crate::tools::monty::broker::{BrokerContext, BrokerServices, CallerPolicy};
 
 use super::postflight::check_auth_required;
 
+mod parallel;
+mod status;
+
+use parallel::{ParallelCall, run_parallel_call, sensitive_params_of, sensitive_refs};
+use status::{ToolCompletion, send_tool_completed, send_tool_started};
+
 /// The implementations advertised to the model this iteration, by name.
 type AdvertisedTools = std::collections::HashMap<String, std::sync::Arc<dyn crate::tools::Tool>>;
 
@@ -231,90 +237,6 @@ pub(super) async fn run_tool_batch_parallel(
     }
 }
 
-/// Everything one parallel call needs after the delegate has been borrowed.
-pub(super) struct ParallelCall {
-    tools: Arc<ToolRegistry>,
-    safety: Arc<SafetyLayer>,
-    channels: Arc<crate::channels::ChannelManager>,
-    job_ctx: JobContext,
-    channel: String,
-    metadata: serde_json::Value,
-}
-
-/// The sensitive parameter names of `name`, captured before it runs.
-async fn sensitive_params_of(tools: &ToolRegistry, name: &str) -> Vec<String> {
-    tools.get(name).await.map_or_else(Vec::new, |tool| {
-        tool.sensitive_params()
-            .iter()
-            .map(|parameter| (*parameter).to_string())
-            .collect()
-    })
-}
-
-/// Borrow a captured sensitive-parameter list for a status update.
-fn sensitive_refs(sensitive: &[String]) -> Vec<&str> {
-    sensitive.iter().map(String::as_str).collect()
-}
-
-/// Announces, executes and reports one call from a parallel batch.
-///
-/// The status sinks here are the same as the inline path's: the started
-/// event, then the completion with a sanitized result. Keeping the body out
-/// of the spawn loop leaves the batching logic readable on its own.
-async fn run_parallel_call(
-    context: ParallelCall,
-    tc: crate::llm::ToolCall,
-) -> Result<String, Error> {
-    let ParallelCall {
-        tools,
-        safety,
-        channels,
-        job_ctx,
-        channel,
-        metadata,
-    } = context;
-
-    let _ = channels
-        .send_status(
-            &channel,
-            StatusUpdate::ToolStarted {
-                name: tc.name.clone(),
-            },
-            &metadata,
-        )
-        .await;
-
-    // Captured before execution: a registry change during the run must not
-    // leave the completion without the redaction list.
-    let sensitive = sensitive_params_of(&tools, &tc.name).await;
-    let result = execute_chat_tool_standalone(
-        &tools,
-        &safety,
-        &ToolCallSpec {
-            name: &tc.name,
-            params: &tc.arguments,
-        },
-        &job_ctx,
-    )
-    .await;
-
-    let sanitized = crate::tools::execute::sanitized_status_result(&safety, &tc.name, &result);
-    let _ = channels
-        .send_status(
-            &channel,
-            StatusUpdate::tool_completed_with_sensitive(
-                tc.name.clone(),
-                &sanitized,
-                &tc.arguments,
-                &sensitive_refs(&sensitive),
-            ),
-            &metadata,
-        )
-        .await;
-
-    result
-}
-
 /// Execute a single tool inline (for small batches).
 pub(super) async fn execute_one_tool(
     delegate: &ChatDelegate<'_>,
@@ -339,60 +261,6 @@ pub(super) async fn execute_one_tool(
     )
     .await;
     result
-}
-
-/// Send ToolStarted status update.
-async fn send_tool_started(delegate: &ChatDelegate<'_>, tool_name: &str) {
-    let _ = delegate
-        .agent
-        .channels
-        .send_status(
-            &delegate.message.channel,
-            StatusUpdate::ToolStarted {
-                name: tool_name.to_string(),
-            },
-            &delegate.message.metadata,
-        )
-        .await;
-}
-
-/// Send tool_completed status update.
-///
-/// The error text is sanitized first. A tool's own message can quote the data
-/// it was given — for `exec_code`, that is guest-controlled exception text
-/// built from `params`, which may be sensitive — and a status update is a
-/// display sink, not a place for a raw value to surface.
-/// The payload of one completion status update.
-struct ToolCompletion<'a> {
-    name: &'a str,
-    result: &'a Result<String, Error>,
-    arguments: &'a serde_json::Value,
-    sensitive: &'a [&'a str],
-}
-
-async fn send_tool_completed(delegate: &ChatDelegate<'_>, completion: ToolCompletion<'_>) {
-    let ToolCompletion {
-        name,
-        result,
-        arguments,
-        sensitive,
-    } = completion;
-    let sanitized =
-        crate::tools::execute::sanitized_status_result(delegate.agent.safety(), name, result);
-    let _ = delegate
-        .agent
-        .channels
-        .send_status(
-            &delegate.message.channel,
-            StatusUpdate::tool_completed_with_sensitive(
-                name.to_string(),
-                &sanitized,
-                arguments,
-                sensitive,
-            ),
-            &delegate.message.metadata,
-        )
-        .await;
 }
 
 /// Specification for a tool call to be executed.
