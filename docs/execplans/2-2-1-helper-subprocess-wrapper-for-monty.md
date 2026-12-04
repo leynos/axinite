@@ -1283,10 +1283,10 @@ Default `make verus` selects both `verus/tooling_smoke/main.rs` and
 `verus/monty_capabilities.rs`, and `make formal-pr` runs `make verus`; a passing
 `make formal-pr` therefore verifies the Monty capability proof as well as the
 smoke proof. Default Kani runs `tests/verification/kani-smoke`. `FORMAL-SKIP`
-is not acceptance.
-M3 also runs the shared smoke proofs and tooling tests to retain their
-negative-control coverage. Existing formal CI runs on pull requests, main
-pushes, a weekly schedule, and manual dispatch, outside `make all`.
+is not acceptance. M3 also runs the shared smoke proofs and tooling tests to
+retain their negative-control coverage. Existing formal CI runs on pull
+requests, main pushes, a weekly schedule, and manual dispatch, outside
+`make all`.
 
 Kani remains available through `make kani` and `make kani-full`, with
 `KANI_PROOF_DIR` selecting a dedicated harness crate. This plan does not add
