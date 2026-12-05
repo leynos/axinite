@@ -2,6 +2,7 @@
 edition = "2024"
 name = "grammers-crypto"
 version = "0.9.0"
+publish = false
 authors = ["Lonami Exo <totufals@hotmail.com>"]
 build = false
 autolib = false
