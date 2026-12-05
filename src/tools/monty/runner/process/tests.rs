@@ -141,3 +141,57 @@ async fn helper_stderr_contents_never_reach_the_log() {
         "the drain should still be observable"
     );
 }
+
+/// Shutting the runtime down must not leave the helper running.
+///
+/// A detached reap cannot complete once the runtime that owned it is gone, so
+/// the child is killed but may stay a zombie until this process exits. The
+/// admission slot is retained rather than released for an exit no one
+/// observed.
+#[test]
+fn runtime_shutdown_kills_the_helper_and_retains_admission() {
+    let semaphore = Arc::new(Semaphore::new(1));
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("build a runtime");
+    let pid = runtime.block_on(async {
+        let permit = Arc::clone(&semaphore)
+            .try_acquire_owned()
+            .expect("the fresh pool has a permit");
+        let child = Command::new("sleep")
+            .arg("30")
+            .kill_on_drop(true)
+            .spawn()
+            .expect("spawn the stand-in helper");
+        let pid = child.id().expect("a spawned child has a pid");
+        let guard = ChildGuard::new(child, permit);
+        tokio::spawn(async move {
+            let _guard = guard;
+            std::future::pending::<()>().await;
+        });
+        tokio::task::yield_now().await;
+        pid
+    });
+
+    drop(runtime);
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        // A zombie has finished executing; only its exit status is pending.
+        let state = ambient_fs::read_to_string(format!("/proc/{pid}/stat"))
+            .ok()
+            .and_then(|stat| stat.split_whitespace().nth(2).map(str::to_owned));
+        match state.as_deref() {
+            None | Some("Z") => break,
+            Some(_) if std::time::Instant::now() >= deadline => {
+                panic!("helper {pid} is still running after runtime shutdown")
+            }
+            Some(_) => std::thread::sleep(Duration::from_millis(20)),
+        }
+    }
+    assert!(
+        semaphore.try_acquire().is_err(),
+        "an unobserved exit must retain the admission slot"
+    );
+}
