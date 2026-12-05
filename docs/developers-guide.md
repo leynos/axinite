@@ -231,11 +231,11 @@ asserts both.
 encodes it by counting `cargo fmt` as qualifying. The job compiles nothing:
 `cargo fmt`, `make spelling`, `make nixie`, and `make test-workflow-contracts`
 are all analysis. It keeps a paid label because it needs the Rust toolchain and
-sits on the developer feedback path, where it finishes in about 55 seconds. It
-is not a precedent: no other non-compiling job qualifies, and `format` is
-excluded from the sccache wiring for exactly the reason it is the exception
-here. Its shape is decided under "Runner shape" below, where it is the case
-that shows why wall time alone cannot choose one.
+sits on the developer feedback path, where it finishes in a median of about 175
+seconds. It is not a precedent: no other non-compiling job qualifies, and
+`format` is excluded from the sccache wiring for exactly the reason it is the
+exception here. Its shape is decided under "Runner shape" below, where it is
+the case that shows why wall time alone cannot choose one.
 
 `tests/workflow_contracts/runner_placement_test.py` enforces the rule against
 an allow-list of the jobs permitted on Ubicloud. Adding a job to that
@@ -308,8 +308,12 @@ of memory. `format` first went the other way: it reached 6,741 MiB of its 7,940
 MiB rendering Mermaid through a headless browser, so it sat on `standard-4`.
 Mermaid now renders through `merman-cli`, and the sampler measured a 2,334 MiB
 peak (run 47342040144), so `format` moved to `standard-2` on 4 December 2026.
-`msrv` moved the same day, at a 4,029 MiB peak (run 47093301625), because it is
-off the critical path and under 60% of the shape.
+The minimum supported Rust version (MSRV) check, `msrv`, moved the same day, at
+a 4,029 MiB peak (run 47093301625), and peaked at 3,929 MiB on its first run on
+the shape, because it is off the critical path and under 60% of the shape.
+Those peaks were warm: every Rust compile was a cache hit. A cold run compiles
+more, so if `msrv` is ever killed for memory, the sampler's report is the
+evidence to move it back to `standard-4`.
 
 `tests/workflow_contracts/runner_sizing_test.py` holds the assignment as an
 explicit table, job by job, with the reason and the wall time it was decided
