@@ -2442,21 +2442,175 @@ function removeExtension(name) {
 function showConfigureModal(name) {
   apiFetch('/api/extensions/' + encodeURIComponent(name) + '/setup')
     .then((setup) => {
-      if (!setup.secrets || setup.secrets.length === 0) {
+      const secrets = setup.secrets || [];
+      const endpoints = setup.endpoints || [];
+      if (secrets.length === 0 && endpoints.length === 0) {
         showToast('No configuration needed for ' + name, 'info');
         return;
       }
-      renderConfigureModal(name, setup.secrets);
+      renderConfigureModal(name, setup);
     })
     .catch((err) => showToast('Failed to load setup: ' + err.message, 'error'));
 }
 
-function renderConfigureModal(name, secrets) {
+/** Placeholder text describing the stored state of an endpoint field. */
+function endpointPlaceholder(endpoint) {
+  if (endpoint.state === 'configured') {
+    return '(stored — enter a new URL to replace)';
+  }
+  if (endpoint.state === 'stale' || endpoint.state === 'corrupt') {
+    return '(needs attention — replace or clear)';
+  }
+  return '';
+}
+
+/**
+ * Build one secret field row, recording it for the submit handler.
+ *
+ * A provided secret shows a stored tick and no echo of the value; a blank
+ * submission keeps the stored value.
+ */
+function renderSecretField(extensionName, secret, fields) {
+  const field = document.createElement('div');
+  field.className = 'configure-field';
+
+  const label = document.createElement('label');
+  label.textContent = secret.prompt;
+  if (secret.optional) {
+    const opt = document.createElement('span');
+    opt.className = 'field-optional';
+    opt.textContent = ' (optional)';
+    label.appendChild(opt);
+  }
+  field.appendChild(label);
+
+  const inputRow = document.createElement('div');
+  inputRow.className = 'configure-input-row';
+
+  const input = document.createElement('input');
+  input.type = 'password';
+  input.name = secret.name;
+  input.placeholder = secret.provided ? '(already set — leave empty to keep)' : '';
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') submitConfigureModal(extensionName, fields);
+  });
+  inputRow.appendChild(input);
+
+  if (secret.provided) {
+    inputRow.appendChild(providedBadge());
+  }
+  if (secret.auto_generate && !secret.provided) {
+    const hint = document.createElement('span');
+    hint.className = 'field-autogen';
+    hint.textContent = 'Auto-generated if empty';
+    inputRow.appendChild(hint);
+  }
+
+  field.appendChild(inputRow);
+  fields.push({ kind: 'secret', name: secret.name, input: input });
+  return field;
+}
+
+/**
+ * Build one endpoint field row, recording it for the submit handler.
+ *
+ * The stored URL is never rendered: only its state appears, as a provided
+ * tick plus a placeholder describing what a save would do.
+ */
+function renderEndpointField(extensionName, endpoint, fields) {
+  const field = document.createElement('div');
+  field.className = 'configure-field';
+
+  const label = document.createElement('label');
+  label.textContent = endpoint.prompt;
+  if (endpoint.optional) {
+    const opt = document.createElement('span');
+    opt.className = 'field-optional';
+    opt.textContent = ' (optional)';
+    label.appendChild(opt);
+  }
+  field.appendChild(label);
+
+  const inputRow = document.createElement('div');
+  inputRow.className = 'configure-input-row';
+
+  const input = document.createElement('input');
+  input.type = 'url';
+  input.name = 'endpoint:' + endpoint.name;
+  input.autocomplete = 'off';
+  input.placeholder = endpointPlaceholder(endpoint);
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') submitConfigureModal(extensionName, fields);
+  });
+  inputRow.appendChild(input);
+
+  if (endpoint.state === 'configured') {
+    inputRow.appendChild(providedBadge());
+  }
+  field.appendChild(inputRow);
+
+  const clearCheckbox = renderEndpointClear(field, input, endpoint);
+  if (endpoint.state === 'stale' || endpoint.state === 'corrupt') {
+    const warning = document.createElement('p');
+    warning.className = 'configure-warning';
+    warning.textContent = 'Needs attention: replace or clear this value';
+    field.appendChild(warning);
+  }
+
+  fields.push({
+    kind: 'endpoint',
+    name: endpoint.name,
+    input: input,
+    clear: clearCheckbox,
+  });
+  return field;
+}
+
+/** Build the "already configured" tick used by both field kinds. */
+function providedBadge() {
+  const badge = document.createElement('span');
+  badge.className = 'field-provided';
+  badge.textContent = '\u2713';
+  badge.title = 'Already configured';
+  return badge;
+}
+
+/**
+ * Add the explicit-clear control for a stored endpoint.
+ *
+ * Returns the checkbox, or null when there is nothing stored to clear. Ticking
+ * it disables the URL input so the two cannot both be submitted.
+ */
+function renderEndpointClear(field, input, endpoint) {
+  if (endpoint.state === 'missing') {
+    return null;
+  }
+  const clearLabel = document.createElement('label');
+  clearLabel.className = 'configure-check';
+  const clearCheckbox = document.createElement('input');
+  clearCheckbox.type = 'checkbox';
+  clearCheckbox.addEventListener('change', () => {
+    input.disabled = clearCheckbox.checked;
+    if (clearCheckbox.checked) input.value = '';
+  });
+  clearLabel.appendChild(clearCheckbox);
+  clearLabel.appendChild(document.createTextNode(' Clear stored value'));
+  field.appendChild(clearLabel);
+  return clearCheckbox;
+}
+
+function renderConfigureModal(name, setup) {
+  const secrets = setup.secrets || [];
+  const endpoints = setup.endpoints || [];
   closeConfigureModal();
   const overlay = document.createElement('div');
   overlay.className = 'configure-overlay';
   overlay.addEventListener('click', (e) => {
-    if (e.target === overlay) closeConfigureModal();
+    // Do not dismiss the panel while a submission is awaiting its outcome;
+    // the completion would be discarded and the user would never see it.
+    if (e.target === overlay && overlay.dataset.submitting !== 'true') {
+      closeConfigureModal();
+    }
   });
 
   const modal = document.createElement('div');
@@ -2471,48 +2625,11 @@ function renderConfigureModal(name, secrets) {
 
   const fields = [];
   for (const secret of secrets) {
-    const field = document.createElement('div');
-    field.className = 'configure-field';
+    form.appendChild(renderSecretField(name, secret, fields));
+  }
 
-    const label = document.createElement('label');
-    label.textContent = secret.prompt;
-    if (secret.optional) {
-      const opt = document.createElement('span');
-      opt.className = 'field-optional';
-      opt.textContent = ' (optional)';
-      label.appendChild(opt);
-    }
-    field.appendChild(label);
-
-    const inputRow = document.createElement('div');
-    inputRow.className = 'configure-input-row';
-
-    const input = document.createElement('input');
-    input.type = 'password';
-    input.name = secret.name;
-    input.placeholder = secret.provided ? '(already set — leave empty to keep)' : '';
-    input.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') submitConfigureModal(name, fields);
-    });
-    inputRow.appendChild(input);
-
-    if (secret.provided) {
-      const badge = document.createElement('span');
-      badge.className = 'field-provided';
-      badge.textContent = '\u2713';
-      badge.title = 'Already configured';
-      inputRow.appendChild(badge);
-    }
-    if (secret.auto_generate && !secret.provided) {
-      const hint = document.createElement('span');
-      hint.className = 'field-autogen';
-      hint.textContent = 'Auto-generated if empty';
-      inputRow.appendChild(hint);
-    }
-
-    field.appendChild(inputRow);
-    form.appendChild(field);
-    fields.push({ name: secret.name, input: input });
+  for (const endpoint of endpoints) {
+    form.appendChild(renderEndpointField(name, endpoint, fields));
   }
 
   modal.appendChild(form);
@@ -2540,43 +2657,270 @@ function renderConfigureModal(name, secrets) {
 }
 
 function submitConfigureModal(name, fields) {
-  const secrets = {};
-  for (const f of fields) {
-    if (f.input.value.trim()) {
-      secrets[f.name] = f.input.value.trim();
-    }
+  // Bind the completion to the panel that submitted it; a late response for
+  // one extension must not close or rewrite another extension's panel.
+  const overlay = document.querySelector('.configure-overlay');
+  if (!overlay || overlay.dataset.submitting === 'true') {
+    return;
   }
-
-  // Disable buttons to prevent double-submit
-  var btns = document.querySelectorAll('.configure-actions button');
-  btns.forEach(function(b) { b.disabled = true; });
+  overlay.dataset.submitting = 'true';
+  const payload = collectConfigurePayload(fields);
+  const btns = document.querySelectorAll('.configure-actions button');
+  setConfigureButtonsDisabled(btns, true);
 
   apiFetch('/api/extensions/' + encodeURIComponent(name) + '/setup', {
     method: 'POST',
-    body: { secrets },
+    body: payload,
   })
-    .then((res) => {
-      if (res.success) {
-        closeConfigureModal();
-        if (res.auth_url) {
-          // OAuth flow started — open consent popup. The auth_completed SSE will
-          // not arrive immediately (it fires after OAuth callback), so show a toast now.
-          showToast('Opening OAuth authorization for ' + name, 'info');
-          openOAuthUrl(res.auth_url);
-          loadExtensions();
-        }
-        // For non-OAuth success: the server always broadcasts auth_completed SSE,
-        // which will show the toast and refresh extensions — no need to do it here too.
-      } else {
-        // Keep modal open so the user can correct their input and retry.
-        btns.forEach(function(b) { b.disabled = false; });
-        showToast(res.message || 'Configuration failed', 'error');
-      }
-    })
-    .catch((err) => {
-      btns.forEach(function(b) { b.disabled = false; });
-      showToast('Configuration failed: ' + err.message, 'error');
+    .then((res) => handleConfigureResponse(name, res, btns, overlay))
+    .catch((err) => handleConfigureFailure(name, err, btns, overlay));
+}
+
+/** Split the collected fields into secret values and endpoint operations. */
+function collectConfigurePayload(fields) {
+  const secrets = Object.create(null);
+  const set = Object.create(null);
+  const clear = [];
+  for (const field of fields) {
+    if (field.kind === 'endpoint') {
+      collectEndpointOperation(field, set, clear);
+      continue;
+    }
+    const value = field.input.value.trim();
+    if (value) {
+      secrets[field.name] = value;
+    }
+  }
+  return { secrets, endpoints: { set: set, clear: clear } };
+}
+
+/** Record one endpoint field as an explicit clear or a replacement. */
+function collectEndpointOperation(field, set, clear) {
+  if (field.clear && field.clear.checked) {
+    clear.push(field.name);
+    return;
+  }
+  const url = field.input.value.trim();
+  if (url) {
+    set[field.name] = url;
+  }
+}
+
+/** Categories whose write may have committed despite the failure. */
+const WRITE_UNCERTAIN_CATEGORIES = [
+  'state_unknown',
+  'write_indeterminate',
+  'grant_cleanup_failed',
+];
+
+
+/** Report one rejected or partially applied configure submission. */
+function handleConfigureFailureResponse(name, res, btns, overlay) {
+  if (WRITE_UNCERTAIN_CATEGORIES.indexOf(res.category) !== -1) {
+    reloadAfterUncertainWrite(name, btns, overlay);
+  } else if (Array.isArray(res.outcomes) && res.outcomes.length > 0) {
+    reloadAfterPartialWrite(name, res.outcomes, btns, overlay);
+  } else {
+    keepConfigureInputs(btns, overlay);
+  }
+  showToast(res.message || 'Configuration failed', 'error');
+}
+
+/** Clear settled drafts, reload status, and keep unresolved values. */
+function reloadAfterPartialWrite(name, outcomes, btns, overlay) {
+  const preserved = collectUnsettledConfigureValues(outcomes);
+  clearSettledConfigureInputs(outcomes);
+  reloadConfigureStatus(name, preserved)
+    .finally(function() {
+      if (overlay) overlay.dataset.submitting = 'false';
+      setConfigureButtonsDisabled(btns, false);
     });
+}
+
+/** Whether an outcome means the field's operation completed. */
+function outcomeSettled(outcome) {
+  return outcome === 'stored' || outcome === 'kept' || outcome === 'cleared';
+}
+
+/** The input name one outcome addresses. */
+function outcomeInputName(outcome) {
+  return outcome.kind === 'endpoint' ? 'endpoint:' + outcome.field : outcome.field;
+}
+
+/** Empty the inputs whose operations the server settled. */
+function clearSettledConfigureInputs(outcomes) {
+  const modal = document.querySelector('.configure-modal');
+  if (!modal) return;
+  for (const outcome of outcomes) {
+    if (!outcomeSettled(outcome.outcome)) continue;
+    const input = modal.querySelector(
+      'input[name="' + CSS.escape(outcomeInputName(outcome)) + '"]'
+    );
+    if (input) input.value = '';
+  }
+}
+
+/** Names of the fields whose operations the server settled. */
+function settledOutcomeNames(outcomes) {
+  const settled = new Set();
+  for (const outcome of outcomes) {
+    if (outcomeSettled(outcome.outcome)) {
+      settled.add(outcomeInputName(outcome));
+    }
+  }
+  return settled;
+}
+
+/** Values of fields the server did not settle, keyed by input name. */
+function collectUnsettledConfigureValues(outcomes) {
+  const settled = settledOutcomeNames(outcomes);
+  const values = Object.create(null);
+  const inputs = document.querySelectorAll('.configure-modal input');
+  inputs.forEach(function(input) {
+    if (input.type === 'checkbox') return;
+    if (!input.value) return;
+    if (settled.has(input.name)) return;
+    values[input.name] = input.value;
+  });
+  return values;
+}
+
+/** Put unresolved values back after the panel is rebuilt. */
+function restoreConfigureValues(values) {
+  if (!values) return;
+  const modal = document.querySelector('.configure-modal');
+  if (!modal) return;
+  for (const [name, value] of Object.entries(values)) {
+    const input = modal.querySelector('input[name="' + CSS.escape(name) + '"]');
+    if (input) input.value = value;
+  }
+}
+
+/** Drop the input, reload status, and re-enable once the reload settles. */
+function reloadAfterUncertainWrite(name, btns, overlay) {
+  clearConfigureInputs();
+  reloadConfigureStatus(name)
+    .finally(function() {
+      if (overlay) overlay.dataset.submitting = 'false';
+      setConfigureButtonsDisabled(btns, false);
+    });
+}
+
+/** Keep entered values after a rejection that wrote nothing. */
+function keepConfigureInputs(btns, overlay) {
+  if (overlay) overlay.dataset.submitting = 'false';
+  setConfigureButtonsDisabled(btns, false);
+}
+
+/** Apply the server's verdict: close and continue, or keep the panel open. */
+function handleConfigureResponse(name, res, btns, overlay) {
+  if (document.querySelector('.configure-overlay') !== overlay) {
+    return;
+  }
+  if (!res.success) {
+    handleConfigureFailureResponse(name, res, btns, overlay);
+    return;
+  }
+  closeConfigureModal();
+  if (!res.ready && res.message) {
+    showToast(res.message, 'info');
+  }
+  if (res.auth_url) {
+    // The auth_completed SSE fires only after the OAuth callback, so announce
+    // the popup now rather than waiting for it.
+    showToast('Opening OAuth authorization for ' + name, 'info');
+    openOAuthUrl(res.auth_url);
+    loadExtensions();
+  }
+  // Otherwise the server's auth_completed SSE shows the toast and refreshes.
+}
+
+/** Report a transport failure and let the user retry. */
+function handleConfigureFailure(name, err, btns, overlay) {
+  if (document.querySelector('.configure-overlay') !== overlay) {
+    return;
+  }
+  // A transport error leaves the outcome unknown; clear the inputs and reload
+  // the authoritative state so a retry starts from what is actually stored
+  // rather than resubmitting secrets.
+  clearConfigureInputs();
+  reloadConfigureStatus(name)
+    .finally(function() {
+      if (overlay) overlay.dataset.submitting = 'false';
+      setConfigureButtonsDisabled(btns, false);
+    });
+  showToast(
+    'Outcome unknown: ' + err.message + '. Reloading the stored state; check it before retrying.',
+    'error'
+  );
+}
+
+/** Disable or enable every input in the open configure modal. */
+function setConfigureInputsDisabled(disabled) {
+  const inputs = document.querySelectorAll('.configure-modal input');
+  inputs.forEach(function(input) { input.disabled = disabled; });
+}
+
+/** Clear every submitted value in the open configure modal. */
+function clearConfigureInputs() {
+  const inputs = document.querySelectorAll('.configure-modal input');
+  inputs.forEach(function(input) {
+    if (input.type === 'checkbox') {
+      input.checked = false;
+    } else {
+      input.value = '';
+      input.disabled = false;
+    }
+  });
+}
+
+/**
+ * Re-render the panel from the authoritative setup status.
+ *
+ * The panel is rebuilt in place, so the user sees the stored state and can
+ * decide whether to replace or clear a value before retrying.
+ */
+function reloadConfigureStatus(name, preservedValues) {
+  // Remember which panel this reload belongs to. If the user closed it or
+  // opened another extension while the request was in flight, re-rendering
+  // would discard the newer panel's entered values.
+  const overlay = document.querySelector('.configure-overlay');
+  if (!overlay) {
+    return Promise.resolve();
+  }
+  // Disable the inputs until the authoritative state replaces the panel, so
+  // nothing typed during the reload is silently discarded by the late render.
+  setConfigureInputsDisabled(true);
+  return apiFetch('/api/extensions/' + encodeURIComponent(name) + '/setup')
+    .then(function(setup) {
+      renderReloadedSetup(overlay, name, setup, preservedValues);
+    })
+    .catch(function() {
+      // The toast already told the user the outcome is uncertain.
+      if (document.querySelector('.configure-overlay') === overlay) {
+        setConfigureInputsDisabled(false);
+      }
+    });
+}
+
+/** Re-render the reloaded schema only if its own panel is still open. */
+function renderReloadedSetup(overlay, name, setup, preservedValues) {
+  if (document.querySelector('.configure-overlay') !== overlay) {
+    return;
+  }
+  const secrets = setup.secrets || [];
+  const endpoints = setup.endpoints || [];
+  if (secrets.length > 0 || endpoints.length > 0) {
+    renderConfigureModal(name, setup);
+    restoreConfigureValues(preservedValues);
+  } else {
+    setConfigureInputsDisabled(false);
+  }
+}
+
+/** Enable or disable every configure action button. */
+function setConfigureButtonsDisabled(btns, disabled) {
+  btns.forEach(function(b) { b.disabled = disabled; });
 }
 
 function closeConfigureModal() {

@@ -129,6 +129,76 @@ impl NativeSecretsStore for LibSqlSecretsStore {
         Ok(secret)
     }
 
+    async fn create_if_absent<'a>(
+        &'a self,
+        user_id: &'a str,
+        params: CreateSecretParams,
+    ) -> Result<Option<Secret>, SecretError> {
+        let plaintext = params.value.expose_secret().as_bytes();
+        let (encrypted_value, key_salt) = self.crypto.encrypt(plaintext)?;
+
+        let id = Uuid::new_v4();
+        let now = Utc::now();
+        let now_str = now.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        let expires_at_str = params
+            .expires_at
+            .map(|dt| dt.to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
+
+        let conn = self.connect().await?;
+        let tx = conn.transaction().await.map_err(db_err)?;
+
+        // The conflict check and the insert are one statement.
+        let inserted = tx
+            .execute(
+                r#"
+                INSERT INTO secrets (id, user_id, name, encrypted_value, key_salt, provider, expires_at, created_at, updated_at)
+                VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)
+                ON CONFLICT (user_id, name) DO UPDATE SET
+                    encrypted_value = excluded.encrypted_value,
+                    key_salt = excluded.key_salt,
+                    provider = excluded.provider,
+                    expires_at = excluded.expires_at,
+                    updated_at = excluded.updated_at
+                WHERE secrets.expires_at IS NOT NULL
+                  AND secrets.expires_at <= excluded.updated_at
+                "#,
+                libsql::params![
+                    id.to_string(),
+                    user_id,
+                    params.name.as_str(),
+                    libsql::Value::Blob(encrypted_value),
+                    libsql::Value::Blob(key_salt),
+                    libsql_opt_text(params.provider.as_deref()),
+                    libsql_opt_text(expires_at_str.as_deref()),
+                    now_str.as_str(),
+                ],
+            )
+            .await
+            .map_err(db_err)?;
+
+        if inserted == 0 {
+            tx.commit().await.map_err(db_err)?;
+            return Ok(None);
+        }
+
+        let mut rows = tx
+            .query(
+                &select_secret_by_user_name_sql(),
+                libsql::params![user_id, params.name.as_str()],
+            )
+            .await
+            .map_err(db_err)?;
+        let row =
+            rows.next().await.map_err(db_err)?.ok_or_else(|| {
+                SecretError::Database("Insert succeeded but row not found".into())
+            })?;
+        let secret = libsql_row_to_secret(&row)?;
+
+        tx.commit().await.map_err(db_err)?;
+
+        Ok(Some(secret))
+    }
+
     async fn get<'a>(&'a self, user_id: &'a str, name: &'a str) -> Result<Secret, SecretError> {
         let name = name.to_lowercase();
         let mut rows = self

@@ -71,43 +71,19 @@ impl ExtensionManager {
     }
 
     /// Determine the auth readiness of a WASM channel.
-    pub(super) async fn check_channel_auth_status(&self, name: &str) -> ToolAuthState {
-        use crate::channels::wasm::ChannelCapabilitiesFile;
-
-        let cap_path = self
-            .wasm_channels_dir
-            .join(format!("{}.capabilities.json", name));
-        let Ok(cap_bytes) = tokio::fs::read(&cap_path).await else {
-            return ToolAuthState::NoAuth;
-        };
-        let Ok(cap_file) = ChannelCapabilitiesFile::from_bytes(&cap_bytes) else {
-            return ToolAuthState::NoAuth;
-        };
-
-        let required: Vec<_> = cap_file
-            .setup
-            .required_secrets
-            .iter()
-            .filter(|s| !s.optional)
-            .collect();
-        if required.is_empty() {
-            return ToolAuthState::NoAuth;
+    ///
+    /// Channels have no auth section, so declarations decide. Endpoints are
+    /// always checked, and a secret-store read failure is propagated rather
+    /// than masquerading as an absent optional value.
+    pub(super) async fn check_channel_auth_status(
+        &self,
+        name: &str,
+    ) -> Result<ToolAuthState, crate::extensions::ExtensionError> {
+        let snapshot = self.setup_snapshot(name).await?;
+        if !snapshot.endpoints_ready() {
+            return Ok(ToolAuthState::NeedsSetup);
         }
-
-        let all_provided = futures::future::join_all(
-            required
-                .iter()
-                .map(|s| self.secrets.exists(&self.user_id, &s.name)),
-        )
-        .await
-        .into_iter()
-        .all(|r| r.unwrap_or(false));
-
-        if all_provided {
-            ToolAuthState::Ready
-        } else {
-            ToolAuthState::NeedsSetup
-        }
+        Ok(declared_credentials_state(&snapshot))
     }
     /// Configure the channel runtime infrastructure for hot-activating WASM channels.
     ///
@@ -239,78 +215,51 @@ impl ExtensionManager {
     }
 
     /// Determine the auth readiness of a WASM tool.
-    pub(super) async fn check_tool_auth_status(&self, name: &str) -> ToolAuthState {
-        let Some(cap_file) = self.load_tool_capabilities(name).await else {
-            return ToolAuthState::NoAuth;
-        };
-
-        // If the tool declares an auth section, the access token is the
-        // authoritative signal — setup secrets (client_id/secret) are
-        // intermediate and may be auto-resolved via builtins.
-        if let Some(ref auth) = cap_file.auth {
-            return self.auth_section_state(auth).await;
-        }
-
-        // No auth section — fall back to checking setup.required_secrets.
-        self.setup_secrets_state(&cap_file).await
-    }
-
-    /// Auth readiness when the tool declares an auth section: driven by the
-    /// presence of the access token (stored secret or env var).
-    async fn auth_section_state(
+    ///
+    /// If the tool declares an auth section, the access token is the
+    /// authoritative signal for *authentication* — setup secrets
+    /// (client_id/secret) are intermediate and may be auto-resolved via
+    /// builtins, so they do not newly block a token-authenticated tool. Setup
+    /// declarations are still authoritative for the rest: a valid token must
+    /// not mask a missing or damaged endpoint, and a store read failure blocks
+    /// readiness.
+    pub(super) async fn check_tool_auth_status(
         &self,
-        auth: &crate::tools::wasm::AuthCapabilitySchema,
-    ) -> ToolAuthState {
-        let has_token = self
-            .secrets
-            .exists(&self.user_id, &auth.secret_name)
-            .await
-            .unwrap_or(false)
-            || auth.env_var.as_ref().is_some_and(|v| {
-                {
-                    #[expect(clippy::disallowed_methods, reason = "FIXME: migrate to EnvContext, see https://github.com/leynos/axinite/issues/333")]
-                    std::env::var(v)
-                }
-                .is_ok()
-            });
-        if has_token {
-            ToolAuthState::Ready
-        } else if auth.oauth.is_some() {
-            ToolAuthState::NeedsAuth
-        } else {
-            ToolAuthState::NeedsSetup
+        name: &str,
+    ) -> Result<ToolAuthState, crate::extensions::ExtensionError> {
+        let snapshot = self.setup_snapshot(name).await?;
+        if !snapshot.endpoints_ready() {
+            return Ok(ToolAuthState::NeedsSetup);
         }
-    }
-
-    /// Auth readiness from `setup.required_secrets`: all mandatory,
-    /// non-auto-resolved secrets must be stored.
-    async fn setup_secrets_state(
-        &self,
-        cap_file: &crate::tools::wasm::CapabilitiesFile,
-    ) -> ToolAuthState {
-        let Some(setup) = &cap_file.setup else {
-            return ToolAuthState::NoAuth;
+        // A recorded purge obligation means the stored token belongs to the
+        // credential that was replaced, even if the purge has not run yet.
+        if snapshot.auth().is_some_and(|auth| auth.has_oauth)
+            && self.oauth_purge_pending(name).await?
+        {
+            return Ok(ToolAuthState::NeedsAuth);
+        }
+        let Some(auth) = snapshot.auth() else {
+            return Ok(declared_credentials_state(&snapshot));
         };
-        if setup.required_secrets.is_empty() {
-            return ToolAuthState::NoAuth;
+        let state = self.auth_requirement_state(name, auth).await?;
+        // The token covers OAuth client fields, not an unrelated required
+        // setup secret.
+        if state == ToolAuthState::Ready
+            && !super::setup_schema::non_oauth_credentials_ready(&snapshot)
+        {
+            return Ok(ToolAuthState::NeedsSetup);
         }
+        Ok(state)
+    }
+}
 
-        let all_provided = futures::future::join_all(
-            setup
-                .required_secrets
-                .iter()
-                .filter(|s| !s.optional)
-                .filter(|s| !Self::is_auto_resolved_oauth_field(&s.name, cap_file))
-                .map(|s| self.secrets.exists(&self.user_id, &s.name)),
-        )
-        .await
-        .into_iter()
-        .all(|r| r.unwrap_or(false));
-
-        if all_provided {
-            ToolAuthState::Ready
-        } else {
-            ToolAuthState::NeedsSetup
-        }
+/// Credential state from declarations alone.
+fn declared_credentials_state(snapshot: &super::setup_schema::SetupSnapshot) -> ToolAuthState {
+    if snapshot.secret_statuses().is_empty() {
+        ToolAuthState::NoAuth
+    } else if snapshot.secrets_ready() {
+        ToolAuthState::Ready
+    } else {
+        ToolAuthState::NeedsSetup
     }
 }

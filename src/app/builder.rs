@@ -56,12 +56,12 @@ pub struct AppBuilder {
     // Accumulated state
     pub(super) db: Option<Arc<dyn Database>>,
     pub(super) secrets_store: Option<Arc<dyn SecretsStore + Send + Sync>>,
+    /// Confidential endpoint bindings, created with the secrets store.
+    pub(super) endpoint_bindings: Option<Arc<crate::extensions::setup::EndpointBindingService>>,
 
     // Test overrides
     pub(super) llm_override: Option<Arc<dyn LlmProvider>>,
 
-    // Backend-specific handles needed by secrets store
-    pub(super) handles: Option<crate::db::DatabaseHandles>,
     pub(super) relay_config: Option<crate::config::RelayConfig>,
     pub(super) gateway_token: Option<String>,
 }
@@ -86,8 +86,8 @@ impl AppBuilder {
             log_broadcaster: params.log_broadcaster,
             db: None,
             secrets_store: None,
+            endpoint_bindings: None,
             llm_override: None,
-            handles: None,
             relay_config: crate::config::RelayConfig::from_context(&env_context),
             gateway_token: env_context.get_owned("GATEWAY_AUTH_TOKEN"),
         }
@@ -95,6 +95,8 @@ impl AppBuilder {
 
     /// Inject a pre-created database, skipping `init_database()`.
     pub fn with_database(&mut self, db: Arc<dyn Database>) {
+        // The injected database owns its backend handles, so satellite stores
+        // are requested from the port in `init_secrets`.
         self.db = Some(db);
     }
 
@@ -234,4 +236,18 @@ impl AppBuilder {
         side_effects.start()?.wait_until_bootstrapped().await?;
         Ok(components)
     }
+}
+
+/// Build the endpoint-binding service from the database port.
+pub(super) fn build_endpoint_bindings(
+    crypto: &Arc<crate::secrets::SecretsCrypto>,
+    db: &Arc<dyn Database>,
+) -> Option<Arc<crate::extensions::setup::EndpointBindingService>> {
+    db.endpoint_binding_repository().map(|repository| {
+        let crypto: Arc<dyn crate::extensions::setup::BindingCrypto> =
+            Arc::<crate::secrets::SecretsCrypto>::clone(crypto);
+        Arc::new(crate::extensions::setup::EndpointBindingService::new(
+            repository, crypto,
+        ))
+    })
 }

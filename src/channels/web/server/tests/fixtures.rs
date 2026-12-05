@@ -126,6 +126,8 @@ pub(super) fn build_test_ext_mgr(
             user_id: "test".to_string(),
             store: None,
             catalog_entries: vec![],
+            endpoint_bindings: None,
+            provider_validator: Arc::new(crate::extensions::setup::NoopProviderValidator),
         },
     ))
 }

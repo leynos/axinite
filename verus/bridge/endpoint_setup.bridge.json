@@ -1,0 +1,53 @@
+{
+  "schema": "axinite-endpoint-setup-bridge/v1",
+  "model": "verus/endpoint_setup.rs",
+  "mapping": {
+    "P1_partition_and_conservation": {
+      "model": [
+        "plan",
+        "plan_checked",
+        "accepted",
+        "unique_keys",
+        "effect_of"
+      ],
+      "production": [
+        "plan_setup (src/extensions/setup/policy.rs)",
+        "SetupPlan::effects"
+      ],
+      "meaning": "one effect per accepted operation, in order; rejection yields no effects"
+    },
+    "P2_application_locality": {
+      "model": [
+        "apply",
+        "apply_effect",
+        "apply_singleton"
+      ],
+      "production": [
+        "EndpointBindingService::replace/clear (src/extensions/setup/service.rs)"
+      ],
+      "meaning": "an effect changes only its own key; clear is idempotent"
+    },
+    "P3_readiness_projection": {
+      "model": [
+        "ready",
+        "public_summary",
+        "field_ok"
+      ],
+      "production": [
+        "ExtensionManager::setup_readiness (src/extensions/manager/setup_schema.rs)",
+        "SetupSnapshot::ready/endpoints_ready/secrets_ready (src/extensions/manager/setup_state.rs)",
+        "ExtensionManager::auth_requirement_state (src/extensions/manager/setup_schema.rs)"
+      ],
+      "meaning": "readiness combines auth and declarations; endpoints are always checked; status is payload-independent"
+    }
+  },
+  "mapped_files": {
+    "src/extensions/setup/policy.rs": "7393c4bb680291e3c7e18594408e3351cd4e0af802cafbc459e2b2555db06116",
+    "src/extensions/setup/model.rs": "dd4b771bfc8100acbfc77ca7590cb78981f6170aa85451806f2a5db74fa04356",
+    "src/extensions/setup/service.rs": "081b1d4679896d4cdc74392122d45649f6c8d5c779e25810336139d62a336440",
+    "src/extensions/manager/setup_schema.rs": "ec2a1c3448b6726ca47ca4cc7b91b28209d3f870f476d0acbe6e4242a1bb3712",
+    "verus/endpoint_setup.rs": "0ef049a8b41d9c65072aefda7d11ac02aa20be45e9c12f2dd6db81f53d429095",
+    "src/extensions/manager/setup_state.rs": "16e74190a5349c9e869f9774394c95b6a69a0810e1a985d5bdf9f100858d33d8"
+  },
+  "review": "Every digest above must match the mapped file. Changing a mapped file requires reviewing verus/README.md, updating this record, and re-running make verus VERUS_PROOF_FILE=verus/endpoint_setup.rs. A refreshed digest alone is not refinement evidence."
+}

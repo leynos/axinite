@@ -1,0 +1,10 @@
+---
+source: src/channels/web/types/setup_snapshots.rs
+expression: failure
+---
+{
+  "type": "auth_completed",
+  "extension_name": "jmap",
+  "success": false,
+  "message": "Configuration partially saved for 'jmap'."
+}

@@ -26,6 +26,38 @@ show how the proof-visible source corresponds to what Axinite compiles, and
 reject stale generated files. Importing these tools or passing the standalone
 smoke model does not discharge any of those requirements.
 
+### Typed setup and endpoint bindings (roadmap 2.1.1)
+
+`verus/endpoint_setup.rs` is the first proof in this repository that is tied to
+production policy rather than to a standalone toy. It models the setup planner
+and proves three groups of obligations:
+
+1. **P1 partition and conservation.** Every accepted operation produces exactly
+   one effect in the matching destination, in submission order, no effect is
+   invented, and a rejected plan produces no effects. A plan therefore cannot
+   contain two effects for the same field key.
+2. **P2 scope preservation.** Applying a plan changes only its own scoped keys;
+   clearing is idempotent and replacement preserves every non-target value.
+3. **P3 readiness projection.** The public summary is independent of payload
+   atoms, and readiness follows the required/optional/auth rules, including
+   that a valid token cannot bypass a missing endpoint and an optional error
+   blocks readiness.
+
+Run it with `make verus VERUS_PROOF_FILE=verus/endpoint_setup.rs`; `make verus`
+still runs only the shared smoke proofs. Its verification result is 28
+verified, 0 errors.
+
+The production counterpart is `plan_setup` in `src/extensions/setup/policy.rs`.
+`verus/README.md` records the refinement mapping between the proof's operations
+and the production `SetupOperation` and `PlannedEffect` types, so changing
+either side must update the mapping in the same commit. The proof deliberately
+says nothing about the AEAD, the SQL adapters, the URL parser, or information
+flow; the shared backend contract (`src/extensions/setup/binding_contract.rs`),
+the HTTP contract tests, and `tests/e2e/scenarios/test_endpoint_setup.py` cover
+those boundaries. Status projections are payload-independent by construction —
+no status type has a field for a value — and `service.rs` tests that associated
+data cannot collide across scopes.
+
 ## Executive summary
 
 Axinite already does substantially more than basic unit testing. The

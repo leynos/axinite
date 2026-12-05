@@ -101,6 +101,20 @@ impl ExtensionManager {
         let Some(ref oauth) = auth.oauth else {
             return true;
         };
+        // A pending purge makes the stored token stale even before the purge
+        // runs, so authentication must start a fresh flow.
+        match self.oauth_purge_pending(name).await {
+            Ok(true) => return false,
+            Ok(false) => {}
+            Err(error) => {
+                tracing::warn!(
+                    tool = name,
+                    error = %error,
+                    "Failed to read the OAuth purge marker"
+                );
+                return false;
+            }
+        }
         let merged = self
             .collect_shared_scopes(&auth.secret_name, &oauth.scopes)
             .await;
@@ -150,6 +164,14 @@ impl ExtensionManager {
             return Ok(AuthResult::no_auth_required(name, ExtensionKind::WasmTool));
         };
 
+        // A pending purge belongs to the previous credential. Remove that
+        // grant and its marker before storing or authorizing a new one.
+        if auth.oauth.is_some() {
+            self.reconcile_grant_before_authorization(name)
+                .await
+                .map_err(|error| ExtensionError::AuthFailed(error.to_string()))?;
+        }
+
         // Check env var first: store its value as a secret
         if let Some(value) = env_var_token(&auth) {
             self.store_tool_secret(name, &auth.secret_name, &value)
@@ -188,11 +210,31 @@ impl ExtensionManager {
         &self,
         name: &str,
     ) -> Option<crate::tools::wasm::CapabilitiesFile> {
+        self.read_tool_capabilities(name).await.ok().flatten()
+    }
+
+    /// Read a WASM tool's capabilities file, distinguishing absence from
+    /// unreadable or invalid content.
+    pub(super) async fn read_tool_capabilities(
+        &self,
+        name: &str,
+    ) -> Result<Option<crate::tools::wasm::CapabilitiesFile>, ExtensionError> {
         let cap_path = self
             .wasm_tools_dir
             .join(format!("{}.capabilities.json", name));
-        let cap_bytes = tokio::fs::read(&cap_path).await.ok()?;
-        crate::tools::wasm::CapabilitiesFile::from_bytes(&cap_bytes).ok()
+        match tokio::fs::read(&cap_path).await {
+            Ok(bytes) => crate::tools::wasm::CapabilitiesFile::from_bytes(&bytes)
+                .map(Some)
+                .map_err(|error| {
+                    ExtensionError::Other(format!(
+                        "invalid capabilities file for '{name}': {error}"
+                    ))
+                }),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(ExtensionError::Other(format!(
+                "failed to read capabilities file for '{name}': {error}"
+            ))),
+        }
     }
 
     /// Collect merged OAuth scopes from all installed tools sharing the same secret_name.
@@ -278,83 +320,6 @@ impl ExtensionManager {
         merged_scopes
             .iter()
             .any(|scope| !stored_scopes.contains(scope))
-    }
-
-    /// Find the setup secret names for OAuth client_id and client_secret.
-    ///
-    /// Scans `setup.required_secrets` for names containing "client_id" and "client_secret".
-    /// Returns `(Option<(name, optional)>, Option<(name, optional)>)`.
-    pub(super) async fn find_setup_credential_names(
-        &self,
-        tool_name: &str,
-    ) -> (Option<(String, bool)>, Option<(String, bool)>) {
-        let Some(cap) = self.load_tool_capabilities(tool_name).await else {
-            return (None, None);
-        };
-        let Some(setup) = &cap.setup else {
-            return (None, None);
-        };
-
-        let mut client_id_entry = None;
-        let mut client_secret_entry = None;
-        for secret in &setup.required_secrets {
-            let lower = secret.name.to_lowercase();
-            if lower.ends_with("client_id") || lower == "client_id" {
-                client_id_entry = Some((secret.name.clone(), secret.optional));
-            } else if lower.ends_with("client_secret") || lower == "client_secret" {
-                client_secret_entry = Some((secret.name.clone(), secret.optional));
-            }
-        }
-        (client_id_entry, client_secret_entry)
-    }
-
-    /// Check if OAuth client credentials (client_id / client_secret) require
-    /// user input via the Setup tab. Returns `true` when at least one required
-    /// credential cannot be resolved through the full chain:
-    /// secrets store → inline → env var → builtin.
-    pub(super) async fn needs_setup_credentials(
-        &self,
-        name: &str,
-        auth: &crate::tools::wasm::AuthCapabilitySchema,
-        oauth: &crate::tools::wasm::OAuthConfigSchema,
-    ) -> bool {
-        let builtin = crate::cli::oauth_defaults::builtin_credentials(&auth.secret_name);
-        let (id_entry, secret_entry) = self.find_setup_credential_names(name).await;
-
-        for (entry, inline, env, fallback) in [
-            (
-                &id_entry,
-                &oauth.client_id,
-                &oauth.client_id_env,
-                builtin.as_ref().map(|c| c.client_id),
-            ),
-            (
-                &secret_entry,
-                &oauth.client_secret,
-                &oauth.client_secret_env,
-                builtin.as_ref().map(|c| c.client_secret),
-            ),
-        ] {
-            let Some((ref setup_name, optional)) = *entry else {
-                continue;
-            };
-            if optional {
-                continue;
-            }
-            let resolved = self
-                .resolve_oauth_credential(OAuthCredentialSources {
-                    setup_secret_name: Some(setup_name),
-                    inline_value: inline,
-                    env_var_name: env,
-                    builtin_value: fallback,
-                })
-                .await
-                .is_some();
-            if !resolved {
-                return true;
-            }
-        }
-        false
     }
 
     /// Resolve an OAuth credential value via: secrets store → inline → env var → builtin.

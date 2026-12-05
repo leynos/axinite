@@ -7,6 +7,7 @@
 mod auth_channel;
 mod auth_mcp;
 mod auth_wasm;
+mod auth_wasm_setup;
 mod channel_state;
 mod extension_info;
 mod install;
@@ -16,7 +17,19 @@ mod oauth_flow;
 mod oauth_launch;
 mod ops;
 mod removal;
-mod setup_secrets;
+mod setup_activation;
+mod setup_apply;
+mod setup_effects;
+mod setup_generate;
+mod setup_grant;
+mod setup_manifest;
+pub use setup_manifest::{normalize_channel_setup, normalize_tool_setup};
+pub(crate) use telegram_validation::TelegramProviderValidator;
+mod setup_provider;
+mod setup_result;
+mod setup_schema;
+mod setup_state;
+mod setup_telemetry;
 mod telegram_validation;
 mod upgrade;
 mod wasm_install;
@@ -61,15 +74,9 @@ pub struct LiveWasmChannelSharedState {
         Arc<RwLock<Option<tokio::sync::broadcast::Sender<crate::channels::web::types::SseEvent>>>>,
 }
 
-/// Result of saving setup secrets and attempting activation.
-pub struct SetupResult {
-    /// Human-readable status message.
-    pub message: String,
-    /// Whether the channel was successfully activated after saving secrets.
-    pub activated: bool,
-    /// OAuth authorization URL for the UI to open (if OAuth flow was started).
-    pub auth_url: Option<String>,
-}
+pub use setup_apply::{FieldOutcome, FieldOutcomeReport};
+pub use setup_result::SetupApplication;
+pub use setup_schema::{BlockerReason, SecretStatus, SetupBlocker, SetupSnapshot};
 
 /// Central manager for extension lifecycle operations.
 pub struct ExtensionManager {
@@ -107,6 +114,8 @@ pub struct ExtensionManager {
     user_id: String,
     /// Optional database store for DB-backed MCP config.
     store: Option<Arc<dyn crate::db::Database>>,
+    /// Confidential endpoint-binding service, when storage and a key exist.
+    endpoint_bindings: Option<Arc<crate::extensions::setup::EndpointBindingService>>,
     /// Names of WASM channels that were successfully loaded at startup.
     ///
     /// Wrapped in `Arc` so the live channel activation adapter can share
@@ -131,6 +140,13 @@ pub struct ExtensionManager {
     /// Relay config captured at startup. Used by `auth_channel_relay` and
     /// `activate_channel_relay` instead of re-reading env vars.
     relay_config: Option<crate::config::RelayConfig>,
+    /// Per-(user, extension) locks guarding setup writes against removal
+    /// cleanup, so a submission cannot write a binding after its scope is
+    /// cleared.
+    pub(super) setup_locks:
+        tokio::sync::Mutex<HashMap<String, std::sync::Weak<tokio::sync::Mutex<()>>>>,
+    /// Provider credential validator consulted before the first setup write.
+    provider_validator: Arc<dyn crate::extensions::setup::SetupProviderValidator>,
 }
 
 /// Dependency bundle for [`ExtensionManager::new`].
@@ -174,6 +190,10 @@ pub struct ExtensionManagerConfig {
     pub user_id: String,
     /// Database store for persistence (optional).
     pub store: Option<Arc<dyn crate::db::Database>>,
+    /// Confidential endpoint-binding service (optional).
+    pub endpoint_bindings: Option<Arc<crate::extensions::setup::EndpointBindingService>>,
+    /// Provider credential validator for setup writes (required).
+    pub provider_validator: Arc<dyn crate::extensions::setup::SetupProviderValidator>,
     /// Catalogue entries for built-in and discovered extensions (required, may be empty).
     pub catalog_entries: Vec<RegistryEntry>,
 }
@@ -276,11 +296,14 @@ impl ExtensionManager {
             tunnel_url: config.tunnel_url,
             user_id: config.user_id,
             store: config.store,
+            endpoint_bindings: config.endpoint_bindings,
+            provider_validator: config.provider_validator,
             active_channel_names: shared_state.active_channel_names,
             installed_relay_extensions: shared_state.installed_relay_extensions,
             activation_errors: shared_state.activation_errors,
             sse_sender: shared_state.sse_sender,
             pending_oauth_flows: crate::cli::oauth_defaults::new_pending_oauth_registry(),
+            setup_locks: tokio::sync::Mutex::new(HashMap::new()),
             gateway_token: config.gateway_token,
             relay_config: config.relay_config,
         }
@@ -340,5 +363,35 @@ fn combine_install_errors(
     }
 }
 
+#[cfg(test)]
+mod setup_activation_tests;
+#[cfg(test)]
+mod setup_bdd;
+#[cfg(test)]
+mod setup_channel_auth_tests;
+#[cfg(test)]
+mod setup_credential_expiry_tests;
+#[cfg(test)]
+pub(crate) mod setup_failing_store;
+#[cfg(test)]
+mod setup_fixture;
+#[cfg(test)]
+mod setup_grant_marker_tests;
+#[cfg(test)]
+mod setup_lock_tests;
+#[cfg(test)]
+mod setup_manifest_tests;
+#[cfg(test)]
+mod setup_oauth_readiness_tests;
+#[cfg(test)]
+mod setup_readiness_tests;
+#[cfg(test)]
+mod setup_state_unknown_tests;
+#[cfg(all(test, feature = "metrics"))]
+mod setup_telemetry_tests;
+#[cfg(test)]
+mod setup_tests;
+#[cfg(test)]
+mod setup_token_readiness_tests;
 #[cfg(test)]
 mod tests;

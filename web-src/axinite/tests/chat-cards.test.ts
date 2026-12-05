@@ -5,7 +5,11 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { isHttpUrl, openExternalUrl } from "@/components/chat-cards";
+import {
+  isHttpUrl,
+  isHttpsUrl,
+  openExternalUrl,
+} from "@/components/chat-cards";
 
 describe("isHttpUrl", () => {
   it("accepts absolute http and https URLs", () => {
@@ -23,6 +27,16 @@ describe("isHttpUrl", () => {
     expect(isHttpUrl("/relative/path")).toBe(false);
     expect(isHttpUrl("not a url")).toBe(false);
     expect(isHttpUrl("")).toBe(false);
+  });
+});
+
+describe("isHttpsUrl", () => {
+  it("accepts only absolute https URLs", () => {
+    expect(isHttpsUrl("https://example.test/oauth")).toBe(true);
+    expect(isHttpsUrl("http://example.test/oauth")).toBe(false);
+    expect(isHttpsUrl("javascript:alert(1)")).toBe(false);
+    expect(isHttpsUrl("/relative/path")).toBe(false);
+    expect(isHttpsUrl("")).toBe(false);
   });
 });
 

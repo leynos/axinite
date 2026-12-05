@@ -273,6 +273,14 @@ enum OAuthField {
     ClientSecret,
 }
 
+/// Whether a setup secret name is an OAuth client credential field.
+///
+/// These are intermediate fields the auth section may resolve; a valid access
+/// token means they do not newly block readiness.
+pub(super) fn is_oauth_client_field(secret_name: &str) -> bool {
+    classify_oauth_field(secret_name).is_some()
+}
+
 /// Classify a setup secret name as an OAuth client credential field, if it
 /// is one. (`ends_with` also covers the exact-match case.)
 fn classify_oauth_field(secret_name: &str) -> Option<OAuthField> {

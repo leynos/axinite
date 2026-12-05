@@ -1,0 +1,10 @@
+---
+source: src/channels/web/types/setup_snapshots.rs
+expression: failed
+---
+{
+  "type": "extension_status",
+  "extension_name": "demo-channel",
+  "status": "failed",
+  "message": "Activation failed"
+}

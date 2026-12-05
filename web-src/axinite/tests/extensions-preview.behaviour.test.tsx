@@ -8,17 +8,33 @@ import { render, screen, waitFor, within } from "@solidjs/testing-library";
 import userEvent from "@testing-library/user-event";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 
-import { AppProviders } from "@/app/providers";
 import { ExtensionsPreview } from "@/components/extensions-preview";
 import { DEFAULT_LOCALE } from "@/lib/i18n/supported-locales";
-import { createFirecrawlGateway } from "./support/extension-api-fixtures";
+import {
+  createFirecrawlGateway,
+  createSetupGateway,
+  createTwoSetupGateway,
+} from "./support/extension-api-fixtures";
 import { setupI18nTestHarness } from "./support/i18n-test-runtime";
+import { TestProviders } from "./support/test-providers";
 
 let gateway: ReturnType<typeof createFirecrawlGateway>;
 
 beforeAll(async () => {
   await setupI18nTestHarness();
 });
+
+function renderExtensions(): void {
+  render(() => (
+    <TestProviders>
+      <ExtensionsPreview />
+    </TestProviders>
+  ));
+}
+
+function configureButtons(): Promise<HTMLElement[]> {
+  return screen.findAllByRole("button", { name: "Configure" });
+}
 
 describe("extensions preview behaviour", () => {
   beforeEach(async () => {
@@ -34,11 +50,7 @@ describe("extensions preview behaviour", () => {
   it("confirms removal and makes built-in wasm extensions installable again", async () => {
     const user = userEvent.setup();
 
-    render(() => (
-      <AppProviders>
-        <ExtensionsPreview />
-      </AppProviders>
-    ));
+    renderExtensions();
 
     expect(
       await screen.findByRole("table", { name: "Available WASM extensions" })
@@ -85,5 +97,225 @@ describe("extensions preview behaviour", () => {
     await waitFor(() => {
       expect(screen.getByRole("button", { name: "Install" })).toBeEnabled();
     });
+  });
+
+  it("renders endpoint controls and submits replacements and clears", async () => {
+    const user = userEvent.setup();
+    const setup = createSetupGateway();
+    gateway = setup.gateway;
+
+    renderExtensions();
+
+    await user.click(await screen.findByRole("button", { name: "Configure" }));
+
+    const calendar = await screen.findByLabelText("Calendar endpoint URL");
+    expect(calendar).toHaveAttribute("type", "url");
+    expect(calendar).toHaveAttribute(
+      "placeholder",
+      "(stored — enter a new URL to replace)"
+    );
+    expect(calendar).toHaveValue("");
+
+    const contacts = screen.getByLabelText(/Contacts endpoint URL/u);
+    expect(contacts).toHaveAttribute("placeholder", "Contacts endpoint URL");
+
+    await user.type(calendar, "https://mail.example.com/caldav");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => {
+      expect(setup.submissions).toHaveLength(1);
+    });
+    expect(setup.submissions[0]?.endpoints?.set).toEqual({
+      calendar: "https://mail.example.com/caldav",
+    });
+    expect(setup.submissions[0]?.endpoints?.clear ?? []).toEqual([]);
+
+    const clear = screen.getByRole("checkbox", { name: "Clear stored value" });
+    await user.click(clear);
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => {
+      expect(setup.submissions).toHaveLength(2);
+    });
+    expect(setup.submissions[1]?.endpoints?.clear).toEqual(["calendar"]);
+    expect(setup.submissions[1]?.endpoints?.set ?? {}).toEqual({});
+  });
+
+  it("keeps unresolved values and explains an unknown state after a partial save", async () => {
+    const user = userEvent.setup();
+    const setup = createSetupGateway({
+      success: false,
+      message: "The stored setup state could not be verified.",
+      activated: false,
+      ready: false,
+      outcomes: [{ field: "calendar", kind: "endpoint", outcome: "stored" }],
+      endpoints: [
+        {
+          name: "calendar",
+          kind: "caldav",
+          prompt: "Calendar endpoint URL",
+          optional: false,
+          state: "configured",
+        },
+        {
+          name: "contacts",
+          kind: "carddav",
+          prompt: "Contacts endpoint URL",
+          optional: true,
+          state: "missing",
+        },
+      ],
+      blockers: [],
+    });
+    gateway = setup.gateway;
+
+    renderExtensions();
+
+    await user.click(await screen.findByRole("button", { name: "Configure" }));
+
+    const calendar = await screen.findByLabelText("Calendar endpoint URL");
+    const contacts = screen.getByLabelText(/Contacts endpoint URL/u);
+    await user.type(calendar, "https://mail.example.com/caldav");
+    await user.type(contacts, "https://mail.example.com/carddav");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => {
+      expect(setup.submissions).toHaveLength(1);
+    });
+    await waitFor(() => {
+      expect(calendar).toHaveValue("");
+    });
+    expect(contacts).toHaveValue("https://mail.example.com/carddav");
+    expect(
+      screen.getByText(/stored setup state could not be verified/u)
+    ).toBeVisible();
+  });
+
+  it("masks secrets, clears them after saving, and keeps the outcome visible", async () => {
+    const user = userEvent.setup();
+    const setup = createSetupGateway();
+    gateway = setup.gateway;
+
+    renderExtensions();
+
+    await user.click(await screen.findByRole("button", { name: "Configure" }));
+
+    const secret = await screen.findByLabelText("API token");
+    expect(secret).toHaveAttribute("type", "password");
+
+    await user.type(secret, "s3cret-value");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => {
+      expect(setup.submissions).toHaveLength(1);
+    });
+    expect(setup.submissions[0]?.secrets).toEqual({ token: "s3cret-value" });
+
+    // The status refetch that follows a save must not erase the result the
+    // user is reading, and the masked input must be empty again.
+    await waitFor(() => {
+      expect(screen.getByText("Extension setup saved.")).toBeTruthy();
+    });
+    expect(screen.getByLabelText("API token")).toHaveValue("");
+  });
+
+  it("does not carry a clear selection to another extension", async () => {
+    const user = userEvent.setup();
+    const setup = createTwoSetupGateway();
+    gateway = setup.gateway;
+
+    renderExtensions();
+
+    const configure = await configureButtons();
+    const jmapConfigure = configure[0];
+    if (!jmapConfigure) {
+      throw new Error("JMAP Configure button is missing");
+    }
+    await user.click(jmapConfigure);
+
+    await screen.findByLabelText("Calendar endpoint URL");
+    await user.click(
+      screen.getByRole("checkbox", { name: "Clear stored value" })
+    );
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+
+    const reopened = await configureButtons();
+    const otherConfigure = reopened[1];
+    if (!otherConfigure) {
+      throw new Error("Other Tool Configure button is missing");
+    }
+    await user.click(otherConfigure);
+    await screen.findByLabelText("Calendar endpoint URL");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => {
+      expect(setup.submissions.other).toHaveLength(1);
+    });
+    expect(setup.submissions.other[0]?.endpoints?.clear ?? []).toEqual([]);
+    expect(setup.submissions.other[0]?.endpoints?.set ?? {}).toEqual({});
+  });
+
+  it("masks secrets, clears them after saving, and keeps the outcome visible", async () => {
+    const user = userEvent.setup();
+    const setup = createSetupGateway();
+    gateway = setup.gateway;
+
+    renderExtensions();
+
+    await user.click(await screen.findByRole("button", { name: "Configure" }));
+
+    const secret = await screen.findByLabelText("API token");
+    expect(secret).toHaveAttribute("type", "password");
+
+    await user.type(secret, "s3cret-value");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => {
+      expect(setup.submissions).toHaveLength(1);
+    });
+    expect(setup.submissions[0]?.secrets).toEqual({ token: "s3cret-value" });
+
+    // The status refetch that follows a save must not erase the result the
+    // user is reading, and the masked input must be empty again.
+    await waitFor(() => {
+      expect(screen.getByText("Extension setup saved.")).toBeTruthy();
+    });
+    expect(screen.getByLabelText("API token")).toHaveValue("");
+  });
+
+  it("does not carry a clear selection to another extension", async () => {
+    const user = userEvent.setup();
+    const setup = createTwoSetupGateway();
+    gateway = setup.gateway;
+
+    renderExtensions();
+
+    const configure = await configureButtons();
+    const jmapConfigure = configure[0];
+    if (!jmapConfigure) {
+      throw new Error("JMAP Configure button is missing");
+    }
+    await user.click(jmapConfigure);
+
+    await screen.findByLabelText("Calendar endpoint URL");
+    await user.click(
+      screen.getByRole("checkbox", { name: "Clear stored value" })
+    );
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+
+    const reopened = await configureButtons();
+    const otherConfigure = reopened[1];
+    if (!otherConfigure) {
+      throw new Error("Other Tool Configure button is missing");
+    }
+    await user.click(otherConfigure);
+    await screen.findByLabelText("Calendar endpoint URL");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => {
+      expect(setup.submissions.other).toHaveLength(1);
+    });
+    expect(setup.submissions.other[0]?.endpoints?.clear ?? []).toEqual([]);
+    expect(setup.submissions.other[0]?.endpoints?.set ?? {}).toEqual({});
   });
 });
