@@ -306,10 +306,11 @@ the number that decided it. `docker-build` at 1.60x and `coverage-check` at
 1.50x are off the critical path and stay on the cheaper shape, at 35% and 46%
 of memory. `format` first went the other way: it reached 6,741 MiB of its 7,940
 MiB rendering Mermaid through a headless browser, so it sat on `standard-4`.
-Mermaid now renders through `merman-cli`, and the sampler measured a 2,334 MiB
-peak (run 47342040144), so `format` moved to `standard-2` on 4 December 2026.
-The minimum supported Rust version (MSRV) check, `msrv`, moved the same day, at
-a 4,029 MiB peak (run 47093301625), and peaked at 3,929 MiB on its first run on
+Mermaid now renders through `merman-cli`, and the sampler measured a 1,894 MiB
+peak on `standard-2` itself (run 47458935721; 4,040 MiB on a later run, still
+51% of the shape), so `format` moved to `standard-2` on 4 December 2026. The
+minimum supported Rust version (MSRV) check, `msrv`, moved the same day, at a
+4,029 MiB peak (run 47093301625), and peaked at 3,929 MiB on its first run on
 the shape, because it is off the critical path and under 60% of the shape.
 Those peaks were warm: every Rust compile was a cache hit. A cold run compiles
 more, so if `msrv` is ever killed for memory, the sampler's report is the

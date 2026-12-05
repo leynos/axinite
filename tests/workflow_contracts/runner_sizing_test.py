@@ -165,8 +165,8 @@ REVIEWED_SHAPES: dict[tuple[str, str], tuple[str, str]] = {
         "ubicloud-standard-2",
         (
             "compiles nothing and sits on the developer feedback path; `make nixie` "
-            "renders Mermaid through merman-cli, and the sampler measured a 2,334 MiB "
-            "peak, 29 % of the 7,940 MiB a -2 presents (run 47342040144)"
+            "renders Mermaid through merman-cli, and the sampler measured a 1,894 MiB "
+            "peak on the shape itself, 24 % of the 7,940 MiB a -2 presents (run 47458935721)"
         ),
     ),
     ("code_style.yml", "clippy"): (
