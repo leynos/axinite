@@ -5145,8 +5145,9 @@ The parent never links `monty`. `src/tools/monty/` contains the parent side:
 The supervisor resolves the executable from `AXINITE_MONTY_HELPER`, then from
 the parent executable's directory. The override must be an absolute path: a
 relative value is refused, and because the override is consulted first an
-invalid one does not fall back to the sibling search. `make install` installs
-both binaries into `CARGO_HOME/bin`; the Docker images copy both into
+invalid one does not fall back to the sibling search. `make install` depends on
+`make install-monty-helper`, so the helper is staged before the parent binary
+is installed into `CARGO_HOME/bin`; the Docker images copy both into
 `/usr/local/bin`.
 
 ### Wire protocol
@@ -5166,18 +5167,55 @@ answer its own outstanding call.
 
 ### Focused commands
 
-| Target                   | Effect                                                            |
-| ------------------------ | ----------------------------------------------------------------- |
-| `make test-monty-helper` | Unit and framed end-to-end tests inside the helper package.       |
-| `make test-monty-bdd`    | `rstest-bdd` scenarios for `exec_code` parsing and caller gating. |
-| `make test-monty-e2e`    | Real-process tests for execution, limits, and protocol integrity. |
+| Target                    | Effect                                                                  |
+| ------------------------- | ----------------------------------------------------------------------- |
+| `make test-monty-helper`  | Unit and framed end-to-end tests inside the helper package.             |
+| `make test-monty-bdd`     | `rstest-bdd` scenarios for `exec_code` parsing and caller gating.       |
+| `make test-monty-e2e`     | Real-process tests for execution, limits, and protocol integrity.       |
+| `make release-monty`      | Build the parent and helper in release mode into one staging directory. |
+| `make test-monty-release` | Run the staged acceptance suite and the staged `doctor` check.          |
 
 *Table: focused Monty Make targets.*
 
 `make test-monty-e2e` builds the helper first and passes its absolute path
 through `AXINITE_MONTY_HELPER`; the tests never rely on ambient `PATH`.
 `tests/support/monty.rs` holds the shared harness, including the stub tools and
-the fake-helper frame writer used by the protocol tests.
+the fake-helper frame writer used by the protocol tests. `make release-monty`
+stages the pair together and `make test-monty-release` runs the process tests
+against the staged binaries, so the deployment layout is exercised rather than
+an override. It also runs the staged `axinite --no-db doctor`, which must report
+`[pass] Monty helper` with both probe timings under the tool limit.
+
+Two hosted lanes cover the pair. The `monty-helper-tests` job in
+`.github/workflows/test.yml` runs `make test-monty-helper`, `test-monty-bdd`,
+and `test-monty-e2e`; it takes `ubicloud-standard-4` for a branch pull request
+and `ubuntu-latest` for a scheduled run, a fork pull request, or Dependabot,
+matching the repository's runner-placement rule. The `docker-build` job builds
+`Dockerfile.worker`, runs the image's own `axinite --no-db doctor`, and
+requires the same pass line, which exercises parent-mediated callback mediation
+inside the shipped image rather than process startup alone.
+
+The five `exec_code` integration crates and the `drift` bridge test are listed
+in `dylint.toml`'s `[no_std_fs_operations] excluded_crates`. The integration
+tests stage the out-of-workspace helper from a temporary path and read its
+captured output, and the drift test reads both shared-kernel sources from the
+repository root; none of those accesses has a parent-directory capability to
+confine them. Each exclusion carries the same rationale next to the entry.
+
+### Run signals
+
+Every supervised run logs one structured line with `operation = "monty.run"`,
+the run id, a bounded `outcome` category and `elapsed_ms`. Runtime crashes and
+post-dispatch delivery failures log at `error`, other failures at `warn`, and
+expected guest outcomes at `info`. Spawn failures carry the I/O error kind,
+helper exits carry the exit code, and a bounded stderr excerpt is logged at
+`debug`. Broker denials log the tool name, denial code and callback index at
+`info`; arguments are never logged.
+
+With the `metrics` feature enabled, the same events record `axinite.monty.runs`
+(labelled by outcome), `axinite.monty.run_duration_ms`,
+`axinite.monty.admission_rejections`, and `axinite.monty.broker_denials`
+(labelled by denial code). Run ids and tool names never become metric labels.
 
 ### Proofs
 

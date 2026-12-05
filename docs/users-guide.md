@@ -216,6 +216,12 @@ helper beside its own executable. To use a different helper, set
 `AXINITE_MONTY_HELPER` to its path. If the helper is missing, `exec_code` fails
 with an execution error rather than falling back to in-process execution.
 
+`axinite doctor` reports a `Monty helper` line. A `[pass]` line names the
+resolved helper and the measured startup-and-return and callback-denial
+timings; a `[skip]` line means no helper was found beside the binary, so
+`exec_code` is unavailable. Release archives omit the helper: install it beside
+the binary or set the override before relying on the check.
+
 Nested tool calls pass through the same approval and policy path as ordinary
 tool calls, with two differences. Interactive approval cannot be answered from
 inside a running program, so a tool that would prompt is denied before it runs;

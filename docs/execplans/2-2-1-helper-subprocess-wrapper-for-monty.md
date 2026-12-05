@@ -6,7 +6,8 @@ This ExecPlan is a living document. Its `Constraints`,
 `Conformance basis`, and `Verification plan` sections must be kept current
 during delivery.
 
-Status: APPROVED — implementation authorized 2026-11-18
+Status: IMPLEMENTED — delivered through PR #451; delivery closure in progress
+(2026-12-05)
 
 ## Purpose / big picture
 
@@ -258,7 +259,7 @@ dependency, or proof-design deviation requires renewed approval.
   the caller attenuation seam, resource-limit options, and the proof bridge.
   Evidence and decisions are recorded in "Surprises & discoveries" and
   "Decision log".
-- [ ] M2: implement the isolated helper and bounded protocol plateau.
+- [x] M2: implement the isolated helper and bounded protocol plateau.
   - [x] (2026-11-18) `crates/monty-protocol` (framing, versioned message
     types, bounded validation) and `crates/monty-capabilities` (verified
     kernel plus bridge tests) are workspace members and pass their unit and
@@ -291,6 +292,8 @@ dependency, or proof-design deviation requires renewed approval.
     deadline, memory and recursion limits, cancellation, crash recovery,
     disjoint concurrent grants, pre-approved tools and admission overload.
 - [ ] M5: documentation, gates, roadmap and delivery plateau.
+  Remaining open item: PR #451 delivery through the babysitting process; the
+  milestone closes when the PR reaches equilibrium or is merged.
   - [x] (2026-11-18) ADR 0016 records the process model, wire protocol,
     capability projection, caller authority, approval behaviour and known
     risks; RFC 0005 gained an implementation-status section and `exec_code`

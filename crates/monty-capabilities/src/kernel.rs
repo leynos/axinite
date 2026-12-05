@@ -1,4 +1,11 @@
-// Shared annotated source: Verus verifies it; its pinned macro erases ghost code for Cargo.
+// The shared Verus-annotated capability and row-selection kernel.
+//
+// Rust compiles this file through `include!` in
+// `crates/monty-capabilities/src/lib.rs`, where the pinned `verus` macro
+// erases the ghost code. Verus verifies the same text through
+// `verus/monty_capabilities.rs`. Crate-level documentation lives in `lib.rs`;
+// this file carries plain comments only, because the drift bridge rejects
+// inner attributes in the shared source.
 
 verus! {
 
