@@ -1,0 +1,149 @@
+//! Unit tests for the `exec_code` tool surface.
+
+use super::*;
+
+#[test]
+fn the_default_entrypoint_is_accepted() {
+    let request = ExecCodeTool::new()
+        .parse(&json!({"code": "return {'state': {}}", "allowed_tools": []}))
+        .expect("the default entrypoint is valid");
+    assert_eq!(request.entrypoint, "main");
+}
+
+#[test]
+fn wrapper_reserved_entrypoints_are_rejected() {
+    for entrypoint in ["params", "state", "__axinite_call__"] {
+        let Err(error) = ExecCodeTool::new().parse(&json!({
+            "code": "return {'state': {}}",
+            "allowed_tools": [],
+            "entrypoint": entrypoint
+        })) else {
+            panic!("{entrypoint} must be rejected as an entrypoint");
+        };
+        assert!(
+            matches!(error, ToolError::InvalidParameters(_)),
+            "{error:?}"
+        );
+    }
+}
+
+#[test]
+fn a_supplied_non_string_entrypoint_is_rejected() {
+    let Err(error) = ExecCodeTool::new().parse(&json!({
+        "code": "return {'state': {}}",
+        "allowed_tools": [],
+        "entrypoint": 42
+    })) else {
+        panic!("a non-string entrypoint must not default to `main`");
+    };
+    assert!(
+        matches!(error, ToolError::InvalidParameters(ref message) if message.contains("entrypoint")),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn explicit_null_params_and_state_are_accepted() {
+    let request = ExecCodeTool::new()
+        .parse(&json!({
+            "code": "return {'state': {}}",
+            "allowed_tools": [],
+            "params": null,
+            "state": null
+        }))
+        .expect("null means no inputs");
+    assert_eq!(request.inputs, json!({}));
+    assert_eq!(request.state, json!({}));
+}
+
+#[test]
+fn the_advertised_schema_accepts_null_params_and_state() {
+    let schema = ExecCodeTool::new().parameters_schema();
+    monty_protocol::validate_schema(&schema).expect("the advertised schema is valid");
+    monty_protocol::validate_arguments(
+        &schema,
+        &json!({
+            "code": "return {'state': {}}",
+            "allowed_tools": [],
+            "params": null,
+            "state": null
+        }),
+    )
+    .expect("a client validating against the schema must accept null");
+}
+
+#[test]
+fn a_failed_callback_is_an_execution_failure() {
+    let denied = RunError::ToolDenied(BrokerDenial::new(
+        monty_protocol::DenialCode::ToolFailed,
+        "the upstream service failed",
+    ));
+    assert!(
+        matches!(run_error(denied), ToolError::ExecutionFailed(message) if message.contains("the upstream service failed"))
+    );
+
+    let refused = RunError::ToolDenied(BrokerDenial::new(
+        monty_protocol::DenialCode::PolicyDenied,
+        "the caller refused it",
+    ));
+    assert!(matches!(run_error(refused), ToolError::NotAuthorized(_)));
+}
+
+#[test]
+fn an_oversized_request_is_invalid_input() {
+    assert!(matches!(
+        run_error(RunError::RequestTooLarge),
+        ToolError::InvalidParameters(_)
+    ));
+}
+
+#[test]
+fn a_long_sensitive_value_is_replaced_in_the_error() {
+    let sensitive = sensitive_fragments(&json!({
+        "params": {"token": "SENTINEL-TOKEN-7f3c9a1e"}
+    }));
+    let error = scrub_error(
+        ToolError::ExecutionFailed(
+            "the guest script failed: ValueError: SENTINEL-TOKEN-7f3c9a1e".to_string(),
+        ),
+        &sensitive,
+    );
+
+    let ToolError::ExecutionFailed(message) = error else {
+        panic!("the error class must not change: {error:?}");
+    };
+    assert!(!message.contains("SENTINEL"), "{message}");
+    assert!(message.contains("[REDACTED]"), "{message}");
+    assert!(message.contains("ValueError"), "{message}");
+}
+
+#[test]
+fn a_short_sensitive_value_withholds_the_error_text() {
+    let sensitive = sensitive_fragments(&json!({"params": {"token": "xQ7"}}));
+    let error = scrub_error(
+        ToolError::ExecutionFailed("the guest script failed: ValueError: xQ7".to_string()),
+        &sensitive,
+    );
+
+    let ToolError::ExecutionFailed(message) = error else {
+        panic!("the error class must not change: {error:?}");
+    };
+    assert!(!message.contains("xQ7"), "{message}");
+    assert!(!message.contains("ValueError"), "{message}");
+    assert!(message.contains("withheld"), "{message}");
+}
+
+#[test]
+fn an_unknown_limit_key_is_rejected() {
+    let Err(error) = ExecCodeTool::new().parse(&serde_json::json!({
+        "code": "return {'state': {}}",
+        "allowed_tools": [],
+        "limits": {"deadline_millis": 1}
+    })) else {
+        panic!("an unknown limit key must not be silently ignored");
+    };
+    assert!(
+        matches!(&error, ToolError::InvalidParameters(message) if message.contains("deadline_millis")),
+        "{error:?}"
+    );
+}

@@ -1,0 +1,28 @@
+[package]
+name = "monty-capabilities"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+description = "Verified capability-projection kernel for Axinite's Monty exec_code"
+license = "MIT OR Apache-2.0"
+
+[lints.rust]
+missing_docs = "deny"
+unsafe_code = "forbid"
+
+[dependencies]
+# Match tools/verus/VERSION: production uses the verifier's own ghost erasure.
+verus_builtin_macros = { version = "0.0.0-2026-09-20-0158", git = "https://github.com/verus-lang/verus", rev = "426d8b01e7ffb910a36c15e1f870ff985bb61eef" }
+
+[dev-dependencies]
+ambient-fs = { path = "../ambient-fs" }
+pretty_assertions = "1"
+proptest = "1.6.0"
+rstest = "0.26.1"
+googletest = "0.14.4"
+syn = { version = "2.0", features = ["full", "visit"] }
+quote = "1.0"
+toml = "1.1"
+proc-macro2 = "1.0"
+tempfile = "3"

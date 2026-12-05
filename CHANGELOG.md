@@ -8,6 +8,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Add the `exec_code` tool, which runs short Python programs with Monty in an
+  isolated helper process under caller-issued tool authority
+  ([#451](https://github.com/leynos/axinite/pull/451))
+- Install `axinite-monty-helper` beside `axinite` and ship it in both container
+  images; release archives require the pair to be co-installed or
+  `AXINITE_MONTY_HELPER` to name the helper
+  ([#451](https://github.com/leynos/axinite/pull/451))
+
 ### Changed
 
 - Make a dated nightly the default for development builds and use the pinned

@@ -118,6 +118,7 @@ fn live_continuation(
         context_messages: context_messages.to_vec(),
         deferred_tool_calls: Vec::new(),
         user_timezone: pending.user_timezone.clone(),
+        ..pending.clone() // the caller's authority carries over
     }
 }
 
@@ -233,9 +234,16 @@ impl Agent {
             tool_call_id: tc.id.clone(),
             context_messages: context_messages.to_vec(),
             deferred_tool_calls: deferred_tool_calls[approval_idx + 1..].to_vec(),
-            // Carry forward the resolved timezone from the original pending approval
+            // Carry forward the resolved timezone and the caller's authority
+            // snapshot from the original pending approval.
             user_timezone: pending.user_timezone.clone(),
+            ..pending.clone()
         };
+        // The restaged request inherits the implementations advertised for
+        // the request it supersedes, so its continuation verifies the same
+        // objects.
+        self.advertised()
+            .copy(pending.request_id, new_pending.request_id);
 
         let request_id = new_pending.request_id;
         let tool_name = new_pending.tool_name.clone();
@@ -274,13 +282,18 @@ impl Agent {
     ) -> Result<(Vec<ChatMessage>, Option<SubmissionResult>), Error> {
         // Preflight deferred tools
         let (preflight, runnable, approval_needed) = self
-            .preflight_deferred_tools(flow.scope, &flow.deferred_tool_calls)
+            .preflight_deferred_tools(
+                flow.scope,
+                &flow.deferred_tool_calls,
+                &flow.pending.permitted_tools,
+            )
             .await;
 
         // Execute runnable deferred tools
         let exec = DeferredEnv {
             job_ctx: flow.job_ctx.clone(),
             env: flow.scope.env.clone(),
+            pending: flow.pending,
         };
         let exec_results = self.execute_runnable_deferred(&runnable, &exec).await;
 
@@ -321,3 +334,4 @@ impl Agent {
         Ok((flow.context_messages, None))
     }
 }
+// weave: run 'weave explain src/agent/thread_ops/approval/deferred_flow.rs' for per-hunk detail, 'weave check' to verify your resolution

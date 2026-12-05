@@ -5111,6 +5111,165 @@ and builds under `target/unsafe-boundary-contract/`. `make miri` needs the
 syscall Miri cannot model carries `#[cfg_attr(miri, ignore = "reason")]`, and
 the reason appears in the Miri table of the verification document.
 
+## 42. Monty helper: packaging, protocol, and proofs
+
+`exec_code` runs Monty out of process. Three crates implement it, and only one
+of them is allowed to link the interpreter:
+
+| Path                        | Workspace | Role                                                                   |
+| --------------------------- | --------- | ---------------------------------------------------------------------- |
+| `crates/monty-protocol`     | member    | Framed JSON messages, bounded values, schema validation, denial codes. |
+| `crates/monty-capabilities` | member    | Shared annotated selection kernel and bridge-contract tests.           |
+| `crates/monty-helper`       | excluded  | The `axinite-monty-helper` executable that links Monty 1.6.0.          |
+
+*Table: Monty crates and their workspace roles.*
+
+`crates/monty-helper` carries an empty `[workspace]` table and
+`rust-version = "1.98"`, because Monty does not build on the workspace MSRV of
+1.95. It is therefore built and tested from its own directory, and
+`cargo check --workspace` does not cover it. Its `.cargo/config.toml` pins
+`-Zmin-recursion-limit=1024`; the repository-standard `-Zthreads=8` lowers
+rustc's query-depth limit below what Monty's generated `strum` code needs. Do
+not copy that setting into the parent workspace.
+
+The parent never links `monty`. `src/tools/monty/` contains the parent side:
+
+- `capabilities` resolves a request into an immutable, name-sorted table and
+  pins each tool's `Arc` identity.
+- `broker` answers guest callbacks: membership, identity, approval, hooks,
+  schema, dispatch, sanitization, and size limits.
+- `runner` supervises one helper process: admission, framing, deadline,
+  termination, and reaping.
+- `exec_code` is the public native tool.
+
+The supervisor resolves the executable from `AXINITE_MONTY_HELPER`, then from
+the parent executable's directory. The override must be an absolute path: a
+relative value is refused, and because the override is consulted first an
+invalid one does not fall back to the sibling search. `make install` depends on
+`make install-monty-helper`, so the helper is staged before the parent binary
+is installed into `CARGO_HOME/bin`; the Docker images copy both into
+`/usr/local/bin`.
+
+### Wire protocol
+
+A frame is a four-byte unsigned big-endian length followed by exactly that many
+bytes of UTF-8 JSON. The 256 KiB ceiling is checked before the payload buffer
+is allocated, and zero-length, oversized, truncated, and trailing data are
+rejected. JSON values are depth- and size-bounded. `PROTOCOL_VERSION` is
+exchanged in `hello` and every `start_run`; a mismatch closes the channel.
+
+Messages are `hello`, `start_run`, `host_call`, `resume_run`, `cancel_run`,
+`guest_output`, and `terminal`. `terminal` carries a tagged outcome:
+`completed`, `script_error`, `tool_error`, `runtime_crash`, `timeout`, or
+`cancelled`. The parent rejects a callback for a foreign run, a replayed call
+id, and a terminal for another run; the helper rejects a reply that does not
+answer its own outstanding call.
+
+### Focused commands
+
+| Target                    | Effect                                                                  |
+| ------------------------- | ----------------------------------------------------------------------- |
+| `make test-monty-helper`  | Unit and framed end-to-end tests inside the helper package.             |
+| `make test-monty-bdd`     | `rstest-bdd` scenarios for `exec_code` parsing and caller gating.       |
+| `make test-monty-e2e`     | Real-process tests for execution, limits, and protocol integrity.       |
+| `make release-monty`      | Build the parent and helper in release mode into one staging directory. |
+| `make test-monty-release` | Run the staged acceptance suite and the staged `doctor` check.          |
+
+*Table: focused Monty Make targets.*
+
+`make test-monty-e2e` builds the helper first and passes its absolute path
+through `AXINITE_MONTY_HELPER`; the tests never rely on ambient `PATH`.
+`tests/support/monty.rs` holds the shared harness, including the stub tools and
+the fake-helper frame writer used by the protocol tests. `make release-monty`
+stages the pair together and `make test-monty-release` runs the process tests
+against the staged binaries, so the deployment layout is exercised rather than
+an override. It also runs the staged `axinite --no-db doctor`, which must report
+`[pass] Monty helper` with the startup, tool-round-trip and callback-denial
+timings under the tool limit.
+
+Two hosted lanes cover the pair. The `monty-helper-tests` job in
+`.github/workflows/test.yml` runs `make test-monty-helper`, `test-monty-bdd`,
+and `test-monty-e2e`; it takes `ubicloud-standard-4` for a branch pull request
+and `ubuntu-latest` for a scheduled run, a fork pull request, or Dependabot,
+matching the repository's runner-placement rule. The `docker-build` job builds
+`Dockerfile.worker`, runs the image's own `axinite --no-db doctor`, and
+requires the same pass line, which exercises a permitted tool round trip and
+parent-mediated callback mediation inside the shipped image rather than process
+startup alone.
+
+The five `exec_code` integration crates and the `drift` bridge test are listed
+in `dylint.toml`'s `[no_std_fs_operations] excluded_crates`. The integration
+tests stage the out-of-workspace helper from a temporary path and read its
+captured output, and the drift test reads both shared-kernel sources from the
+repository root; none of those accesses has a parent-directory capability to
+confine them. Each exclusion carries the same rationale next to the entry.
+
+### Run signals
+
+Every supervised run logs one structured line with `operation = "monty.run"`,
+the run id, a bounded `outcome` category and `elapsed_ms`. Runtime crashes and
+post-dispatch delivery failures log at `error`, other failures at `warn`, and
+expected guest outcomes at `info`. Spawn failures carry the I/O error kind,
+helper exits carry the exit code, and a bounded stderr excerpt is logged at
+`debug`. Broker denials log the tool name, denial code and callback index at
+`info`; arguments are never logged.
+
+With the `metrics` feature enabled, the same events record `axinite.monty.runs`
+(labelled by outcome), `axinite.monty.run_duration_ms`,
+`axinite.monty.admission_rejections`, and `axinite.monty.broker_denials`
+(labelled by denial code). Run ids and tool names never become metric labels.
+
+### Proofs
+
+`crates/monty-capabilities/src/kernel.rs` is the sole annotated executable
+kernel. Both `crates/monty-capabilities/src/lib.rs` and
+`verus/monty_capabilities.rs` include that file. Production imports
+`verus_builtin_macros::verus` from the Verus source revision recorded in
+`tools/verus/VERSION`; Cargo's macro erases proof-only material, while the
+pinned verifier checks it. The Git revision, lockfile source, and verifier pin
+are checked together. This avoids a hand-maintained executable mirror and any
+custom line-stripping scheme.
+
+The selection loop processes an immutable row sequence. Each row records
+availability, caller request membership, and schema validation. Its invariant
+says the output equals the selected indices in the prefix already processed.
+Verus proves exactness, soundness, completeness, and strict index order for
+every representable slice length, without a 64-row bound. The parent adapter
+still limits its canonical name-sorted table to 64 entries for the callback
+bitmask, rejects duplicate names, and maps selected indices back to the already
+pinned tool entries. Repeated row values remain distinct positions in the pure
+kernel.
+
+`crates/monty-capabilities/tests/drift.rs` uses Rust syntax parsing to check
+that both entrypoints include the complete shared kernel and that production
+scaffolding stays within the declared shape. It rejects trust escapes,
+conditional substitutions, and pin mismatches; negative controls exercise the
+rejection paths. These checks bind the shared source to both compilation paths.
+They do not prove that the parent computed row facts correctly or that its
+index-to-object mapping is correct; properties and adapter tests cover those
+contracts. Run `make install-verus`, `make install-z3`, then `make verus`;
+`VERUS_PROOF_FILES` includes the tooling smoke file and Monty kernel. The
+bitmask lemmas state bit-vector preconditions explicitly because Verus does not
+unfold their spec wrappers for the bit-vector tactic.
+
+Run `make test-monty-proof-mutations` for the executable proof negative
+controls. It verifies a positive baseline, then mutates eligibility, indexing,
+loop bounds, progress, and return behaviour in temporary copies of the shared
+source. The driver overrides both `VERUS_PROOF_FILE` and `VERUS_FLAGS`: outer
+Make invocations export their default proof list, which would otherwise cause a
+child to verify the unchanged originals. Each mutation must reach verification
+and fail an obligation; a parse error or unavailable tool is not sufficient.
+Formal CI runs this target after `make verus`; ordinary Cargo tests ignore the
+prover-dependent test. The shared kernel is reusable by other ordered
+projections over supplied boolean facts; callers remain responsible for
+validating and preserving those facts.
+
+The erasure macro is a compile-time dependency pinned by Git revision because
+it must match the verifier release, rather than an independently moving crate
+version. A verifier upgrade must update the macro revision and lockfile
+alongside the pin, then run the bridge and mutation tests. Keep the Rust 1.95
+MSRV check: the macro must erase annotations on that compiler too.
+
 [shared-actions-coverage]: https://github.com/leynos/shared-actions/blob/main/.github/actions/generate-coverage/README.md
 [actions/runner-images#13518]: https://github.com/actions/runner-images/issues/13518
 [actions/runner-images#13045]: https://github.com/actions/runner-images/issues/13045

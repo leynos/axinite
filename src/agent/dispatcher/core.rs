@@ -249,6 +249,7 @@ impl Agent {
             thread_id,
             message,
             job_ctx,
+            advertised_tools: std::sync::Mutex::new(std::collections::HashMap::new()),
             active_skills,
             cached_prompt: prompts.with_tools,
             cached_prompt_no_tools: prompts.no_tools,
@@ -370,7 +371,7 @@ impl Agent {
                 .into())
             }
             crate::agent::agentic_loop::LoopOutcome::NeedApproval(pending) => {
-                Ok(AgenticLoopResult::NeedApproval { pending: *pending })
+                Ok(AgenticLoopResult::NeedApproval { pending })
             }
         }
     }

@@ -78,3 +78,7 @@ jobs:
           z3-install-dir: .cache/z3/4.16.0
       - name: Run Verus proofs
         run: make verus
+      - name: Install development build tools
+        run: make install-build-tools
+      - name: Check Monty proof negative controls
+        run: make test-monty-proof-mutations

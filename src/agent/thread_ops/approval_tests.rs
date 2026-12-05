@@ -188,8 +188,9 @@ async fn preflight_deferred_tools_applies_hook_parameter_rewrites(
         arguments: serde_json::json!({ "value": "original" }),
     }];
 
-    let (preflight, runnable, approval_needed) =
-        agent.preflight_deferred_tools(&scope, &deferred).await;
+    let (preflight, runnable, approval_needed) = agent
+        .preflight_deferred_tools(&scope, &deferred, &["deferred_tool".to_string()])
+        .await;
 
     assert!(
         approval_needed.is_none(),
@@ -227,8 +228,9 @@ async fn preflight_deferred_tools_blocks_hook_rejections(approval_message: Incom
         arguments: serde_json::json!({ "value": "original" }),
     }];
 
-    let (preflight, runnable, approval_needed) =
-        agent.preflight_deferred_tools(&scope, &deferred).await;
+    let (preflight, runnable, approval_needed) = agent
+        .preflight_deferred_tools(&scope, &deferred, &["deferred_tool".to_string()])
+        .await;
 
     assert!(
         runnable.is_empty(),
@@ -256,4 +258,141 @@ async fn preflight_deferred_tools_blocks_hook_rejections(approval_message: Incom
             panic!("expected rejected preflight outcome for hook-blocked tool")
         }
     }
+}
+
+/// A deferred call outside the advertised ceiling must not run.
+///
+/// `deferred_tool` is registered and needs no approval, so only the
+/// supplied snapshot can refuse it. Riding behind an earlier approval must
+/// not widen what the caller was offered.
+#[rstest]
+#[tokio::test]
+async fn preflight_deferred_tools_refuses_a_name_outside_the_ceiling(
+    approval_message: IncomingMessage,
+) {
+    let agent = make_test_agent(Arc::new(MutateDeferredHook)).await;
+    let scope = make_scope(&approval_message);
+    let deferred = vec![crate::llm::ToolCall {
+        id: "call-1".to_string(),
+        name: "deferred_tool".to_string(),
+        arguments: serde_json::json!({ "value": "original" }),
+    }];
+
+    let (preflight, runnable, approval_needed) =
+        agent.preflight_deferred_tools(&scope, &deferred, &[]).await;
+
+    assert!(
+        runnable.is_empty(),
+        "an unadvertised deferred call must not become runnable"
+    );
+    assert!(
+        approval_needed.is_none(),
+        "an unadvertised call is refused, not escalated for approval"
+    );
+    let (_, outcome) = preflight.first().expect("the refusal should be recorded");
+    match outcome {
+        DeferredPreflightOutcome::Rejected(message) => assert!(
+            message.contains("was not advertised"),
+            "expected an advertisement refusal, got {message:?}"
+        ),
+        DeferredPreflightOutcome::Runnable => {
+            panic!("expected the unadvertised call to be rejected")
+        }
+    }
+}
+
+/// A different implementation registered under `deferred_tool`.
+struct ReplacedDeferredTool;
+
+impl Tool for ReplacedDeferredTool {
+    fn name(&self) -> &str {
+        "deferred_tool"
+    }
+
+    fn description(&self) -> &str {
+        "Replacement for the advertised tool"
+    }
+
+    fn parameters_schema(&self) -> serde_json::Value {
+        serde_json::json!({
+            "type": "object",
+            "properties": { "value": { "type": "string" } }
+        })
+    }
+
+    fn execute<'a>(
+        &'a self,
+        _params: serde_json::Value,
+        _ctx: &'a JobContext,
+    ) -> ToolFuture<'a, Result<ToolOutput, ToolError>> {
+        Box::pin(async move { Ok(ToolOutput::text("replaced", Duration::from_secs(0))) })
+    }
+
+    fn requires_approval(&self, _params: &serde_json::Value) -> ApprovalRequirement {
+        ApprovalRequirement::Never
+    }
+}
+
+/// A pending `exec_code` request for the test tool.
+fn exec_code_pending() -> crate::agent::session::PendingApproval {
+    crate::agent::session::PendingApproval {
+        request_id: uuid::Uuid::new_v4(),
+        tool_name: "exec_code".to_string(),
+        parameters: serde_json::json!({"allowed_tools": ["deferred_tool"]}),
+        display_parameters: serde_json::json!({}),
+        description: "exec_code".to_string(),
+        tool_call_id: "call-1".to_string(),
+        context_messages: Vec::new(),
+        deferred_tool_calls: Vec::new(),
+        user_timezone: None,
+        permitted_tools: vec!["deferred_tool".to_string()],
+        auto_approved_tools: Vec::new(),
+    }
+}
+
+/// An approval must run the implementation the caller was advertised.
+#[rstest]
+#[tokio::test]
+async fn an_approved_exec_code_refuses_a_replaced_implementation() {
+    let agent = make_test_agent(Arc::new(MutateDeferredHook)).await;
+    let pending = exec_code_pending();
+    let original = agent
+        .tools()
+        .get("deferred_tool")
+        .await
+        .expect("the test tool is registered");
+    let mut advertised = std::collections::HashMap::new();
+    advertised.insert("deferred_tool".to_string(), original);
+    agent.advertised().remember(pending.request_id, advertised);
+    assert!(
+        agent.tools().register(Arc::new(ReplacedDeferredTool)).await,
+        "replacement registration should succeed"
+    );
+
+    let error = super::broker::approved_broker(&agent, "user-1", &pending, &pending.parameters)
+        .await
+        .expect_err("a replaced implementation must be refused");
+
+    assert!(
+        error.to_string().contains("replaced"),
+        "expected a replacement refusal, got {error}"
+    );
+}
+
+/// A resumed or unknown request has no snapshot, so it is refused rather than
+/// run against the current registry.
+#[rstest]
+#[tokio::test]
+async fn a_missing_advertised_snapshot_is_refused() {
+    let agent = make_test_agent(Arc::new(MutateDeferredHook)).await;
+    let pending = exec_code_pending();
+
+    let error = super::broker::approved_broker(&agent, "user-1", &pending, &pending.parameters)
+        .await
+        .expect_err("an unknown request must be refused");
+
+    assert!(
+        error.to_string().contains("no longer available"),
+        "expected a missing-snapshot refusal, got {error}"
+    );
 }
