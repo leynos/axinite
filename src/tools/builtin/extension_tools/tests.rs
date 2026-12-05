@@ -204,6 +204,7 @@ fn test_manager_stub() -> anyhow::Result<Arc<ExtensionManager>> {
             store: None,
             catalog_entries: Vec::new(),
             endpoint_bindings: None,
+            provider_validator: Arc::new(crate::extensions::setup::NoopProviderValidator),
         },
     )))
 }

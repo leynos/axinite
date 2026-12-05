@@ -52,7 +52,12 @@ pub(super) fn fixture() -> Fixture {
 }
 
 pub(super) fn channel_fixture() -> Fixture {
-    build_fixture("demo-channel", CHANNEL_MANIFEST)
+    let fixture = build_fixture("demo-channel", CHANNEL_MANIFEST);
+    // The shared fixture writes both installed markers; remove the tool
+    // marker so the extension resolves as a channel.
+    ambient_fs::remove_file(fixture._dir.path().join("tools").join("demo-channel.wasm"))
+        .expect("remove the tool marker");
+    fixture
 }
 
 pub(super) fn fixture_with_store(store: Arc<dyn SecretsStore + Send + Sync>) -> Fixture {
@@ -81,6 +86,7 @@ pub(super) fn build_fixture_with(
 pub(super) struct ActivationPorts {
     pub(super) tool: Arc<dyn WasmToolActivationPort>,
     pub(super) channel: Arc<dyn WasmChannelActivationPort>,
+    pub(super) provider: Arc<dyn crate::extensions::setup::SetupProviderValidator>,
 }
 
 impl ActivationPorts {
@@ -89,6 +95,7 @@ impl ActivationPorts {
         Self {
             tool: Arc::new(NoOpWasmToolActivation),
             channel: Arc::new(NoOpWasmChannelActivation),
+            provider: Arc::new(crate::extensions::setup::NoopProviderValidator),
         }
     }
 }
@@ -178,6 +185,7 @@ fn build_fixture_ports(options: FixtureOptions<'_>) -> Fixture {
         user_id: "test".to_string(),
         store: None,
         catalog_entries: Vec::new(),
+        provider_validator: ports.provider,
         endpoint_bindings: with_bindings.then(|| {
             Arc::new(crate::extensions::setup::EndpointBindingService::new(
                 bindings, crypto,

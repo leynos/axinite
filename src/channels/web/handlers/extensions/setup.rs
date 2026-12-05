@@ -31,11 +31,7 @@ pub async fn extensions_setup_handler(
         .await
         .map_err(|e| internal_error("Failed to load extension setup schema", e))?;
 
-    let kind = ext_mgr
-        .installed_kind_for_display(&name)
-        .await
-        .map(|kind| kind.to_string())
-        .unwrap_or_default();
+    let kind = snapshot.kind().to_string();
 
     // Readiness includes the existing authentication requirements, so a tool
     // with a pending OAuth grant is not reported ready just because its

@@ -215,11 +215,12 @@ and approved auto-resolved intermediate OAuth fields; do not newly require
 intermediate client credentials when the existing auth contract does not.
 Endpoint requirements are always checked, including tools with an auth section.
 A valid OAuth token cannot bypass a missing required endpoint. Conversely,
-endpoint setup does not satisfy OAuth. An endpoint-only edit must not purge
-OAuth tokens or start reauthentication. After clear, recompute readiness before
-activation; future delegated use must always check current bindings, never
-cached setup success. Existing raw-URL HTTP grants, WIT contracts, and
-approvals remain untouched.
+endpoint setup does not satisfy OAuth. An endpoint-only edit creates no new
+grant-purge obligation and must not start reauthentication, but it may complete
+a cleanup already pending from an earlier credential write. After clear,
+recompute readiness before activation; future delegated use must always check
+current bindings, never cached setup success. Existing raw-URL HTTP grants, WIT
+contracts, and approvals remain untouched.
 
 ## Abstract model and proof sketch
 

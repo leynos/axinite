@@ -6,7 +6,9 @@
 //! Mutations whose acknowledgement was lost are reported as indeterminate
 //! rather than as failures, because the store may already have committed.
 
-use crate::extensions::setup::{FieldKey, PlannedEffect, SetupOperation, SetupPlan, plan_setup};
+use crate::extensions::setup::{
+    FieldKey, PlannedEffect, ProviderValidationError, SetupOperation, SetupPlan, plan_setup,
+};
 use crate::extensions::{ExtensionError, ExtensionKind};
 use std::sync::Arc;
 
@@ -14,6 +16,17 @@ use super::ExtensionManager;
 use super::setup_effects::Execution;
 use super::setup_result::{CompletedSetup, GrantCleanupFailure, SetupApplication};
 use super::setup_schema::setup_rejection;
+
+/// Map a provider-port failure to the setup contract's typed error.
+fn provider_rejection(error: ProviderValidationError) -> ExtensionError {
+    match error {
+        ProviderValidationError::Rejected { category, field } => ExtensionError::SetupRejected {
+            category,
+            field: Some(field),
+        },
+        ProviderValidationError::Unavailable(detail) => ExtensionError::Other(detail),
+    }
+}
 
 /// What happened to one declared field during a submission.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -79,11 +92,18 @@ impl FieldOutcomeReport {
 impl ExtensionManager {
     /// The per-extension lock guarding setup writes and removal cleanup.
     pub(super) async fn setup_lock(&self, name: &str) -> Arc<tokio::sync::Mutex<()>> {
+        let key = format!("{}:{name}", self.user_id);
         let mut locks = self.setup_locks.lock().await;
-        locks
-            .entry(format!("{}:{name}", self.user_id))
-            .or_default()
-            .clone()
+        // Reclaim entries whose last holder and waiters have gone. A live
+        // mutex keeps a strong reference in the caller, so this never removes
+        // one that is held or awaited.
+        locks.retain(|_, weak| weak.strong_count() > 0);
+        if let Some(lock) = locks.get(&key).and_then(std::sync::Weak::upgrade) {
+            return lock;
+        }
+        let lock = Arc::new(tokio::sync::Mutex::new(()));
+        locks.insert(key, Arc::downgrade(&lock));
+        lock
     }
 
     /// Validate, execute, and report one setup submission.
@@ -134,7 +154,10 @@ impl ExtensionManager {
     ) -> Result<SetupPlan, ExtensionError> {
         let snapshot = self.setup_snapshot(name).await?;
         let plan = plan_setup(snapshot.declarations(), operations).map_err(setup_rejection)?;
-        super::setup_provider::validate_provider_credentials(plan.effects()).await?;
+        self.provider_validator
+            .validate(plan.effects())
+            .await
+            .map_err(provider_rejection)?;
         // A crash after the write must leave a durable reason to purge the old
         // grant on the next submission or start.
         self.record_grant_obligation(name, &plan).await?;

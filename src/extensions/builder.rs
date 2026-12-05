@@ -185,6 +185,7 @@ pub async fn build_extension_manager(
         store: params.db.clone(),
         catalog_entries: params.catalog_entries.clone(),
         endpoint_bindings: params.endpoint_bindings.clone(),
+        provider_validator: Arc::new(crate::extensions::manager::TelegramProviderValidator),
     }));
 
     params.tools.register_extension_tools(Arc::clone(&manager));

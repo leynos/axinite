@@ -178,3 +178,17 @@ fn unknown_typed_member_is_rejected() {
 
     assert!(serde_json::from_str::<crate::tools::wasm::ToolSetupSchema>(json).is_err());
 }
+
+#[test]
+fn a_reserved_purge_marker_suffix_is_rejected() {
+    let typed = vec![ToolSetupFieldSchema::Secret {
+        name: "demo_oauth_purge_pending".to_string(),
+        prompt: "Collision".to_string(),
+        optional: false,
+    }];
+
+    assert!(matches!(
+        normalize_tool_setup(&[], &typed),
+        Err(SetupError::InvalidFieldKey { .. })
+    ));
+}

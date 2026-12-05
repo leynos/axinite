@@ -13,6 +13,9 @@ use super::setup_fixture::{
 use crate::extensions::activation::{
     ActivationFuture, WasmChannelActivationPort, WasmToolActivationPort,
 };
+use crate::extensions::setup::{
+    PlannedEffect, ProviderValidationError, ProviderValidationFuture, SetupProviderValidator,
+};
 use crate::extensions::{ActivateResult, ExtensionError, ExtensionKind};
 
 struct ToolActivation {
@@ -71,6 +74,7 @@ fn tool_fixture(succeed: bool) -> super::setup_fixture::Fixture {
         ActivationPorts {
             tool: Arc::new(ToolActivation { succeed }),
             channel: Arc::new(ChannelActivation { succeed }),
+            provider: Arc::new(crate::extensions::setup::NoopProviderValidator),
         },
     )
 }
@@ -83,6 +87,7 @@ fn channel_fixture(succeed: bool) -> super::setup_fixture::Fixture {
         ActivationPorts {
             tool: Arc::new(ToolActivation { succeed }),
             channel: Arc::new(ChannelActivation { succeed }),
+            provider: Arc::new(crate::extensions::setup::NoopProviderValidator),
         },
     );
     // The fixture writes both installed markers; remove the tool marker so
@@ -214,6 +219,7 @@ async fn a_credential_write_on_an_oauth_tool_forwards_the_authorization_url() {
         ActivationPorts {
             tool: Arc::new(ToolActivation { succeed: true }),
             channel: Arc::new(ChannelActivation { succeed: true }),
+            provider: Arc::new(crate::extensions::setup::NoopProviderValidator),
         },
     );
 
@@ -227,5 +233,52 @@ async fn a_credential_write_on_an_oauth_tool_forwards_the_authorization_url() {
     assert!(
         application.auth_url().is_some(),
         "the authorization URL is forwarded after a credential write"
+    );
+}
+
+struct RejectingProvider;
+
+impl SetupProviderValidator for RejectingProvider {
+    fn validate<'a>(&'a self, _effects: &'a [PlannedEffect]) -> ProviderValidationFuture<'a> {
+        Box::pin(async {
+            Err(ProviderValidationError::Rejected {
+                category: "telegram_token_rejected",
+                field: "telegram_bot_token".to_string(),
+            })
+        })
+    }
+}
+
+/// A provider rejection stops the submission before any write.
+#[tokio::test]
+async fn a_rejected_provider_credential_writes_nothing() {
+    let fixture = build_fixture_with_ports(
+        "jmap",
+        TOOL_MANIFEST,
+        None,
+        ActivationPorts {
+            tool: Arc::new(ToolActivation { succeed: true }),
+            channel: Arc::new(ChannelActivation { succeed: true }),
+            provider: Arc::new(RejectingProvider),
+        },
+    );
+
+    let error = fixture
+        .manager
+        .apply_setup("jmap", vec![secret_op("token", "s3cret")])
+        .await
+        .expect_err("the provider rejection is reported");
+    assert!(matches!(
+        error,
+        ExtensionError::SetupRejected { category, .. }
+            if category == "telegram_token_rejected"
+    ));
+    assert!(
+        !fixture
+            .secrets
+            .exists("test", "token")
+            .await
+            .expect("store readable"),
+        "no credential is written after a provider rejection"
     );
 }

@@ -202,7 +202,9 @@ export type TwoSetupGatewayFixture = {
  * Create a gateway with two setup-capable extensions, each with its own
  * schema and submission capture. Used to prove per-extension draft isolation.
  */
-export function createTwoSetupGateway(): TwoSetupGatewayFixture {
+export function createTwoSetupGateway(
+  jmapGate?: Promise<void>
+): TwoSetupGatewayFixture {
   const submissions: TwoSetupGatewayFixture["submissions"] = {
     jmap: [],
     other: [],
@@ -252,6 +254,9 @@ export function createTwoSetupGateway(): TwoSetupGatewayFixture {
         // component under test builds the body from the typed contract.
         const body = (await request.json()) as CapturedSetupSubmission;
         submissions.jmap.push(body);
+        if (jmapGate) {
+          await jmapGate;
+        }
         return Response.json(savedSetupResponse(schemas.jmap));
       },
     })

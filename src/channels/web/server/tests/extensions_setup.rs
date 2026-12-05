@@ -95,6 +95,7 @@ fn setup_fixture() -> SetupFixture {
         store: None,
         catalog_entries: Vec::new(),
         endpoint_bindings: Some(Arc::new(EndpointBindingService::new(repository, crypto))),
+        provider_validator: Arc::new(crate::extensions::setup::NoopProviderValidator),
     });
     let state = TestGatewayStateFactory.build(Some(Arc::new(manager)), None);
     SetupFixture {
@@ -116,9 +117,19 @@ fn setup_router(state: Arc<GatewayState>) -> Router {
 
 #[cfg(all(feature = "libsql", feature = "test-helpers"))]
 async fn send(router: Router, method: &str, body: Option<&str>) -> (StatusCode, String) {
+    send_named(router, "jmap", method, body).await
+}
+
+#[cfg(all(feature = "libsql", feature = "test-helpers"))]
+async fn send_named(
+    router: Router,
+    name: &str,
+    method: &str,
+    body: Option<&str>,
+) -> (StatusCode, String) {
     let request = Request::builder()
         .method(method)
-        .uri("/api/extensions/jmap/setup")
+        .uri(format!("/api/extensions/{name}/setup"))
         .header("content-type", "application/json")
         .body(Body::from(body.unwrap_or("").to_string()))
         .expect("request");
@@ -328,5 +339,18 @@ async fn a_rejected_submission_publishes_no_auth_completed_event() {
             .await
             .is_err(),
         "a rejected submission must not publish an auth_completed event"
+    );
+}
+
+#[cfg(all(feature = "libsql", feature = "test-helpers"))]
+#[tokio::test]
+async fn an_uninstalled_extension_setup_read_reports_an_error() {
+    let fixture = setup_fixture();
+    let (status, _) = send_named(setup_router(fixture.state), "missing", "GET", None).await;
+
+    assert_eq!(
+        status,
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "the kind lookup failure is not reported as an empty kind"
     );
 }

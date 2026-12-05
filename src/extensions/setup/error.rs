@@ -180,5 +180,10 @@ pub(super) fn validate_key(raw: &str, kind: FieldKeyKind) -> Result<(), SetupErr
     if raw.chars().any(char::is_control) {
         return Err(SetupError::InvalidFieldKey { kind });
     }
+    // The OAuth purge marker is `{extension}_oauth_purge_pending`; a declared
+    // field with the same suffix could be deleted by a grant purge.
+    if raw.ends_with("_oauth_purge_pending") {
+        return Err(SetupError::InvalidFieldKey { kind });
+    }
     Ok(())
 }

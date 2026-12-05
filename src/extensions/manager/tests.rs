@@ -55,5 +55,6 @@ fn make_manager_custom_dirs(
         store: None,
         catalog_entries: Vec::new(),
         endpoint_bindings: None,
+        provider_validator: Arc::new(crate::extensions::setup::NoopProviderValidator),
     })
 }

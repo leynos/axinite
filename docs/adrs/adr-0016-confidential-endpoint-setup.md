@@ -79,8 +79,10 @@ declared field in an error/invalid state blocks readiness, even if optional.
 Status reads authenticate records and check current kind/policy, not just row
 existence. Stale records require explicit replace/clear; undeclared rows remain
 hidden and retained for rollback until extension removal cleans that scope.
-Endpoint-only edits neither delete OAuth tokens nor initiate reauthentication.
-Corrupt or inaccessible storage is an error, not absence.
+Endpoint-only edits create no new OAuth-token deletion obligation and do not
+initiate reauthentication, though they may complete a cleanup already pending
+from an earlier credential write. Corrupt or inaccessible storage is an error,
+not absence.
 
 Keep the pure operation planner and public projection separate from I/O.
 Specify routing conservation, scoped update preservation, and
@@ -131,7 +133,7 @@ The module layout the implementation settled on:
 | Domain values               | `src/extensions/setup/model.rs`            |
 | Offline URL policy          | `src/extensions/setup/endpoint.rs`         |
 | Pure planner                | `src/extensions/setup/policy.rs`           |
-| Manifest normalization      | `src/extensions/setup/manifest.rs`         |
+| Manifest normalization      | `src/extensions/manager/setup_manifest.rs` |
 | Records and repository port | `src/extensions/setup/binding.rs`          |
 | Sealing and status          | `src/extensions/setup/service.rs`          |
 | Backend adapters            | `src/db/endpoint_bindings/`                |
@@ -152,7 +154,10 @@ Proof-influenced invariants in production code:
 - Associated data is length-prefixed over every component, so no two distinct
   scope tuples can produce the same bytes. `service.rs` tests this directly.
 
-The proof covers the planner's key uniqueness and ordering only. It does not
+The proof covers three bridge properties: P1 planner partition and conservation
+(one effect per accepted operation, in order), P2 application locality (an
+effect changes only its own key; clearing is idempotent), and P3 readiness
+projection (auth plus declarations, endpoints always checked). It does not
 cover the AEAD, the SQL adapters, URL parsing, or information flow; the shared
 backend contract, the HTTP contract tests, and the E2E scenarios cover those.
 

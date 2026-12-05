@@ -2,6 +2,10 @@
 
 use std::fmt;
 
+use crate::extensions::setup::{
+    PlannedEffect, ProviderValidationError, ProviderValidationFuture, SetupProviderValidator,
+};
+
 /// Why a Telegram token check failed.
 ///
 /// The distinction lets the setup contract report a rejected token as a
@@ -24,6 +28,44 @@ impl fmt::Display for TelegramTokenError {
 }
 
 impl std::error::Error for TelegramTokenError {}
+
+/// Credential field Telegram validates against its API.
+const TELEGRAM_TOKEN_FIELD: &str = "telegram_bot_token";
+
+/// Provider validator that checks Telegram bot tokens.
+#[derive(Debug, Default)]
+pub(crate) struct TelegramProviderValidator;
+
+impl SetupProviderValidator for TelegramProviderValidator {
+    fn validate<'a>(&'a self, effects: &'a [PlannedEffect]) -> ProviderValidationFuture<'a> {
+        Box::pin(async move {
+            for effect in effects {
+                let PlannedEffect::WriteSecret { name, value } = effect else {
+                    continue;
+                };
+                if name.as_str() != TELEGRAM_TOKEN_FIELD {
+                    continue;
+                }
+                let value = value.trim();
+                if value.is_empty() {
+                    continue;
+                }
+                validate_telegram_bot_token(value)
+                    .await
+                    .map_err(|error| match error {
+                        TelegramTokenError::Rejected(_) => ProviderValidationError::Rejected {
+                            category: "telegram_token_rejected",
+                            field: TELEGRAM_TOKEN_FIELD.to_string(),
+                        },
+                        TelegramTokenError::Unavailable(detail) => {
+                            ProviderValidationError::Unavailable(detail)
+                        }
+                    })?;
+            }
+            Ok(())
+        })
+    }
+}
 
 /// Check a Telegram bot token against the API; an empty token is accepted
 /// unchecked.

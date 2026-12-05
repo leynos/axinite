@@ -24,6 +24,18 @@ beforeAll(async () => {
   await setupI18nTestHarness();
 });
 
+function renderExtensions(): void {
+  render(() => (
+    <TestProviders>
+      <ExtensionsPreview />
+    </TestProviders>
+  ));
+}
+
+function configureButtons(): Promise<HTMLElement[]> {
+  return screen.findAllByRole("button", { name: "Configure" });
+}
+
 describe("extensions preview behaviour", () => {
   beforeEach(async () => {
     gateway = createFirecrawlGateway();
@@ -38,11 +50,7 @@ describe("extensions preview behaviour", () => {
   it("confirms removal and makes built-in wasm extensions installable again", async () => {
     const user = userEvent.setup();
 
-    render(() => (
-      <TestProviders>
-        <ExtensionsPreview />
-      </TestProviders>
-    ));
+    renderExtensions();
 
     expect(
       await screen.findByRole("table", { name: "Available WASM extensions" })
@@ -96,11 +104,7 @@ describe("extensions preview behaviour", () => {
     const setup = createSetupGateway();
     gateway = setup.gateway;
 
-    render(() => (
-      <TestProviders>
-        <ExtensionsPreview />
-      </TestProviders>
-    ));
+    renderExtensions();
 
     await user.click(await screen.findByRole("button", { name: "Configure" }));
 
@@ -165,11 +169,7 @@ describe("extensions preview behaviour", () => {
     });
     gateway = setup.gateway;
 
-    render(() => (
-      <TestProviders>
-        <ExtensionsPreview />
-      </TestProviders>
-    ));
+    renderExtensions();
 
     await user.click(await screen.findByRole("button", { name: "Configure" }));
 
@@ -196,11 +196,7 @@ describe("extensions preview behaviour", () => {
     const setup = createSetupGateway();
     gateway = setup.gateway;
 
-    render(() => (
-      <TestProviders>
-        <ExtensionsPreview />
-      </TestProviders>
-    ));
+    renderExtensions();
 
     await user.click(await screen.findByRole("button", { name: "Configure" }));
 
@@ -228,15 +224,9 @@ describe("extensions preview behaviour", () => {
     const setup = createTwoSetupGateway();
     gateway = setup.gateway;
 
-    render(() => (
-      <TestProviders>
-        <ExtensionsPreview />
-      </TestProviders>
-    ));
+    renderExtensions();
 
-    const configure = await screen.findAllByRole("button", {
-      name: "Configure",
-    });
+    const configure = await configureButtons();
     const jmapConfigure = configure[0];
     if (!jmapConfigure) {
       throw new Error("JMAP Configure button is missing");
@@ -249,9 +239,71 @@ describe("extensions preview behaviour", () => {
     );
     await user.click(screen.getByRole("button", { name: "Cancel" }));
 
-    const reopened = await screen.findAllByRole("button", {
-      name: "Configure",
+    const reopened = await configureButtons();
+    const otherConfigure = reopened[1];
+    if (!otherConfigure) {
+      throw new Error("Other Tool Configure button is missing");
+    }
+    await user.click(otherConfigure);
+    await screen.findByLabelText("Calendar endpoint URL");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => {
+      expect(setup.submissions.other).toHaveLength(1);
     });
+    expect(setup.submissions.other[0]?.endpoints?.clear ?? []).toEqual([]);
+    expect(setup.submissions.other[0]?.endpoints?.set ?? {}).toEqual({});
+  });
+
+  it("masks secrets, clears them after saving, and keeps the outcome visible", async () => {
+    const user = userEvent.setup();
+    const setup = createSetupGateway();
+    gateway = setup.gateway;
+
+    renderExtensions();
+
+    await user.click(await screen.findByRole("button", { name: "Configure" }));
+
+    const secret = await screen.findByLabelText("API token");
+    expect(secret).toHaveAttribute("type", "password");
+
+    await user.type(secret, "s3cret-value");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => {
+      expect(setup.submissions).toHaveLength(1);
+    });
+    expect(setup.submissions[0]?.secrets).toEqual({ token: "s3cret-value" });
+
+    // The status refetch that follows a save must not erase the result the
+    // user is reading, and the masked input must be empty again.
+    await waitFor(() => {
+      expect(screen.getByText("Extension setup saved.")).toBeTruthy();
+    });
+    expect(screen.getByLabelText("API token")).toHaveValue("");
+  });
+
+  it("does not carry a clear selection to another extension", async () => {
+    const user = userEvent.setup();
+    const setup = createTwoSetupGateway();
+    gateway = setup.gateway;
+
+    renderExtensions();
+
+    const configure = await configureButtons();
+    const jmapConfigure = configure[0];
+    if (!jmapConfigure) {
+      throw new Error("JMAP Configure button is missing");
+    }
+    await user.click(jmapConfigure);
+
+    await screen.findByLabelText("Calendar endpoint URL");
+    await user.click(
+      screen.getByRole("checkbox", { name: "Clear stored value" })
+    );
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+
+    const reopened = await configureButtons();
     const otherConfigure = reopened[1];
     if (!otherConfigure) {
       throw new Error("Other Tool Configure button is missing");

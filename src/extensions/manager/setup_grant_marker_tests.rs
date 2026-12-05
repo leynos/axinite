@@ -185,3 +185,28 @@ async fn a_kind_lookup_failure_blocks_the_credential_write() {
         "no credential is written when the grant obligation cannot be recorded"
     );
 }
+
+/// Readiness does not trust a token whose grant purge is still pending.
+#[tokio::test]
+async fn a_pending_purge_reports_needs_auth() {
+    let fixture = build_fixture("jmap", OAUTH_TOOL_MANIFEST);
+    fixture
+        .secrets
+        .create("test", CreateSecretParams::new("api_token", "old"))
+        .await
+        .expect("store a token");
+    fixture
+        .manager
+        .record_oauth_purge_pending("jmap")
+        .await
+        .expect("record the obligation");
+
+    assert_eq!(
+        fixture
+            .manager
+            .check_tool_auth_status("jmap")
+            .await
+            .expect("auth status"),
+        ToolAuthState::NeedsAuth
+    );
+}

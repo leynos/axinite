@@ -379,10 +379,10 @@ rebuilt extensions.
 #### Setup and confidential endpoint bindings
 
 Setup is its own hexagon inside the extension subsystem. The manifest is the
-driving side: `src/extensions/setup/manifest.rs` normalizes both the legacy
-`required_secrets` form and typed `fields` into declarations. A submission is
-planned by the pure `plan_setup` before anything is written, then executed by
-`ExtensionManager`, which seals endpoint values through
+driving side: `src/extensions/manager/setup_manifest.rs` normalizes both the
+legacy `required_secrets` form and typed `fields` into declarations. A
+submission is planned by the pure `plan_setup` before anything is written, then
+executed by `ExtensionManager`, which seals endpoint values through
 `EndpointBindingService` and writes them through the
 `EndpointBindingRepository` port. PostgreSQL and libSQL adapters both satisfy
 one contract, so a policy fix cannot land in one backend and be missed in the

@@ -195,17 +195,14 @@ pub(super) async fn setup_tool(
     if !secrets.is_empty() {
         print_setup_banner(display_name);
         let secrets_store = init_secrets_store().await?;
-        any_saved =
-            prompt_declared_secrets(&secrets, secrets_store.as_ref(), &user_id, &name).await?;
-        if any_saved {
-            purge_cli_oauth_grant(
-                secrets_store.as_ref(),
-                &user_id,
-                &name,
-                oauth_secret.as_deref(),
-            )
-            .await?;
-        }
+        any_saved = prompt_declared_secrets(DeclaredSecrets {
+            secrets: &secrets,
+            store: secrets_store.as_ref(),
+            user_id: &user_id,
+            tool_name: &name,
+            oauth_secret: oauth_secret.as_deref(),
+        })
+        .await?;
         println!();
         if any_saved {
             println!("  ✓ {} credential setup complete!", display_name);
@@ -296,20 +293,37 @@ fn print_endpoint_instructions(name: &str, endpoints: &[EndpointField]) {
 
 /// Prompt for and store every declared credential, reporting whether any
 /// value was written.
-async fn prompt_declared_secrets(
-    secrets: &[SecretField],
-    store: &(dyn crate::secrets::SecretsStore + Send + Sync),
-    user_id: &str,
-    tool_name: &str,
-) -> anyhow::Result<bool> {
+struct DeclaredSecrets<'a> {
+    secrets: &'a [SecretField],
+    store: &'a (dyn crate::secrets::SecretsStore + Send + Sync),
+    user_id: &'a str,
+    tool_name: &'a str,
+    oauth_secret: Option<&'a str>,
+}
+
+async fn prompt_declared_secrets(request: DeclaredSecrets<'_>) -> anyhow::Result<bool> {
     let mut any_saved = false;
-    for secret in secrets {
-        let request = SecretRequest {
+    for secret in request.secrets {
+        let prompt = SecretRequest {
             name: secret.name.as_str(),
             prompt: &secret.prompt,
             optional: secret.optional,
         };
-        any_saved |= prompt_and_save_secret(store, user_id, tool_name, request).await?;
+        let saved =
+            prompt_and_save_secret(request.store, request.user_id, request.tool_name, prompt)
+                .await?;
+        any_saved |= saved;
+        if saved {
+            // Clear the old grant as soon as a credential is written, so a
+            // later prompt failure cannot leave it in place.
+            purge_cli_oauth_grant(
+                request.store,
+                request.user_id,
+                request.tool_name,
+                request.oauth_secret,
+            )
+            .await?;
+        }
     }
     Ok(any_saved)
 }

@@ -7,6 +7,7 @@
 
 use crate::extensions::setup::{BindingScope, EndpointStatus, SetupField, SetupOperation};
 use crate::extensions::{ExtensionError, ExtensionKind, ToolAuthState};
+use crate::secrets::SecretError;
 use crate::tools::wasm::CapabilitiesFile;
 
 use super::ExtensionManager;
@@ -31,6 +32,7 @@ impl ExtensionManager {
         let secrets = self.secret_statuses(&declarations).await?;
         let endpoints = self.endpoint_state_list(name, &declarations).await?;
         Ok(SetupSnapshot {
+            kind,
             declarations,
             secrets,
             endpoints,
@@ -64,7 +66,7 @@ impl ExtensionManager {
         }
         let kind = self.determine_installed_kind(name).await?;
         Ok(match kind {
-            ExtensionKind::WasmTool => self.tool_credentials_ready(snapshot).await?,
+            ExtensionKind::WasmTool => self.tool_credentials_ready(name, snapshot).await?,
             ExtensionKind::WasmChannel => snapshot.secrets_ready(),
             _ => true,
         })
@@ -80,13 +82,16 @@ impl ExtensionManager {
     /// stored.
     async fn tool_credentials_ready(
         &self,
+        name: &str,
         snapshot: &SetupSnapshot,
     ) -> Result<bool, ExtensionError> {
         let Some(auth) = snapshot.auth() else {
             return Ok(snapshot.secrets_ready());
         };
-        Ok(auth_satisfied(self.auth_requirement_state(auth).await?)
-            && non_oauth_credentials_ready(snapshot))
+        Ok(
+            auth_satisfied(self.auth_requirement_state(name, auth).await?)
+                && non_oauth_credentials_ready(snapshot),
+        )
     }
 
     /// Whether activation's declaration gate is met.
@@ -244,21 +249,30 @@ impl ExtensionManager {
     /// must not report Ready from an environment token.
     pub(super) async fn auth_requirement_state(
         &self,
+        name: &str,
         auth: &AuthRequirement,
     ) -> Result<ToolAuthState, ExtensionError> {
-        let stored = self
-            .secrets
-            .exists(&self.user_id, &auth.secret_name)
-            .await
-            .map_err(|_| ExtensionError::Other("Credential storage is unavailable".to_string()))?;
-        let has_token = stored
-        || auth.env_var.as_ref().is_some_and(|v| {
-            {
-                #[expect(clippy::disallowed_methods, reason = "FIXME: migrate to EnvContext, see https://github.com/leynos/axinite/issues/333")]
-                std::env::var(v)
+        // A pending purge means the stored token belongs to the credential
+        // that was replaced, even though the row still exists.
+        if auth.has_oauth && self.oauth_purge_pending(name).await? {
+            return Ok(ToolAuthState::NeedsAuth);
+        }
+        let stored = match self.secrets.get(&self.user_id, &auth.secret_name).await {
+            Ok(_) => true,
+            Err(SecretError::NotFound(_) | SecretError::Expired) => false,
+            Err(_) => {
+                return Err(ExtensionError::Other(
+                    "Credential storage is unavailable".to_string(),
+                ));
             }
-            .is_ok()
-        });
+        };
+        let has_token = stored
+            || auth.env_var.as_ref().is_some_and(|variable| {
+                env_token_present(variable, |name| {
+                    #[expect(clippy::disallowed_methods, reason = "FIXME: migrate to EnvContext, see https://github.com/leynos/axinite/issues/333")]
+                    std::env::var(name)
+                })
+            });
         Ok(if has_token {
             ToolAuthState::Ready
         } else if auth.has_oauth {
@@ -267,6 +281,14 @@ impl ExtensionManager {
             ToolAuthState::NeedsSetup
         })
     }
+}
+
+/// Whether an environment variable holds a non-empty token.
+fn env_token_present(
+    variable: &str,
+    lookup: impl FnOnce(&str) -> Result<String, std::env::VarError>,
+) -> bool {
+    lookup(variable).is_ok_and(|value| !value.trim().is_empty())
 }
 
 /// Whether a tool's declared credentials are present for activation.
@@ -295,15 +317,27 @@ fn auth_satisfied(state: ToolAuthState) -> bool {
 /// OAuth client fields are intermediate and may be resolved by the auth flow;
 /// other required secrets remain setup obligations even when a token exists.
 pub(super) fn non_oauth_credentials_ready(snapshot: &SetupSnapshot) -> bool {
+    let has_oauth = snapshot.auth().is_some_and(|auth| auth.has_oauth);
     snapshot.declarations().iter().all(|field| match field {
-        SetupField::Secret(secret)
-            if !secret.optional
-                && !super::oauth_flow::is_oauth_client_field(secret.name.as_str()) =>
-        {
+        SetupField::Secret(secret) if required_non_oauth_secret(secret, has_oauth) => {
             snapshot.secret_provided(&secret.name) == Some(true)
         }
         _ => true,
     })
+}
+
+/// Whether a declared secret remains a setup obligation outside OAuth.
+fn required_non_oauth_secret(
+    secret: &crate::extensions::setup::SecretField,
+    has_oauth: bool,
+) -> bool {
+    if secret.optional {
+        return false;
+    }
+    if !has_oauth {
+        return true;
+    }
+    !super::oauth_flow::is_oauth_client_field(secret.name.as_str())
 }
 
 /// Drop declarations for OAuth client fields the host supplies itself.
@@ -327,5 +361,28 @@ pub(super) fn setup_rejection(error: crate::extensions::setup::SetupError) -> Ex
     ExtensionError::SetupRejected {
         category: error.category(),
         field: error.field().map(ToString::to_string),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! Readiness helper tests.
+
+    use super::env_token_present;
+
+    #[test]
+    fn an_empty_environment_token_is_not_a_token() {
+        assert!(!env_token_present("AXINITE_TEST_TOKEN", |_| {
+            Ok(String::new())
+        }));
+        assert!(!env_token_present("AXINITE_TEST_TOKEN", |_| {
+            Ok("   ".to_string())
+        }));
+        assert!(env_token_present("AXINITE_TEST_TOKEN", |_| {
+            Ok("value".to_string())
+        }));
+        assert!(!env_token_present("AXINITE_TEST_TOKEN", |_| {
+            Err(std::env::VarError::NotPresent)
+        }));
     }
 }

@@ -14,7 +14,11 @@ use std::sync::Arc;
 const AUTH_TOOL_MANIFEST: &str = r#"{
   "auth": {
     "secret_name": "api_token",
-    "display_name": "Example"
+    "display_name": "Example",
+    "oauth": {
+      "authorization_url": "https://example.com/authorize",
+      "token_url": "https://example.com/token"
+    }
   },
   "setup": {
     "fields": [

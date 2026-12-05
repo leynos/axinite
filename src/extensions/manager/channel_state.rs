@@ -241,7 +241,7 @@ impl ExtensionManager {
         let Some(auth) = snapshot.auth() else {
             return Ok(declared_credentials_state(&snapshot));
         };
-        let state = self.auth_requirement_state(auth).await?;
+        let state = self.auth_requirement_state(name, auth).await?;
         // The token covers OAuth client fields, not an unrelated required
         // setup secret.
         if state == ToolAuthState::Ready

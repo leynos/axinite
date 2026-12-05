@@ -497,8 +497,11 @@ browser, to live events, or to the agent.
   and the remaining fields are then skipped. Reopening the panel shows the
   state actually read back from storage.
 - Activation waits for readiness. An extension activates only once every
-  required field is satisfied; a tool's OAuth grant is kept when an
-  endpoint-only edit is saved and is discarded only when a credential changed.
+  effective required field is satisfied: a valid OAuth token exempts absent
+  intermediate client credentials, while endpoint requirements and other
+  required secrets remain mandatory. An endpoint-only edit creates no new
+  grant-purge obligation, but it may complete cleanup already pending from an
+  earlier credential write.
 
 The `axinite tool setup` command prompts for declared credentials only.
 Confidential endpoint declarations are configured in the web interface; the

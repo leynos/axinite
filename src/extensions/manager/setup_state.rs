@@ -102,6 +102,7 @@ impl SecretStatus {
 /// Declarations plus the state read for every declared field.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SetupSnapshot {
+    pub(super) kind: crate::extensions::ExtensionKind,
     pub(super) declarations: Vec<SetupField>,
     pub(super) secrets: Vec<SecretStatus>,
     pub(super) endpoints: Vec<EndpointStatus>,
@@ -109,6 +110,11 @@ pub struct SetupSnapshot {
 }
 
 impl SetupSnapshot {
+    /// The installed extension kind read with the declarations.
+    pub fn kind(&self) -> crate::extensions::ExtensionKind {
+        self.kind
+    }
+
     /// The manifest's typed declarations, in declaration order.
     pub fn declarations(&self) -> &[SetupField] {
         &self.declarations
@@ -151,6 +157,9 @@ impl SetupSnapshot {
     /// consult `SetupApplication::readiness_known` before trusting it.
     pub fn unknown() -> Self {
         Self {
+            // Placeholder: callers must consult `readiness_known` before using
+            // any field of an unknown snapshot.
+            kind: crate::extensions::ExtensionKind::WasmTool,
             declarations: Vec::new(),
             secrets: Vec::new(),
             endpoints: Vec::new(),

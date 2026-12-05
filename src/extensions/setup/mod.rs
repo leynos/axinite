@@ -19,6 +19,7 @@ pub mod endpoint;
 pub mod error;
 pub mod model;
 pub mod policy;
+pub mod provider;
 pub mod service;
 mod service_crypto;
 
@@ -53,6 +54,10 @@ pub use model::{
     SetupOperation,
 };
 pub use policy::{PlannedEffect, SetupPlan, plan_setup, validate_declarations};
+pub use provider::{
+    NoopProviderValidator, ProviderValidationError, ProviderValidationFuture,
+    SetupProviderValidator,
+};
 pub use service::{
     BindingCrypto, BindingCryptoError, BindingIdentity, BindingServiceError,
     EndpointBindingService, EndpointState, EndpointStatus,

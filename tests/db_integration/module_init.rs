@@ -212,6 +212,7 @@ async fn extension_manager_with_activation_ports_constructs() {
         store: None,
         catalog_entries: Vec::new(),
         endpoint_bindings: None,
+        provider_validator: Arc::new(axinite::extensions::setup::NoopProviderValidator),
     });
 
     // Verify the manager is functional — list returns Ok.

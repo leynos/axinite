@@ -15,7 +15,7 @@ impl ExtensionManager {
     ///
     /// No-op when the tool has no capabilities file or no OAuth configuration.
     pub(super) async fn purge_tool_oauth_tokens(&self, name: &str) -> Result<(), ExtensionError> {
-        let Some(cap) = self.load_tool_capabilities(name).await else {
+        let Some(cap) = self.read_tool_capabilities(name).await? else {
             return Ok(());
         };
         let Some(ref auth_cfg) = cap.auth else {

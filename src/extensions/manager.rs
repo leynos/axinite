@@ -24,6 +24,7 @@ mod setup_generate;
 mod setup_grant;
 mod setup_manifest;
 pub use setup_manifest::{normalize_channel_setup, normalize_tool_setup};
+pub(crate) use telegram_validation::TelegramProviderValidator;
 mod setup_provider;
 mod setup_result;
 mod setup_schema;
@@ -142,7 +143,10 @@ pub struct ExtensionManager {
     /// Per-(user, extension) locks guarding setup writes against removal
     /// cleanup, so a submission cannot write a binding after its scope is
     /// cleared.
-    pub(super) setup_locks: tokio::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    pub(super) setup_locks:
+        tokio::sync::Mutex<HashMap<String, std::sync::Weak<tokio::sync::Mutex<()>>>>,
+    /// Provider credential validator consulted before the first setup write.
+    provider_validator: Arc<dyn crate::extensions::setup::SetupProviderValidator>,
 }
 
 /// Dependency bundle for [`ExtensionManager::new`].
@@ -188,6 +192,8 @@ pub struct ExtensionManagerConfig {
     pub store: Option<Arc<dyn crate::db::Database>>,
     /// Confidential endpoint-binding service (optional).
     pub endpoint_bindings: Option<Arc<crate::extensions::setup::EndpointBindingService>>,
+    /// Provider credential validator for setup writes (required).
+    pub provider_validator: Arc<dyn crate::extensions::setup::SetupProviderValidator>,
     /// Catalogue entries for built-in and discovered extensions (required, may be empty).
     pub catalog_entries: Vec<RegistryEntry>,
 }
@@ -291,6 +297,7 @@ impl ExtensionManager {
             user_id: config.user_id,
             store: config.store,
             endpoint_bindings: config.endpoint_bindings,
+            provider_validator: config.provider_validator,
             active_channel_names: shared_state.active_channel_names,
             installed_relay_extensions: shared_state.installed_relay_extensions,
             activation_errors: shared_state.activation_errors,
@@ -371,7 +378,11 @@ mod setup_fixture;
 #[cfg(test)]
 mod setup_grant_marker_tests;
 #[cfg(test)]
+mod setup_lock_tests;
+#[cfg(test)]
 mod setup_manifest_tests;
+#[cfg(test)]
+mod setup_oauth_readiness_tests;
 #[cfg(test)]
 mod setup_readiness_tests;
 #[cfg(test)]

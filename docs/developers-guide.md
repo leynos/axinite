@@ -5124,17 +5124,17 @@ the reason appears in the Miri table of the verification document.
 Setup is split into a pure planner, a sealing service, and a store port, so
 policy stays testable without I/O and both database backends share one contract.
 
-| Layer            | Location                                                                      | Responsibility                                                                                       |
-| ---------------- | ----------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| Domain values    | `src/extensions/setup/model.rs`                                               | Declarations, operations, validated URLs. No `Debug` or `Serialize` path prints a value.             |
-| Validation       | `src/extensions/setup/endpoint.rs`                                            | Offline HTTPS URL policy; no DNS and no provider call.                                               |
-| Planner          | `src/extensions/setup/policy.rs`                                              | `plan_setup(declarations, operations)` → ordered effects; rejects an invalid batch before any write. |
-| Manifests        | `src/extensions/setup/manifest.rs`                                            | Normalizes legacy `required_secrets` and typed `fields`; rejects mixing both.                        |
-| Records and port | `src/extensions/setup/binding.rs`                                             | Scoped ciphertext records plus the dyn/native repository pair.                                       |
-| Sealing port     | `src/extensions/setup/service_crypto.rs`                                      | `BindingCrypto` trait: seal and authenticate bytes without owning record policy.                     |
-| Service          | `src/extensions/setup/service.rs`                                             | Seals with associated data, deletes, and derives `Configured`/`Missing`/`Stale`/`Corrupt`.           |
-| Adapters         | `src/db/endpoint_bindings/`                                                   | PostgreSQL and libSQL implementations and the backend-selecting factory.                             |
-| Manager          | `src/extensions/manager/setup_{schema,apply,activation,generate,provider}.rs` | Reads declarations, executes effects, reports per-field outcomes, and gates activation.              |
+| Layer            | Location                                                                      | Responsibility                                                                                                 |
+| ---------------- | ----------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| Domain values    | `src/extensions/setup/model.rs`                                               | Declarations, operations, validated URLs. No `Debug` or `Serialize` path prints a value.                       |
+| Validation       | `src/extensions/setup/endpoint.rs`                                            | Offline HTTPS URL policy; no DNS and no provider call.                                                         |
+| Planner          | `src/extensions/setup/policy.rs`                                              | `plan_setup(declarations, operations)` → ordered effects; rejects an invalid batch before any write.           |
+| Manifests        | `src/extensions/manager/setup_manifest.rs`                                    | `normalize_tool_setup`/`normalize_channel_setup` translate legacy and typed declarations; rejects mixing both. |
+| Records and port | `src/extensions/setup/binding.rs`                                             | Scoped ciphertext records plus the dyn/native repository pair.                                                 |
+| Sealing port     | `src/extensions/setup/service_crypto.rs`                                      | `BindingCrypto` trait: seal and authenticate bytes without owning record policy.                               |
+| Service          | `src/extensions/setup/service.rs`                                             | Seals with associated data, deletes, and derives `Configured`/`Missing`/`Stale`/`Corrupt`.                     |
+| Adapters         | `src/db/endpoint_bindings/`                                                   | PostgreSQL and libSQL implementations selected by the `Database::endpoint_binding_repository` methods.         |
+| Manager          | `src/extensions/manager/setup_{schema,apply,activation,generate,provider}.rs` | Reads declarations, executes effects, reports per-field outcomes, and gates activation.                        |
 
 `ExtensionManager::apply_setup` returns `SetupApplication`, whose outcomes are
 `Stored`, `Kept`, `Cleared`, `Failed`, `Indeterminate`, or `Skipped`, alongside
