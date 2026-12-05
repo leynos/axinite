@@ -6,6 +6,7 @@
 //! place without injecting an override.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use serde_json::json;
@@ -13,10 +14,10 @@ use serde_json::json;
 use crate::config::SafetyConfig;
 use crate::context::JobContext;
 use crate::safety::SafetyLayer;
-use crate::tools::ToolRegistry;
 use crate::tools::monty::broker::{BrokerContext, BrokerServices, CallerPolicy};
 use crate::tools::monty::exec_code::MAX_DEADLINE;
 use crate::tools::monty::runner::{HelperProgram, RunError, RunLimits, RunRequest, Supervisor};
+use crate::tools::{ApprovalRequirement, NativeTool, ToolError, ToolOutput, ToolRegistry};
 
 use super::CheckResult;
 
@@ -40,14 +41,16 @@ async fn check_monty_resolved(resolved: Option<HelperProgram>) -> CheckResult {
 /// Run the probes against an explicit helper.
 ///
 /// Two runs are measured separately: a startup and return with no callback,
-/// and a callback the empty broker must deny. The second exercises the
-/// parent-mediated callback path inside whatever installation holds the pair,
-/// including the worker image.
+/// and a callback the parent broker must refuse for lack of approval. The
+/// second exercises the parent-mediated callback path inside whatever
+/// installation holds the pair, including the worker image. The probe tool
+/// must never execute, so the pass line also witnesses a refusal without an
+/// effect.
 async fn check_monty_with_program(program: HelperProgram) -> CheckResult {
     let path = program.path().display().to_string();
-    let broker = match empty_broker().await {
-        Ok(broker) => broker,
-        Err(error) => return CheckResult::Fail(format!("cannot build an empty broker: {error}")),
+    let (broker, ran) = match probe_broker().await {
+        Ok(pair) => pair,
+        Err(error) => return CheckResult::Fail(format!("cannot build the probe broker: {error}")),
     };
     let context = JobContext::with_user("doctor", "doctor", "Monty helper diagnostic");
 
@@ -59,6 +62,9 @@ async fn check_monty_with_program(program: HelperProgram) -> CheckResult {
         Ok(elapsed) => elapsed,
         Err(reason) => return CheckResult::Fail(format!("{path} {reason}")),
     };
+    if ran.load(Ordering::SeqCst) {
+        return CheckResult::Fail(format!("{path} ran a tool the broker should have refused"));
+    }
 
     CheckResult::Pass(format!(
         "{path}: startup and return {startup:?}, callback denial {callback:?} \
@@ -97,7 +103,11 @@ async fn probe_startup(
     }
 }
 
-/// One run whose callback the empty broker must deny, returning its duration.
+/// One run whose callback the broker must refuse, returning its duration.
+///
+/// The tool is selected, so the helper forwards the call and the parent's
+/// broker decides it; an unselected name would be refused by the helper before
+/// the parent saw it and would not exercise mediation at all.
 async fn probe_callback(
     program: &HelperProgram,
     broker: &Arc<BrokerContext>,
@@ -108,7 +118,7 @@ async fn probe_callback(
         .run(
             RunRequest {
                 run_id: "doctor-callback".to_string(),
-                code: "await ghost()\nreturn {'state': {}}".to_string(),
+                code: "await doctor_probe()\nreturn {'state': {}}".to_string(),
                 entrypoint: "main".to_string(),
                 params: json!({}),
                 state: json!({}),
@@ -121,20 +131,71 @@ async fn probe_callback(
     let elapsed = started.elapsed();
     match denied {
         Err(RunError::ToolDenied(denial))
-            if matches!(denial.code, monty_protocol::DenialCode::NotAllowed)
+            if matches!(denial.code, monty_protocol::DenialCode::ApprovalRequired)
                 && elapsed <= MAX_DEADLINE =>
         {
             Ok(elapsed)
         }
-        other => Err(format!("did not deny an unselected callback: {other:?}")),
+        other => Err(format!(
+            "did not refuse an approval-required callback: {other:?}"
+        )),
     }
 }
 
-/// A broker that authorizes nothing, for a run that makes no callbacks.
-async fn empty_broker()
--> Result<Arc<BrokerContext>, crate::tools::monty::capabilities::SelectionError> {
+/// The selected tool whose callback the parent broker must refuse.
+///
+/// It requires interactive approval, which `exec_code` cannot mediate, so the
+/// broker denies it before dispatch. `ran` records any execution and must stay
+/// false for the check to pass.
+struct ApprovalProbe {
+    ran: Arc<AtomicBool>,
+}
+
+impl NativeTool for ApprovalProbe {
+    fn name(&self) -> &str {
+        "doctor_probe"
+    }
+
+    fn description(&self) -> &str {
+        "Callback mediation probe for the Monty doctor check"
+    }
+
+    fn parameters_schema(&self) -> serde_json::Value {
+        json!({
+            "type": "object",
+            "properties": {},
+            "additionalProperties": false
+        })
+    }
+
+    async fn execute(
+        &self,
+        _params: serde_json::Value,
+        _ctx: &JobContext,
+    ) -> Result<ToolOutput, ToolError> {
+        self.ran.store(true, Ordering::SeqCst);
+        Ok(ToolOutput::success(
+            json!("probe ran"),
+            std::time::Duration::ZERO,
+        ))
+    }
+
+    fn requires_approval(&self, _params: &serde_json::Value) -> ApprovalRequirement {
+        ApprovalRequirement::Always
+    }
+}
+
+/// A broker selecting one tool the caller's policy must refuse to run.
+async fn probe_broker()
+-> Result<(Arc<BrokerContext>, Arc<AtomicBool>), crate::tools::monty::capabilities::SelectionError>
+{
+    let ran = Arc::new(AtomicBool::new(false));
+    let registry = ToolRegistry::new();
+    registry.register_sync(Arc::new(ApprovalProbe {
+        ran: Arc::clone(&ran),
+    }));
     let services = BrokerServices {
-        tools: Arc::new(ToolRegistry::new()),
+        tools: Arc::new(registry),
         safety: Arc::new(SafetyLayer::new(&SafetyConfig {
             max_output_length: 100_000,
             injection_check_enabled: false,
@@ -144,10 +205,11 @@ async fn empty_broker()
             user_id: "doctor".to_string(),
             hook_context: "doctor".to_string(),
             auto_approved: Default::default(),
-            permitted: Some(Default::default()),
+            permitted: Some(["doctor_probe".to_string()].into_iter().collect()),
         },
     };
-    BrokerContext::new(services, &[]).await.map(Arc::new)
+    let broker = BrokerContext::new(services, &["doctor_probe".to_string()]).await?;
+    Ok((Arc::new(broker), ran))
 }
 
 #[cfg(test)]
@@ -206,8 +268,8 @@ mod tests {
                 HelperToParent::Terminal(Terminal {
                     run_id: "doctor-callback".to_string(),
                     outcome: TerminalOutcome::ToolError {
-                        code: DenialCode::NotAllowed,
-                        message: "not selected".to_string(),
+                        code: DenialCode::ApprovalRequired,
+                        message: "approval required".to_string(),
                     },
                 }),
             ],

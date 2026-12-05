@@ -2,6 +2,13 @@
 
 use super::*;
 
+/// One mediated callback, with the caller context and deadline it runs under.
+struct Mediation<'a, 'b> {
+    request: CallRequest<'a>,
+    job_ctx: &'b JobContext,
+    deadline: Option<tokio::time::Instant>,
+}
+
 impl BrokerContext {
     /// Answers one callback on behalf of `job_ctx`.
     ///
@@ -61,12 +68,16 @@ impl BrokerContext {
         job_ctx: &JobContext,
         deadline: Option<tokio::time::Instant>,
     ) -> Result<Value, BrokerDenial> {
-        let CallRequest { name, arguments } = request;
+        let name = request.name;
         let call_index = self
             .calls
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let result = self
-            .mediate_checked(name, arguments, job_ctx, deadline)
+            .mediate_checked(Mediation {
+                request,
+                job_ctx,
+                deadline,
+            })
             .await;
         if let Err(denial) = &result {
             crate::tools::monty::telemetry::broker_denied(name, denial.code, call_index);
@@ -75,13 +86,13 @@ impl BrokerContext {
     }
 
     /// The checks and dispatch behind one mediated callback.
-    async fn mediate_checked(
-        &self,
-        name: &str,
-        arguments: &Value,
-        job_ctx: &JobContext,
-        deadline: Option<tokio::time::Instant>,
-    ) -> Result<Value, BrokerDenial> {
+    async fn mediate_checked(&self, mediation: Mediation<'_, '_>) -> Result<Value, BrokerDenial> {
+        let Mediation {
+            request,
+            job_ctx,
+            deadline,
+        } = mediation;
+        let CallRequest { name, arguments } = request;
         if name == "exec_code" {
             return Err(BrokerDenial::new(
                 DenialCode::RecursionDenied,

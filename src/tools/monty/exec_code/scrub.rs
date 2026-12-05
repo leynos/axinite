@@ -2,18 +2,33 @@
 
 use super::*;
 
-/// Replace every textual occurrence of a sensitive input value in `message`.
+/// The shortest sensitive value replaced in place.
 ///
-/// Values shorter than four characters are left alone: removing them would
-/// mangle ordinary prose without protecting a meaningful secret.
+/// A shorter value is a substring of most prose. Replacing it would destroy
+/// the message, and skipping it would leak the value the caller marked
+/// sensitive, so a request carrying one is answered with [`WITHHELD`] instead.
+const MIN_SCRUB_LEN: usize = 4;
+
+/// The bounded message used when a short sensitive value forbids scrubbing.
+const WITHHELD: &str = "the guest script failed; details are withheld because \
+                        the request contains a sensitive value too short to redact safely";
+
+/// Replace every textual occurrence of a sensitive input value in `message`.
 fn scrub(message: &str, sensitive: &[String]) -> String {
     let mut text = message.to_string();
     for fragment in sensitive {
-        if fragment.len() >= 4 {
+        if !fragment.is_empty() {
             text = text.replace(fragment, "[REDACTED]");
         }
     }
     text
+}
+
+/// Whether `sensitive` holds a value too short to replace safely.
+fn has_short_fragment(sensitive: &[String]) -> bool {
+    sensitive
+        .iter()
+        .any(|fragment| !fragment.is_empty() && fragment.len() < MIN_SCRUB_LEN)
 }
 
 /// The string form of every leaf value in the call's sensitive inputs.
@@ -41,15 +56,30 @@ pub(super) fn sensitive_fragments(params: &Value) -> Vec<String> {
 }
 
 /// Scrub a tool error's message without changing its class.
+///
+/// A request with a short sensitive value withholds the whole message: any
+/// partial scrub would either leave the value in place or make the text
+/// unusable, and the caller's sensitivity marker outranks diagnostics.
 pub(super) fn scrub_error(error: ToolError, sensitive: &[String]) -> ToolError {
     match error {
         ToolError::ExecutionFailed(message) => {
-            ToolError::ExecutionFailed(scrub(&message, sensitive))
+            ToolError::ExecutionFailed(scrub_or_withhold(&message, sensitive))
         }
-        ToolError::NotAuthorized(message) => ToolError::NotAuthorized(scrub(&message, sensitive)),
+        ToolError::NotAuthorized(message) => {
+            ToolError::NotAuthorized(scrub_or_withhold(&message, sensitive))
+        }
         ToolError::InvalidParameters(message) => {
-            ToolError::InvalidParameters(scrub(&message, sensitive))
+            ToolError::InvalidParameters(scrub_or_withhold(&message, sensitive))
         }
         other => other,
+    }
+}
+
+/// Replace the sensitive values, or withhold the message when one is too short.
+fn scrub_or_withhold(message: &str, sensitive: &[String]) -> String {
+    if has_short_fragment(sensitive) {
+        WITHHELD.to_string()
+    } else {
+        scrub(message, sensitive)
     }
 }

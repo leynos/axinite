@@ -323,3 +323,36 @@ async fn a_guest_error_echoing_an_opaque_sentinel_is_redacted() {
         "the sensitive value should be replaced: {message}"
     );
 }
+
+/// A short sensitive value is withheld rather than partially scrubbed.
+///
+/// Three-character values occur throughout ordinary prose, so replacing them
+/// would destroy the message; the tool returns a bounded generic error
+/// instead of risking the value.
+#[tokio::test]
+async fn a_short_sensitive_value_withholds_the_guest_error() {
+    let Some(helper) = skip_without_helper() else {
+        return;
+    };
+    let ctx = context_with(vec![], &[]).await;
+
+    let error = run_with_inputs(
+        &helper,
+        &ctx,
+        "raise ValueError(params['token'])",
+        RunInputs {
+            allowed: &[],
+            params: json!({"token": "xQ7"}),
+        },
+    )
+    .await
+    .expect_err("the guest raises");
+
+    let message = error.to_string();
+    assert!(!message.contains("xQ7"), "the value leaked: {message}");
+    assert!(
+        !message.contains("ValueError"),
+        "the guest text was not withheld: {message}"
+    );
+    assert!(message.contains("withheld"), "{message}");
+}

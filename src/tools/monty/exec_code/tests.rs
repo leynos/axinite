@@ -98,6 +98,42 @@ fn an_oversized_request_is_invalid_input() {
 }
 
 #[test]
+fn a_long_sensitive_value_is_replaced_in_the_error() {
+    let sensitive = sensitive_fragments(&json!({
+        "params": {"token": "SENTINEL-TOKEN-7f3c9a1e"}
+    }));
+    let error = scrub_error(
+        ToolError::ExecutionFailed(
+            "the guest script failed: ValueError: SENTINEL-TOKEN-7f3c9a1e".to_string(),
+        ),
+        &sensitive,
+    );
+
+    let ToolError::ExecutionFailed(message) = error else {
+        panic!("the error class must not change: {error:?}");
+    };
+    assert!(!message.contains("SENTINEL"), "{message}");
+    assert!(message.contains("[REDACTED]"), "{message}");
+    assert!(message.contains("ValueError"), "{message}");
+}
+
+#[test]
+fn a_short_sensitive_value_withholds_the_error_text() {
+    let sensitive = sensitive_fragments(&json!({"params": {"token": "xQ7"}}));
+    let error = scrub_error(
+        ToolError::ExecutionFailed("the guest script failed: ValueError: xQ7".to_string()),
+        &sensitive,
+    );
+
+    let ToolError::ExecutionFailed(message) = error else {
+        panic!("the error class must not change: {error:?}");
+    };
+    assert!(!message.contains("xQ7"), "{message}");
+    assert!(!message.contains("ValueError"), "{message}");
+    assert!(message.contains("withheld"), "{message}");
+}
+
+#[test]
 fn an_unknown_limit_key_is_rejected() {
     let Err(error) = ExecCodeTool::new().parse(&serde_json::json!({
         "code": "return {'state': {}}",
