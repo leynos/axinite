@@ -284,32 +284,28 @@ pub(super) async fn finish_child(child: Option<&mut Child>) {
     }
 }
 
-/// Bytes of helper diagnostics retained for one run's log record.
-const MAX_STDERR_EXCERPT_BYTES: usize = 4 * 1024;
-
-/// Drains helper diagnostics and logs a bounded excerpt.
+/// Drains helper diagnostics without retaining or logging their contents.
 ///
-/// The helper writes only its own fatal messages here — every guest-visible
-/// string travels over the protocol — and the excerpt is capped so a chatty
-/// helper cannot flood the log or grow memory. The read loop must keep
-/// draining after the cap: leaving the pipe unread would block the helper.
+/// The helper's stderr is not a trusted data channel: a panic payload or a
+/// dependency's message can contain guest-derived text, and every
+/// guest-visible diagnostic already travels over the wire protocol. Logging
+/// an excerpt would put that text into the host's logs unsanitised, so only
+/// the byte count is recorded. The stream must still be drained: leaving the
+/// pipe unread would block a chatty helper.
 pub(super) async fn drain_stderr<R: AsyncRead + Unpin>(mut stderr: R) {
-    let mut excerpt = Vec::new();
+    let mut discarded = 0usize;
     let mut buffer = [0_u8; 1024];
     while let Ok(read) = stderr.read(&mut buffer).await {
         if read == 0 {
             break;
         }
-        if excerpt.len() < MAX_STDERR_EXCERPT_BYTES {
-            let keep = read.min(MAX_STDERR_EXCERPT_BYTES - excerpt.len());
-            excerpt.extend_from_slice(&buffer[..keep]);
-        }
+        discarded = discarded.saturating_add(read);
     }
-    if !excerpt.is_empty() {
+    if discarded > 0 {
         tracing::debug!(
             operation = "monty.stderr",
-            excerpt = %String::from_utf8_lossy(&excerpt),
-            "Monty helper diagnostics"
+            stderr_bytes = discarded,
+            "Monty helper diagnostics discarded"
         );
     }
 }

@@ -40,12 +40,12 @@ async fn check_monty_resolved(resolved: Option<HelperProgram>) -> CheckResult {
 
 /// Run the probes against an explicit helper.
 ///
-/// Two runs are measured separately: a startup and return with no callback,
-/// and a callback the parent broker must refuse for lack of approval. The
-/// second exercises the parent-mediated callback path inside whatever
-/// installation holds the pair, including the worker image. The probe tool
-/// must never execute, so the pass line also witnesses a refusal without an
-/// effect.
+/// Three runs are measured separately: a startup and return with no callback,
+/// a permitted tool call whose result the guest returns, and a callback the
+/// parent broker must refuse for lack of approval. The middle and last runs
+/// exercise the parent-mediated callback path inside whatever installation
+/// holds the pair, including the worker image. The refused probe tool must
+/// never execute, so the pass line also witnesses a refusal without an effect.
 async fn check_monty_with_program(program: HelperProgram) -> CheckResult {
     let path = program.path().display().to_string();
     let (broker, ran) = match probe_broker().await {
@@ -58,6 +58,10 @@ async fn check_monty_with_program(program: HelperProgram) -> CheckResult {
         Ok(elapsed) => elapsed,
         Err(reason) => return CheckResult::Fail(format!("{path} {reason}")),
     };
+    let round_trip = match probe_round_trip(&program, &broker, &context).await {
+        Ok(elapsed) => elapsed,
+        Err(reason) => return CheckResult::Fail(format!("{path} {reason}")),
+    };
     let callback = match probe_callback(&program, &broker, &context).await {
         Ok(elapsed) => elapsed,
         Err(reason) => return CheckResult::Fail(format!("{path} {reason}")),
@@ -67,8 +71,8 @@ async fn check_monty_with_program(program: HelperProgram) -> CheckResult {
     }
 
     CheckResult::Pass(format!(
-        "{path}: startup and return {startup:?}, callback denial {callback:?} \
-         (tool limit {MAX_DEADLINE:?})"
+        "{path}: startup and return {startup:?}, tool round trip {round_trip:?}, \
+         callback denial {callback:?} (tool limit {MAX_DEADLINE:?})"
     ))
 }
 
@@ -100,6 +104,47 @@ async fn probe_startup(
             "took {elapsed:?}, beyond the {MAX_DEADLINE:?} tool limit"
         )),
         Err(error) => Err(format!("failed: {error}")),
+    }
+}
+
+/// One run that calls a permitted tool and returns its result.
+///
+/// This is the plan's end-to-end path: the guest awaits a selected tool, the
+/// parent broker dispatches it through the ordinary policy pipeline, and the
+/// guest receives and returns the result. The check compares that result, so
+/// a helper or broker that only starts and exits cannot pass.
+async fn probe_round_trip(
+    program: &HelperProgram,
+    broker: &Arc<BrokerContext>,
+    context: &JobContext,
+) -> Result<std::time::Duration, String> {
+    let started = Instant::now();
+    let outcome = Supervisor::with_program(program.clone())
+        .run(
+            RunRequest {
+                run_id: "doctor-round-trip".to_string(),
+                code: "answer = await doctor_echo(message='doctor')\n\
+                       return {'result': answer, 'state': {}}"
+                    .to_string(),
+                entrypoint: "main".to_string(),
+                params: json!({}),
+                state: json!({}),
+                limits: RunLimits::default(),
+            },
+            broker,
+            context,
+        )
+        .await;
+    let elapsed = started.elapsed();
+    match outcome {
+        Ok(outcome) if outcome.result == json!({"echoed": "doctor"}) && elapsed <= MAX_DEADLINE => {
+            Ok(elapsed)
+        }
+        Ok(outcome) => Err(format!(
+            "the tool round trip returned {}, not the echoed message",
+            outcome.result
+        )),
+        Err(error) => Err(format!("failed the tool round trip: {error}")),
     }
 }
 
@@ -185,15 +230,54 @@ impl NativeTool for ApprovalProbe {
     }
 }
 
-/// A broker selecting one tool the caller's policy must refuse to run.
+/// A selected tool the guest may call, echoing the supplied message.
+struct EchoProbe;
+
+impl NativeTool for EchoProbe {
+    fn name(&self) -> &str {
+        "doctor_echo"
+    }
+
+    fn description(&self) -> &str {
+        "Successful round-trip probe for the Monty doctor check"
+    }
+
+    fn parameters_schema(&self) -> serde_json::Value {
+        json!({
+            "type": "object",
+            "properties": {"message": {"type": "string"}},
+            "required": ["message"],
+            "additionalProperties": false
+        })
+    }
+
+    async fn execute(
+        &self,
+        params: serde_json::Value,
+        _ctx: &JobContext,
+    ) -> Result<ToolOutput, ToolError> {
+        Ok(ToolOutput::success(
+            json!({"echoed": params.get("message").cloned().unwrap_or_default()}),
+            std::time::Duration::ZERO,
+        ))
+    }
+
+    fn requires_approval(&self, _params: &serde_json::Value) -> ApprovalRequirement {
+        ApprovalRequirement::Never
+    }
+}
+
+/// A broker selecting the echo probe and the tool the policy must refuse.
 async fn probe_broker()
 -> Result<(Arc<BrokerContext>, Arc<AtomicBool>), crate::tools::monty::capabilities::SelectionError>
 {
     let ran = Arc::new(AtomicBool::new(false));
     let registry = ToolRegistry::new();
+    registry.register_sync(Arc::new(EchoProbe));
     registry.register_sync(Arc::new(ApprovalProbe {
         ran: Arc::clone(&ran),
     }));
+    let selected = ["doctor_echo".to_string(), "doctor_probe".to_string()];
     let services = BrokerServices {
         tools: Arc::new(registry),
         safety: Arc::new(SafetyLayer::new(&SafetyConfig {
@@ -205,104 +289,12 @@ async fn probe_broker()
             user_id: "doctor".to_string(),
             hook_context: "doctor".to_string(),
             auto_approved: Default::default(),
-            permitted: Some(["doctor_probe".to_string()].into_iter().collect()),
+            permitted: Some(selected.iter().cloned().collect()),
         },
     };
-    let broker = BrokerContext::new(services, &["doctor_probe".to_string()]).await?;
+    let broker = BrokerContext::new(services, &selected).await?;
     Ok((Arc::new(broker), ran))
 }
-
 #[cfg(test)]
-mod tests {
-    //! Every outcome is observable without depending on an installed helper.
-
-    use super::*;
-
-    #[tokio::test]
-    async fn an_unrunnable_helper_fails_the_check() {
-        let result =
-            check_monty_with_program(HelperProgram::at("/nonexistent/axinite-monty-helper")).await;
-        assert!(
-            matches!(result, CheckResult::Fail(message) if message.contains("failed")),
-            "a helper that cannot start must fail the check"
-        );
-    }
-
-    #[tokio::test]
-    async fn an_unresolvable_helper_is_skipped() {
-        let result = check_monty_resolved(None).await;
-        assert!(
-            matches!(&result, CheckResult::Skip(message) if message.contains("not installed")),
-            "an unresolvable helper must be skipped"
-        );
-    }
-
-    /// A protocol-speaking stub stands in for the helper.
-    ///
-    /// The first run completes and the second denies its callback, which is
-    /// exactly what the two probes require. The stub keeps stdin open so the
-    /// supervisor's `StartRun` write cannot race its exit.
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn a_reachable_helper_passes_both_probes() {
-        use monty_protocol::{DenialCode, HelperToParent, Terminal, TerminalOutcome};
-
-        let directory = tempfile::tempdir().expect("temp dir");
-        write_frames(
-            &directory.path().join("first.frames"),
-            &[
-                monty_protocol::hello(),
-                HelperToParent::Terminal(Terminal {
-                    run_id: "doctor".to_string(),
-                    outcome: TerminalOutcome::Completed {
-                        result: serde_json::Value::Null,
-                        state: serde_json::json!({}),
-                    },
-                }),
-            ],
-        );
-        write_frames(
-            &directory.path().join("second.frames"),
-            &[
-                monty_protocol::hello(),
-                HelperToParent::Terminal(Terminal {
-                    run_id: "doctor-callback".to_string(),
-                    outcome: TerminalOutcome::ToolError {
-                        code: DenialCode::ApprovalRequired,
-                        message: "approval required".to_string(),
-                    },
-                }),
-            ],
-        );
-        let script = directory.path().join("stub-helper.sh");
-        ambient_fs::write(
-            &script,
-            "#!/bin/sh\n\
-             dir=$(CDPATH= cd -- \"$(dirname -- \"$0\")\" && pwd)\n\
-             n=$(cat \"$dir/count\" 2>/dev/null || echo 0)\n\
-             n=$((n + 1))\n\
-             printf '%s\\n' \"$n\" > \"$dir/count\"\n\
-             if [ \"$n\" -le 1 ]; then cat \"$dir/first.frames\"; \
-             else cat \"$dir/second.frames\"; fi\n\
-             cat >/dev/null\n",
-        )
-        .expect("write stub");
-        ambient_fs::set_permissions(&script, ambient_fs::Permissions::from_mode(0o755))
-            .expect("make stub executable");
-
-        let result = check_monty_with_program(HelperProgram::at(script)).await;
-        assert!(
-            matches!(result, CheckResult::Pass(_)),
-            "a reachable helper must pass"
-        );
-    }
-
-    #[cfg(unix)]
-    fn write_frames(path: &std::path::Path, messages: &[monty_protocol::HelperToParent]) {
-        let mut bytes = Vec::new();
-        for message in messages {
-            bytes.extend(monty_protocol::encode_frame(message).expect("encode"));
-        }
-        ambient_fs::write(path, bytes).expect("write frames");
-    }
-}
+#[path = "monty_checks_tests.rs"]
+mod tests;

@@ -5184,7 +5184,8 @@ the fake-helper frame writer used by the protocol tests. `make release-monty`
 stages the pair together and `make test-monty-release` runs the process tests
 against the staged binaries, so the deployment layout is exercised rather than
 an override. It also runs the staged `axinite --no-db doctor`, which must report
-`[pass] Monty helper` with both probe timings under the tool limit.
+`[pass] Monty helper` with the startup, tool-round-trip and callback-denial
+timings under the tool limit.
 
 Two hosted lanes cover the pair. The `monty-helper-tests` job in
 `.github/workflows/test.yml` runs `make test-monty-helper`, `test-monty-bdd`,
@@ -5192,8 +5193,9 @@ and `test-monty-e2e`; it takes `ubicloud-standard-4` for a branch pull request
 and `ubuntu-latest` for a scheduled run, a fork pull request, or Dependabot,
 matching the repository's runner-placement rule. The `docker-build` job builds
 `Dockerfile.worker`, runs the image's own `axinite --no-db doctor`, and
-requires the same pass line, which exercises parent-mediated callback mediation
-inside the shipped image rather than process startup alone.
+requires the same pass line, which exercises a permitted tool round trip and
+parent-mediated callback mediation inside the shipped image rather than process
+startup alone.
 
 The five `exec_code` integration crates and the `drift` bridge test are listed
 in `dylint.toml`'s `[no_std_fs_operations] excluded_crates`. The integration

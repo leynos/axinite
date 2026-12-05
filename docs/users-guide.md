@@ -217,10 +217,10 @@ helper beside its own executable. To use a different helper, set
 with an execution error rather than falling back to in-process execution.
 
 `axinite doctor` reports a `Monty helper` line. A `[pass]` line names the
-resolved helper and the measured startup-and-return and callback-denial
-timings; a `[skip]` line means no helper was found beside the binary, so
-`exec_code` is unavailable. Release archives omit the helper: install it beside
-the binary or set the override before relying on the check.
+resolved helper and the measured startup-and-return, tool-round-trip and
+callback-denial timings; a `[skip]` line means no helper was found beside the
+binary, so `exec_code` is unavailable. Release archives omit the helper:
+install it beside the binary or set the override before relying on the check.
 
 Nested tool calls pass through the same approval and policy path as ordinary
 tool calls, with two differences. Interactive approval cannot be answered from

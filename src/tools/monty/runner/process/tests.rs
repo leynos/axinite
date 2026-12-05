@@ -112,3 +112,32 @@ fn only_echild_counts_as_an_observed_exit() {
     )));
     assert!(!exit_was_observed(&std::io::Error::other("wait failed")));
 }
+
+/// Helper diagnostics are drained, but their contents never reach the log.
+///
+/// The helper's stderr is untrusted: a panic payload or a dependency's
+/// message can contain guest-derived text, so only the byte count is logged.
+#[tokio::test]
+#[tracing_test::traced_test]
+async fn helper_stderr_contents_never_reach_the_log() {
+    const SENTINEL: &str = "SENTINEL-TOKEN-7f3c9a1e";
+    let mut child = Command::new("/bin/sh")
+        .arg("-c")
+        .arg(format!("printf '{SENTINEL}' >&2"))
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("spawn the stderr writer");
+    let stderr = child.stderr.take().expect("stderr is piped");
+
+    drain_stderr(stderr).await;
+    let _ = child.wait().await;
+
+    assert!(
+        !logs_contain(SENTINEL),
+        "helper stderr contents must not be logged"
+    );
+    assert!(
+        logs_contain("stderr_bytes"),
+        "the drain should still be observable"
+    );
+}
