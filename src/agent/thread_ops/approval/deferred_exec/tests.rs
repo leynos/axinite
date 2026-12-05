@@ -80,7 +80,7 @@ impl Tool for BrokerProbe {
             self.seen
                 .lock()
                 .expect("probe lock")
-                .push(ctx.broker.is_some());
+                .push(ctx.monty_broker().is_some());
             Ok(ToolOutput::text("probed", std::time::Duration::ZERO))
         })
     }
@@ -176,7 +176,7 @@ async fn advertise(agent: &Agent, pending: &PendingApproval, names: &[&str]) {
             advertised.insert((*name).to_string(), tool);
         }
     }
-    crate::agent::thread_ops::approval::remember_advertised(pending.request_id, advertised);
+    agent.advertised().remember(pending.request_id, advertised);
 }
 
 #[tokio::test]
@@ -203,8 +203,8 @@ async fn each_deferred_exec_code_call_issues_its_own_authority() {
         .await
         .expect("second authority");
 
-    let first = first.broker.expect("first broker");
-    let second = second.broker.expect("second broker");
+    let first = first.monty_broker().expect("first broker");
+    let second = second.monty_broker().expect("second broker");
     assert_eq!(first.table().len(), 1);
     assert_eq!(second.table().len(), 1);
     assert!(first.table().index_of("alpha").is_some());
@@ -225,7 +225,10 @@ async fn a_deferred_ordinary_tool_runs_without_a_broker() {
         .await
         .expect("ordinary context");
 
-    assert!(ctx.broker.is_none(), "ordinary tools issue no authority");
+    assert!(
+        ctx.monty_broker().is_none(),
+        "ordinary tools issue no authority"
+    );
 }
 
 #[tokio::test]

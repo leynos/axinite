@@ -60,7 +60,7 @@ async fn a_callback_for_another_run_is_refused() {
     );
 
     let ctx = context_with(vec![], &[]).await;
-    let broker = ctx.broker.clone().expect("broker");
+    let broker = ctx.monty_broker().expect("broker");
     let error = Supervisor::with_program(HelperProgram::at(&script))
         .run(request("fixed-run"), &broker, &ctx)
         .await
@@ -100,7 +100,7 @@ async fn a_replayed_callback_id_is_refused() {
         json!({"ok": true}),
     );
     let ctx = context_with(vec![tool], &["echo"]).await;
-    let broker = ctx.broker.clone().expect("broker");
+    let broker = ctx.monty_broker().expect("broker");
     let error = Supervisor::with_program(HelperProgram::at(&script))
         .run(request("fixed-run"), &broker, &ctx)
         .await
@@ -130,7 +130,7 @@ async fn a_terminal_for_another_run_is_refused() {
     );
 
     let ctx = context_with(vec![], &[]).await;
-    let broker = ctx.broker.clone().expect("broker");
+    let broker = ctx.monty_broker().expect("broker");
     let error = Supervisor::with_program(HelperProgram::at(&script))
         .run(request("fixed-run"), &broker, &ctx)
         .await
@@ -214,7 +214,7 @@ async fn a_crashed_helper_is_followed_by_a_successful_run() {
         &format!("#!/bin/sh\ncat {}\nexit 9\n", frames.display()),
     );
     let ctx = context_with(vec![], &[]).await;
-    let broker = ctx.broker.clone().expect("broker");
+    let broker = ctx.monty_broker().expect("broker");
 
     let crashed = Supervisor::with_program(HelperProgram::at(&crashing))
         .run(request("crashed-run"), &broker, &ctx)
@@ -252,7 +252,7 @@ async fn a_completion_with_non_object_state_is_refused() {
         &format!("#!/bin/sh\ncat {}\nexec sleep 30\n", frames.display()),
     );
     let ctx = context_with(vec![], &[]).await;
-    let broker = ctx.broker.clone().expect("broker");
+    let broker = ctx.monty_broker().expect("broker");
 
     let error = Supervisor::with_program(HelperProgram::at(&script))
         .run(request("fixed-run"), &broker, &ctx)
@@ -269,7 +269,7 @@ async fn a_completion_with_non_object_state_is_refused() {
 #[tokio::test]
 async fn an_oversized_request_is_refused_before_spawning() {
     let ctx = context_with(vec![], &[]).await;
-    let broker = ctx.broker.clone().expect("broker");
+    let broker = ctx.monty_broker().expect("broker");
     let mut oversized = request("huge-run");
     oversized.code = "x".repeat(300 * 1024);
 
@@ -287,7 +287,7 @@ async fn an_oversized_request_is_refused_before_spawning() {
 #[tokio::test]
 async fn an_unrepresentable_deadline_is_refused_before_spawning() {
     let ctx = context_with(vec![], &[]).await;
-    let broker = ctx.broker.clone().expect("broker");
+    let broker = ctx.monty_broker().expect("broker");
     let mut unrepresentable = request("huge-deadline");
     unrepresentable.limits.deadline = std::time::Duration::MAX;
 

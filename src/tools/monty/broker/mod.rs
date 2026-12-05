@@ -138,6 +138,25 @@ pub struct CallRequest<'a> {
 pub struct BrokerContext {
     table: SelectedTools,
     services: BrokerServices,
+    /// Callbacks mediated through this authority, for bounded diagnostic
+    /// correlation. Logged with; never used as a metric label.
+    calls: std::sync::atomic::AtomicUsize,
+}
+
+impl JobContext {
+    /// The caller-issued broker for this invocation, when it has one.
+    ///
+    /// `exec_code` refuses to run without it: a context that never received
+    /// authority fails closed rather than starting a guest that could not
+    /// call back.
+    pub fn monty_broker(&self) -> Option<Arc<BrokerContext>> {
+        self.authority.downcast::<BrokerContext>()
+    }
+
+    /// Attach caller-issued authority for one invocation.
+    pub fn set_monty_broker(&mut self, broker: Arc<BrokerContext>) {
+        self.authority = crate::context::ToolAuthority::new(broker);
+    }
 }
 
 impl std::fmt::Debug for BrokerContext {
@@ -179,7 +198,11 @@ impl BrokerContext {
             return Err(SelectionError::OutsideCallerAuthority { name: name.clone() });
         }
         let table = SelectedTools::resolve(&services.tools, requested).await?;
-        Ok(Self { table, services })
+        Ok(Self {
+            table,
+            services,
+            calls: std::sync::atomic::AtomicUsize::new(0),
+        })
     }
 
     /// Builds the authority from implementations that were already resolved.
@@ -211,7 +234,11 @@ impl BrokerContext {
             });
         }
         let table = SelectedTools::from_entries(entries)?;
-        Ok(Self { table, services })
+        Ok(Self {
+            table,
+            services,
+            calls: std::sync::atomic::AtomicUsize::new(0),
+        })
     }
 
     /// The selected table, for the start message.

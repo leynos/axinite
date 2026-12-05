@@ -50,7 +50,7 @@ mod deferred_preflight;
 mod primary;
 mod turn_flow;
 
-pub(crate) use broker::{forget_advertised, remember_advertised};
+pub(crate) use broker::AdvertisedStore;
 pub(crate) use context::{ApprovalParams, TurnScope};
 
 #[cfg(test)]

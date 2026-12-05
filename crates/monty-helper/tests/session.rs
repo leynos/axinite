@@ -44,6 +44,12 @@ impl Helper {
         decode_frame(&payload).expect("decode a frame")
     }
 
+    /// The next frame, or `None` when the helper ended without writing one.
+    fn try_read(&mut self) -> Option<HelperToParent> {
+        let payload = read_frame(&mut self.stdout).ok()?;
+        decode_frame(&payload).ok()
+    }
+
     fn start_run(&mut self, request: &StartRun) {
         self.send(&ParentToHelper::StartRun(request.clone()));
     }
@@ -258,5 +264,63 @@ fn rejects_a_reserved_entrypoint() {
             assert!(message.contains("reserved"), "{message}");
         }
         other => panic!("expected a rejected request, got {other:?}"),
+    }
+}
+
+/// A budget above the helper's own ceiling is refused before any guest runs.
+///
+/// The value passes the wire contract's 512 MiB limit, so the refusal comes
+/// from `check_guest_memory` rather than the protocol validator.
+#[test]
+fn rejects_a_guest_budget_above_the_helper_ceiling() {
+    let mut helper = Helper::start();
+    let mut request = request("return {'state': state}", Vec::new());
+    request.limits.max_memory_bytes = 320 * 1024 * 1024;
+    helper.start_run(&request);
+    match helper.terminal() {
+        TerminalOutcome::RuntimeCrash { message } => {
+            assert!(message.contains("exceeds the helper ceiling"), "{message}");
+        }
+        other => panic!("expected a rejected request, got {other:?}"),
+    }
+}
+
+/// An allocation over the armed budget fails inside the child, not the parent.
+///
+/// The budget is far below Monty's tracker, so the tracker or the allocator's
+/// hard ceiling may fire first; either way the helper must end the run with a
+/// memory failure while the parent survives to read it.
+#[test]
+fn a_guest_over_its_armed_budget_fails_in_the_child() {
+    let mut helper = Helper::start();
+    let mut request = request(
+        "text = 'x' * (8 * 1024 * 1024)\nreturn {'result': len(text), 'state': state}",
+        Vec::new(),
+    );
+    request.limits.max_memory_bytes = 1024 * 1024;
+    helper.start_run(&request);
+    match helper.try_read() {
+        Some(HelperToParent::Terminal(terminal)) => match terminal.outcome {
+            TerminalOutcome::ResourceLimitExceeded { message }
+            | TerminalOutcome::RuntimeCrash { message } => {
+                let message = message.to_lowercase();
+                assert!(
+                    message.contains("memory")
+                        || message.contains("resource")
+                        || message.contains("allocation"),
+                    "{message}"
+                );
+            }
+            other => panic!("expected a memory failure, got {other:?}"),
+        },
+        Some(other) => panic!("expected a terminal frame, got {other:?}"),
+        None => {
+            let status = helper.child.wait().expect("wait for the helper");
+            assert_eq!(
+                status.code(),
+                Some(monty_types::OOM_EXIT_CODE),
+                "the helper ended without a memory failure: {status:?}"
+            );
+        }
     }
 }

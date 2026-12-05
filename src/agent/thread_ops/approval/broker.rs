@@ -6,7 +6,7 @@
 //! nested tool: the broker still re-checks every callback.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 
 use uuid::Uuid;
 
@@ -24,67 +24,70 @@ type Advertised = HashMap<String, Arc<dyn Tool>>;
 /// Implementations advertised when each pending approval was requested.
 ///
 /// A `PendingApproval` is serializable, so it can carry names but not tool
-/// objects. The identities live here for the life of the process. A session
-/// resumed in a new process has no entry, and its `exec_code` continuation is
-/// refused rather than run against whatever the registry now holds.
-fn advertised_store() -> &'static Mutex<HashMap<Uuid, Advertised>> {
-    static STORE: OnceLock<Mutex<HashMap<Uuid, Advertised>>> = OnceLock::new();
-    STORE.get_or_init(|| Mutex::new(HashMap::new()))
+/// objects. The agent owns this store: entries live for this process only, and
+/// a session resumed in a new process has none, so its `exec_code`
+/// continuation is refused rather than run against whatever the registry now
+/// holds.
+#[derive(Clone, Default)]
+pub(crate) struct AdvertisedStore {
+    entries: Arc<Mutex<HashMap<Uuid, Advertised>>>,
 }
 
-/// Record the implementations advertised for a new approval request.
-pub(crate) fn remember_advertised(request_id: Uuid, advertised: Advertised) {
-    advertised_store()
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .insert(request_id, advertised);
-}
-
-/// Carry a request's snapshot to the request that supersedes it.
-pub(crate) fn copy_advertised(from: Uuid, to: Uuid) {
-    let mut store = advertised_store()
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Some(snapshot) = store.get(&from).cloned() {
-        store.insert(to, snapshot);
+impl AdvertisedStore {
+    /// Record the implementations advertised for a new approval request.
+    pub(crate) fn remember(&self, request_id: Uuid, advertised: Advertised) {
+        self.lock().insert(request_id, advertised);
     }
-}
 
-/// Drop a request's snapshot once it can no longer execute.
-pub(crate) fn forget_advertised(request_id: Uuid) {
-    advertised_store()
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .remove(&request_id);
-}
+    /// Carry a request's snapshot to the request that supersedes it.
+    pub(crate) fn copy(&self, from: Uuid, to: Uuid) {
+        let mut entries = self.lock();
+        if let Some(snapshot) = entries.get(&from).cloned() {
+            entries.insert(to, snapshot);
+        }
+    }
 
-/// The snapshot recorded for a request, if this process still holds it.
-///
-/// A pending approval authorizes several calls (the primary `exec_code` and
-/// any deferred ones), so the snapshot is cloned rather than taken.
-fn advertised_for(request_id: Uuid) -> Option<Advertised> {
-    advertised_store()
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .get(&request_id)
-        .cloned()
+    /// Drop a request's snapshot once it can no longer execute.
+    pub(crate) fn forget(&self, request_id: Uuid) {
+        self.lock().remove(&request_id);
+    }
+
+    /// The snapshot recorded for a request, if this process still holds it.
+    ///
+    /// A pending approval authorizes several calls (the primary `exec_code`
+    /// and any deferred ones), so the snapshot is cloned rather than taken.
+    fn get(&self, request_id: Uuid) -> Option<Advertised> {
+        self.lock().get(&request_id).cloned()
+    }
+
+    /// Forget `request_id`'s snapshot when the returned guard is dropped.
+    pub(super) fn forget_on_drop(&self, request_id: Uuid) -> ForgetOnDrop {
+        ForgetOnDrop {
+            store: self.clone(),
+            request_id,
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<Uuid, Advertised>> {
+        self.entries
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
 }
 
 /// Drops a request's snapshot when the approval continuation ends.
 ///
 /// The continuation is the only code that reads the snapshot, so its scope is
 /// the snapshot's lifetime; a `Drop` guard covers every early return.
-pub(super) struct ForgetOnDrop(Uuid);
+pub(super) struct ForgetOnDrop {
+    store: AdvertisedStore,
+    request_id: Uuid,
+}
 
 impl Drop for ForgetOnDrop {
     fn drop(&mut self) {
-        forget_advertised(self.0);
+        self.store.forget(self.request_id);
     }
-}
-
-/// Forget `request_id`'s snapshot when the returned guard is dropped.
-pub(super) fn forget_on_drop(request_id: Uuid) -> ForgetOnDrop {
-    ForgetOnDrop(request_id)
 }
 
 /// Rebuild the authority one approved `exec_code` call runs with.
@@ -105,7 +108,7 @@ pub(super) async fn approved_broker(
     pending: &PendingApproval,
     parameters: &serde_json::Value,
 ) -> Result<BrokerContext, Error> {
-    let advertised = advertised_for(pending.request_id).ok_or_else(|| {
+    let advertised = agent.advertised().get(pending.request_id).ok_or_else(|| {
         Error::from(crate::error::ToolError::InvalidParameters {
             name: "exec_code".to_string(),
             reason: "the approval's advertised tool snapshot is no longer \

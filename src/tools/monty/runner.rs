@@ -109,6 +109,20 @@ impl Supervisor {
         broker: &Arc<BrokerContext>,
         job_ctx: &JobContext,
     ) -> Result<RunOutcome, RunError> {
+        let started = std::time::Instant::now();
+        let run_id = request.run_id.clone();
+        let result = self.run_inner(request, broker, job_ctx).await;
+        super::telemetry::run_finished(&run_id, started.elapsed(), &result);
+        result
+    }
+
+    /// The supervision body, wrapped so every outcome is recorded once.
+    async fn run_inner(
+        &self,
+        request: RunRequest,
+        broker: &Arc<BrokerContext>,
+        job_ctx: &JobContext,
+    ) -> Result<RunOutcome, RunError> {
         let permit = self
             .permits
             .clone()

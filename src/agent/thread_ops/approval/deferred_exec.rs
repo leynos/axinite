@@ -51,7 +51,7 @@ impl Agent {
     ) -> Result<JobContext, Error> {
         let mut job_ctx = exec.job_ctx.clone();
         if tool_name == "exec_code" {
-            job_ctx.broker = Some(Arc::new(
+            job_ctx.set_monty_broker(Arc::new(
                 super::broker::approved_broker(self, &exec.env.user_id, exec.pending, arguments)
                     .await?,
             ));

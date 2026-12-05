@@ -104,7 +104,8 @@ impl ChildGuard {
         };
         let _ = child.start_kill();
         match child.wait().await {
-            Ok(_) => {
+            Ok(status) => {
+                log_exit(status);
                 self.child = None;
                 Ok(())
             }
@@ -119,6 +120,31 @@ impl ChildGuard {
                 )))
             }
         }
+    }
+}
+
+/// Record how the helper process ended.
+///
+/// A zero exit or a signal is the ordinary path: the supervisor kills a
+/// finished helper. Any other exit code is the helper reporting a fatal
+/// condition before it could send a terminal frame.
+fn log_exit(status: std::process::ExitStatus) {
+    let exit_code = status.code().unwrap_or(-1);
+    let success = status.success();
+    if success || status.code().is_none() {
+        tracing::debug!(
+            operation = "monty.reap",
+            exit_code,
+            success,
+            "Monty helper exited"
+        );
+    } else {
+        tracing::warn!(
+            operation = "monty.reap",
+            exit_code,
+            success,
+            "Monty helper exited with an error"
+        );
     }
 }
 
@@ -200,7 +226,16 @@ pub(super) async fn spawn(program: &HelperProgram) -> Result<Child, RunError> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(RunError::Spawn)
+        .map_err(|error| {
+            // The error kind is a bounded category; the executable path is
+            // not recorded here because it can carry deployment layout data.
+            tracing::warn!(
+                operation = "monty.spawn",
+                error_kind = ?error.kind(),
+                "cannot start the Monty helper"
+            );
+            RunError::Spawn(error)
+        })
 }
 
 /// Gives the cancel write this long before the child is killed outright.
@@ -249,10 +284,34 @@ pub(super) async fn finish_child(child: Option<&mut Child>) {
     }
 }
 
-/// Drains helper diagnostics without retaining or logging their contents.
+/// Bytes of helper diagnostics retained for one run's log record.
+const MAX_STDERR_EXCERPT_BYTES: usize = 4 * 1024;
+
+/// Drains helper diagnostics and logs a bounded excerpt.
+///
+/// The helper writes only its own fatal messages here — every guest-visible
+/// string travels over the protocol — and the excerpt is capped so a chatty
+/// helper cannot flood the log or grow memory. The read loop must keep
+/// draining after the cap: leaving the pipe unread would block the helper.
 pub(super) async fn drain_stderr<R: AsyncRead + Unpin>(mut stderr: R) {
+    let mut excerpt = Vec::new();
     let mut buffer = [0_u8; 1024];
-    while matches!(stderr.read(&mut buffer).await, Ok(read) if read > 0) {}
+    while let Ok(read) = stderr.read(&mut buffer).await {
+        if read == 0 {
+            break;
+        }
+        if excerpt.len() < MAX_STDERR_EXCERPT_BYTES {
+            let keep = read.min(MAX_STDERR_EXCERPT_BYTES - excerpt.len());
+            excerpt.extend_from_slice(&buffer[..keep]);
+        }
+    }
+    if !excerpt.is_empty() {
+        tracing::debug!(
+            operation = "monty.stderr",
+            excerpt = %String::from_utf8_lossy(&excerpt),
+            "Monty helper diagnostics"
+        );
+    }
 }
 
 /// Reads one bounded, validated frame from the helper.

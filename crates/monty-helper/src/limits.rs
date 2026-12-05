@@ -120,4 +120,43 @@ mod tests {
         assert!(check_guest_memory(MAX_GUEST_MEMORY_BYTES).is_ok());
         assert!(check_guest_memory(MAX_GUEST_MEMORY_BYTES + 1).is_err());
     }
+
+    /// The installed address-space ceiling is read back in a child process.
+    ///
+    /// Lowering the limit here would starve the harness, so the assertion
+    /// lives in an ignored test that this one runs by name in a copy of the
+    /// test binary.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_address_space_ceiling_is_readable_after_installation() {
+        let status = std::process::Command::new(std::env::current_exe().expect("test binary"))
+            .args([
+                "--exact",
+                "limits::tests::installs_the_address_space_ceiling",
+                "--ignored",
+                "--nocapture",
+            ])
+            .status()
+            .expect("spawn the child test");
+        assert!(status.success(), "the child failed: {status}");
+    }
+
+    /// The child-process half of the ceiling test; selected by exact name.
+    #[cfg(target_os = "linux")]
+    #[ignore = "run by the_address_space_ceiling_is_readable_after_installation"]
+    #[test]
+    fn installs_the_address_space_ceiling() {
+        impose_address_space_limit().expect("install the ceiling");
+        let limit = rustix::process::getrlimit(rustix::process::Resource::As);
+        assert_eq!(limit.current, Some(ADDRESS_SPACE_LIMIT_BYTES));
+        assert_eq!(limit.maximum, Some(ADDRESS_SPACE_LIMIT_BYTES));
+    }
+
+    /// A platform without an address-space ceiling refuses to start a guest.
+    #[cfg(not(target_os = "linux"))]
+    #[test]
+    fn an_unsupported_platform_refuses_to_run() {
+        let error = impose_address_space_limit().expect_err("no ceiling here");
+        assert_eq!(error.kind(), io::ErrorKind::Unsupported);
+    }
 }

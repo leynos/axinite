@@ -166,10 +166,9 @@ pub async fn context_with_policy(
         policy,
     };
     let broker = BrokerContext::new(services, &names).await.expect("broker");
-    JobContext {
-        broker: Some(Arc::new(broker)),
-        ..JobContext::default()
-    }
+    let mut ctx = JobContext::default();
+    ctx.set_monty_broker(Arc::new(broker));
+    ctx
 }
 
 /// Runs one guest program against `helper`.

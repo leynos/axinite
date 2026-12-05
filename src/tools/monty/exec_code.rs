@@ -176,10 +176,9 @@ impl NativeTool for ExecCodeTool {
         // a guest exception would otherwise survive.
         let sensitive = sensitive_fragments(&params);
         let broker = ctx
-            .broker
-            .as_ref()
+            .monty_broker()
             .ok_or_else(|| ToolError::NotAuthorized(BrokerDenial::unavailable().message))?;
-        verify_attenuation(broker, &request.allowed)?;
+        verify_attenuation(&broker, &request.allowed)?;
         let program = self.program.clone().ok_or_else(|| {
             ToolError::ExecutionFailed("the Monty helper is not available".into())
         })?;
@@ -194,7 +193,7 @@ impl NativeTool for ExecCodeTool {
                     state: request.state,
                     limits: request.limits,
                 },
-                broker,
+                &broker,
                 ctx,
             )
             .await

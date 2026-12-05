@@ -226,7 +226,7 @@ impl Agent {
         thread.state = ThreadState::Idle;
         thread.updated_at = Utc::now();
         if let Some(pending) = thread.pending_approval.take() {
-            crate::agent::thread_ops::approval::forget_advertised(pending.request_id);
+            self.advertised().forget(pending.request_id);
         }
         thread.pending_auth = None;
         thread.in_flight_auth = false;

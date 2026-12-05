@@ -62,6 +62,26 @@ impl BrokerContext {
         deadline: Option<tokio::time::Instant>,
     ) -> Result<Value, BrokerDenial> {
         let CallRequest { name, arguments } = request;
+        let call_index = self
+            .calls
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let result = self
+            .mediate_checked(name, arguments, job_ctx, deadline)
+            .await;
+        if let Err(denial) = &result {
+            crate::tools::monty::telemetry::broker_denied(name, denial.code, call_index);
+        }
+        result
+    }
+
+    /// The checks and dispatch behind one mediated callback.
+    async fn mediate_checked(
+        &self,
+        name: &str,
+        arguments: &Value,
+        job_ctx: &JobContext,
+        deadline: Option<tokio::time::Instant>,
+    ) -> Result<Value, BrokerDenial> {
         if name == "exec_code" {
             return Err(BrokerDenial::new(
                 DenialCode::RecursionDenied,

@@ -333,12 +333,9 @@ impl Tool for ReplacedDeferredTool {
     }
 }
 
-/// An approval must run the implementation the caller was advertised.
-#[rstest]
-#[tokio::test]
-async fn an_approved_exec_code_refuses_a_replaced_implementation() {
-    let agent = make_test_agent(Arc::new(MutateDeferredHook)).await;
-    let pending = crate::agent::session::PendingApproval {
+/// A pending `exec_code` request for the test tool.
+fn exec_code_pending() -> crate::agent::session::PendingApproval {
+    crate::agent::session::PendingApproval {
         request_id: uuid::Uuid::new_v4(),
         tool_name: "exec_code".to_string(),
         parameters: serde_json::json!({"allowed_tools": ["deferred_tool"]}),
@@ -350,7 +347,15 @@ async fn an_approved_exec_code_refuses_a_replaced_implementation() {
         user_timezone: None,
         permitted_tools: vec!["deferred_tool".to_string()],
         auto_approved_tools: Vec::new(),
-    };
+    }
+}
+
+/// An approval must run the implementation the caller was advertised.
+#[rstest]
+#[tokio::test]
+async fn an_approved_exec_code_refuses_a_replaced_implementation() {
+    let agent = make_test_agent(Arc::new(MutateDeferredHook)).await;
+    let pending = exec_code_pending();
     let original = agent
         .tools()
         .get("deferred_tool")
@@ -358,7 +363,7 @@ async fn an_approved_exec_code_refuses_a_replaced_implementation() {
         .expect("the test tool is registered");
     let mut advertised = std::collections::HashMap::new();
     advertised.insert("deferred_tool".to_string(), original);
-    super::remember_advertised(pending.request_id, advertised);
+    agent.advertised().remember(pending.request_id, advertised);
     assert!(
         agent.tools().register(Arc::new(ReplacedDeferredTool)).await,
         "replacement registration should succeed"
@@ -371,5 +376,23 @@ async fn an_approved_exec_code_refuses_a_replaced_implementation() {
     assert!(
         error.to_string().contains("replaced"),
         "expected a replacement refusal, got {error}"
+    );
+}
+
+/// A resumed or unknown request has no snapshot, so it is refused rather than
+/// run against the current registry.
+#[rstest]
+#[tokio::test]
+async fn a_missing_advertised_snapshot_is_refused() {
+    let agent = make_test_agent(Arc::new(MutateDeferredHook)).await;
+    let pending = exec_code_pending();
+
+    let error = super::broker::approved_broker(&agent, "user-1", &pending, &pending.parameters)
+        .await
+        .expect_err("an unknown request must be refused");
+
+    assert!(
+        error.to_string().contains("no longer available"),
+        "expected a missing-snapshot refusal, got {error}"
     );
 }

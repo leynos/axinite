@@ -15,6 +15,7 @@ use futures::StreamExt;
 
 use crate::agent::context_monitor::ContextMonitor;
 use crate::agent::session_manager::SessionManager;
+use crate::agent::thread_ops::approval::AdvertisedStore;
 use crate::agent::{Router, Scheduler};
 use crate::channels::{ChannelManager, IncomingMessage, OutgoingResponse};
 use crate::config::{AgentConfig, HeartbeatConfig, RoutineConfig, SkillsConfig};
@@ -93,6 +94,13 @@ pub struct Agent {
     /// Optional slot to expose the routine engine to the gateway for manual triggering.
     pub(super) routine_engine_slot:
         Option<Arc<tokio::sync::RwLock<Option<Arc<crate::agent::routine_engine::RoutineEngine>>>>>,
+    /// The tool implementations advertised when each pending approval was
+    /// requested.
+    ///
+    /// The dispatcher records a snapshot when it pauses for approval, and the
+    /// continuation verifies that the registry still resolves those objects.
+    /// The agent owns the store so every continuation shares one lifetime.
+    pub(super) advertised: AdvertisedStore,
 }
 
 /// Wait for the next incoming message, or `None` on Ctrl+C or when every channel stream ends.
@@ -179,7 +187,13 @@ impl Agent {
             hygiene_config,
             routine_config,
             routine_engine_slot: None,
+            advertised: AdvertisedStore::default(),
         }
+    }
+
+    /// The advertised-approval snapshots this agent's continuations verify.
+    pub(crate) fn advertised(&self) -> &AdvertisedStore {
+        &self.advertised
     }
 
     /// Run the agent main loop.

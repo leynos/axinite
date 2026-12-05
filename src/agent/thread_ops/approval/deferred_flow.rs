@@ -242,7 +242,8 @@ impl Agent {
         // The restaged request inherits the implementations advertised for
         // the request it supersedes, so its continuation verifies the same
         // objects.
-        super::broker::copy_advertised(pending.request_id, new_pending.request_id);
+        self.advertised()
+            .copy(pending.request_id, new_pending.request_id);
 
         let request_id = new_pending.request_id;
         let tool_name = new_pending.tool_name.clone();

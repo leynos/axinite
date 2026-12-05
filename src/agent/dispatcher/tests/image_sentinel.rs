@@ -1,9 +1,10 @@
 //! Image sentinel tests.
 //!
-//! Unit tests exercise JSON extraction logic inline. Delegate-level tests
-//! exercise `ChatDelegate::maybe_emit_image_sentinel` through a real
-//! `ChannelManager` with a `StubChannel`, verifying that SSE status events
-//! are emitted or skipped correctly.
+//! Every test drives the production `ChatDelegate::maybe_emit_image_sentinel`
+//! through a real `ChannelManager` with a `StubChannel`, verifying that SSE
+//! status events are emitted or skipped correctly. An earlier set of inline
+//! tests replicated the JSON extraction instead of calling it, so it could
+//! pass while the production path regressed.
 
 use crate::test_support::ExpectValid;
 use std::sync::Arc;
@@ -15,72 +16,6 @@ use crate::context::JobContext;
 use crate::testing::StubChannel;
 
 use super::*;
-
-// === Unit tests for inline JSON extraction logic ===
-
-#[test]
-fn test_image_sentinel_empty_data_url_should_be_skipped() {
-    // Regression: unwrap_or_default() on missing "data" field produces an empty
-    // string. Broadcasting an empty data_url would send a broken SSE event.
-    let sentinel = serde_json::json!({
-        "type": "image_generated",
-        "path": "/tmp/image.png"
-        // "data" field is missing
-    });
-
-    let data_url = sentinel
-        .get("data")
-        .and_then(|v| v.as_str())
-        .unwrap_or_default()
-        .to_string();
-
-    assert!(
-        data_url.is_empty(),
-        "Missing 'data' field should produce empty string"
-    );
-    // The fix: empty data_url means we skip broadcasting
-}
-
-#[test]
-fn test_image_sentinel_present_data_url_is_valid() {
-    let sentinel = serde_json::json!({
-        "type": "image_generated",
-        "data": "data:image/png;base64,abc123",
-        "path": "/tmp/image.png"
-    });
-
-    let data_url = sentinel
-        .get("data")
-        .and_then(|v| v.as_str())
-        .unwrap_or_default()
-        .to_string();
-
-    assert!(
-        !data_url.is_empty(),
-        "Present 'data' field should produce non-empty string"
-    );
-}
-
-#[test]
-fn test_image_sentinel_http_url_is_invalid() {
-    let sentinel = serde_json::json!({
-        "type": "image_generated",
-        "data": "https://example.test/image.png",
-        "path": "/tmp/image.png"
-    });
-
-    let data_url = sentinel
-        .get("data")
-        .and_then(|v| v.as_str())
-        .filter(|value| value.starts_with("data:image/"));
-
-    assert!(
-        data_url.is_none(),
-        "Non-data URLs should be rejected for image sentinel payloads"
-    );
-}
-
-// === Delegate-level tests ===
 
 /// Build a minimal `Agent` wired to a `ChannelManager` with a registered stub.
 fn build_agent_with_stub_channel(channels: Arc<ChannelManager>) -> Agent {

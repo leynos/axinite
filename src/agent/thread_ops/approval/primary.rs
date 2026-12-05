@@ -248,7 +248,7 @@ impl Agent {
             .await;
         // The advertised snapshot lives until this continuation returns: the
         // primary and every deferred call build their authority from it.
-        let _snapshot = super::broker::forget_on_drop(pending.request_id);
+        let _snapshot = self.advertised().forget_on_drop(pending.request_id);
 
         // e) Build context and execute primary tool
         let job_ctx = match self
@@ -259,7 +259,7 @@ impl Agent {
             Err(error) => {
                 // The pending approval is already taken and the thread is in
                 // `Processing`; without this the turn would stay blocked.
-                super::broker::forget_advertised(pending.request_id);
+                self.advertised().forget(pending.request_id);
                 return self
                     .fail_turn_and_error(
                         &scope,

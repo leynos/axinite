@@ -16,6 +16,7 @@ pub mod broker;
 pub mod capabilities;
 pub mod exec_code;
 pub mod runner;
+mod telemetry;
 
 /// Python keywords that cannot be used as a tool or entrypoint name.
 ///

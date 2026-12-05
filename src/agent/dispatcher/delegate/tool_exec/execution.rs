@@ -123,7 +123,7 @@ pub(super) async fn prepare_job_context(
         crate::tools::monty::broker::advertised_entries(&services.tools, advertised, &names)
             .await
             .map_err(invalid_exec_code_request)?;
-    job_ctx.broker = Some(Arc::new(
+    job_ctx.set_monty_broker(Arc::new(
         BrokerContext::from_entries(services, entries).map_err(invalid_exec_code_request)?,
     ));
     Ok(job_ctx)
@@ -223,19 +223,32 @@ impl ParallelToolTask {
             )
             .await;
 
-        // Captured before execution: a registry change during the run must
-        // not leave the completion without the redaction list.
-        let sensitive = sensitive_params_of(&self.tools, &self.tc.name).await;
-        let result = execute_chat_tool_standalone(
-            &self.tools,
-            &self.safety,
-            &ToolCallSpec {
-                name: &self.tc.name,
-                params: &self.tc.arguments,
-            },
-            &self.job_ctx,
-        )
-        .await;
+        // Resolve once: the redaction list and the executed implementation
+        // must come from the same registration. Captured before execution, so
+        // a registry change during the run cannot leave the completion without
+        // the redaction list.
+        let resolved = self.tools.get(&self.tc.name).await;
+        let sensitive: Vec<String> = resolved.as_ref().map_or_else(Vec::new, |tool| {
+            tool.sensitive_params()
+                .iter()
+                .map(|parameter| (*parameter).to_string())
+                .collect()
+        });
+        let result = match resolved.as_ref() {
+            Some(tool) => {
+                crate::tools::execute::execute_resolved_tool_with_safety(
+                    tool.as_ref(),
+                    &self.safety,
+                    &self.tc.arguments,
+                    &self.job_ctx,
+                )
+                .await
+            }
+            None => Err(crate::error::ToolError::NotFound {
+                name: self.tc.name.clone(),
+            }
+            .into()),
+        };
 
         let sanitized =
             crate::tools::execute::sanitized_status_result(&self.safety, &self.tc.name, &result);
@@ -332,26 +345,5 @@ pub(super) async fn execute_one_tool(
     )
     .await;
     result
-}
-
-/// Specification for a tool call to be executed.
-pub(crate) struct ToolCallSpec<'a> {
-    pub(crate) name: &'a str,
-    pub(crate) params: &'a serde_json::Value,
-}
-
-/// Execute a chat tool without requiring `&Agent`.
-///
-/// This standalone function enables parallel invocation from spawned JoinSet
-/// tasks, which cannot borrow `&self`. Delegates to the shared
-/// `execute_tool_with_safety` pipeline.
-pub(crate) async fn execute_chat_tool_standalone(
-    tools: &ToolRegistry,
-    safety: &SafetyLayer,
-    spec: &ToolCallSpec<'_>,
-    job_ctx: &JobContext,
-) -> Result<String, Error> {
-    crate::tools::execute::execute_tool_with_safety(tools, safety, spec.name, spec.params, job_ctx)
-        .await
 }
 // weave: run 'weave explain src/agent/dispatcher/delegate/tool_exec/execution.rs' for per-hunk detail, 'weave check' to verify your resolution

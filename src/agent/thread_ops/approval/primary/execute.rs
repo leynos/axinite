@@ -28,7 +28,7 @@ impl Agent {
             job_ctx.user_timezone = tz.to_string();
         }
         if pending.tool_name == "exec_code" {
-            job_ctx.broker = Some(Arc::new(
+            job_ctx.set_monty_broker(Arc::new(
                 super::super::broker::approved_broker(
                     self,
                     &env.user_id,
