@@ -181,6 +181,9 @@ impl Drop for ChildGuard {
             tracing::error!("no runtime to reap the helper; retaining its admission slot");
             return;
         };
+        // Register before spawning so shutdown cannot observe an empty count
+        // while this reaper is about to start.
+        crate::tools::child_reaping::reaper_started();
         handle.spawn(async move {
             match child.wait().await {
                 Ok(_) => permit.release(),
@@ -189,6 +192,7 @@ impl Drop for ChildGuard {
                     tracing::error!(%error, "helper exit was never observed; retaining its admission slot");
                 }
             }
+            crate::tools::child_reaping::reaper_finished();
         });
     }
 }

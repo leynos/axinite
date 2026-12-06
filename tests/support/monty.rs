@@ -52,6 +52,19 @@ pub fn skip_without_helper() -> Option<PathBuf> {
     helper
 }
 
+/// The helper path, requiring a present path when the gate exports one.
+///
+/// `make test-monty-e2e` exports `AXINITE_MONTY_HELPER` after building the
+/// helper, so a set-but-missing path must fail the gate rather than silently
+/// skip the test. Without the variable the ordinary suite still skips.
+pub fn require_helper() -> Option<PathBuf> {
+    let helper = helper_path();
+    if helper.is_none() && EnvContext::capture_ambient().get(HELPER_ENV).is_some() {
+        panic!("{HELPER_ENV} was set but does not name a helper executable");
+    }
+    helper
+}
+
 /// A tool stub whose observable contract is a call counter and a fixed result.
 pub struct Stub {
     name: &'static str,

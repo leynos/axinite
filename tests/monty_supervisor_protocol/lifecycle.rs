@@ -171,7 +171,7 @@ fn scheduler_config() -> AgentConfig {
 /// the scheduler reports the shutdown complete.
 #[tokio::test]
 async fn scheduler_shutdown_reaps_a_running_helper() {
-    let Some(helper) = skip_without_helper() else {
+    let Some(helper) = require_helper() else {
         return;
     };
     let helper = std::fs::canonicalize(helper).expect("canonical helper path");
@@ -216,14 +216,15 @@ async fn scheduler_shutdown_reaps_a_running_helper() {
 
     scheduler.stop_all().await;
 
-    wait_for(Duration::from_secs(10), || {
-        helper_children(&helper).is_empty() && children.iter().all(|pid| !process_exists(*pid))
-    })
-    .await
-    .expect("scheduler shutdown did not reap the helper");
-    wait_for(Duration::from_secs(5), || permits.available_permits() == 1)
-        .await
-        .expect("the reaped helper did not return its admission slot");
+    assert!(
+        children.iter().all(|pid| !process_exists(*pid)),
+        "helper PIDs still exist when stop_all returned: {children:?}"
+    );
+    assert_eq!(
+        permits.available_permits(),
+        1,
+        "the admission slot must be returned before stop_all returns"
+    );
 }
 
 /// `Agent::run`'s shutdown reaps a helper started through the scheduler.
@@ -234,7 +235,7 @@ async fn scheduler_shutdown_reaps_a_running_helper() {
 /// from `/proc` — and its admission slot returned — before the agent returns.
 #[tokio::test]
 async fn agent_run_shutdown_reaps_a_running_helper() {
-    let Some(helper) = skip_without_helper() else {
+    let Some(helper) = require_helper() else {
         return;
     };
     let helper = std::fs::canonicalize(helper).expect("canonical helper path");
@@ -314,12 +315,13 @@ async fn agent_run_shutdown_reaps_a_running_helper() {
         .await
         .expect("the agent should shut down cleanly");
 
-    wait_for(Duration::from_secs(10), || {
-        helper_children(&helper).is_empty() && children.iter().all(|pid| !process_exists(*pid))
-    })
-    .await
-    .expect("Agent::run shutdown did not reap the helper");
-    wait_for(Duration::from_secs(5), || permits.available_permits() == 1)
-        .await
-        .expect("the reaped helper did not return its admission slot");
+    assert!(
+        children.iter().all(|pid| !process_exists(*pid)),
+        "helper PIDs still exist when Agent::run returned: {children:?}"
+    );
+    assert_eq!(
+        permits.available_permits(),
+        1,
+        "the admission slot must be returned before Agent::run returns"
+    );
 }

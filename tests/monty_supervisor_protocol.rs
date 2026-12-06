@@ -19,7 +19,7 @@ use axinite::tools::monty::runner::{
     HelperProgram, MAX_CONCURRENT_RUNS, RunError, RunLimits, RunRequest, Supervisor,
 };
 use serde_json::json;
-use support::{context_with, run, skip_without_helper, write_frames, write_script};
+use support::{context_with, require_helper, run, skip_without_helper, write_frames, write_script};
 
 /// A fresh admission pool for one test, so parallel tests cannot contend.
 fn pool() -> Arc<Semaphore> {

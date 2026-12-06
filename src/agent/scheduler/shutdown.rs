@@ -264,10 +264,21 @@ impl Scheduler {
             }
         }
 
-        // Abort all subtasks
-        let mut subtasks = self.subtasks.write().await;
-        for (_, scheduled) in subtasks.drain() {
-            scheduled.handle.abort();
+        // Abort all subtasks and await their cancellation, so every detached
+        // reaper has been registered, then wait for those reapers to finish.
+        let handles: Vec<_> = self
+            .subtasks
+            .write()
+            .await
+            .drain()
+            .map(|(_, scheduled)| scheduled.handle)
+            .collect();
+        for handle in &handles {
+            handle.abort();
         }
+        for handle in handles {
+            let _ = handle.await;
+        }
+        crate::tools::child_reaping::wait_for_reaped_children().await;
     }
 }

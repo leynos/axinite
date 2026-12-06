@@ -9,6 +9,7 @@
 
 pub mod builder;
 pub mod builtin;
+pub(crate) mod child_reaping;
 pub mod execute;
 pub mod mcp;
 pub mod monty;
