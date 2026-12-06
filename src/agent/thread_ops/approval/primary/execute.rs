@@ -2,6 +2,14 @@
 
 use super::*;
 
+/// The primary call's completion, as the status sink needs it.
+struct PrimaryReport<'a> {
+    env: &'a MsgEnv,
+    pending: &'a PendingApproval,
+    tool_result: &'a Result<String, Error>,
+    tool: Option<&'a dyn crate::tools::Tool>,
+}
+
 impl Agent {
     /// Build JobContext for approval execution.
     ///
@@ -79,12 +87,33 @@ impl Agent {
             )),
         };
         let tool_ref = tool;
-        // Status is a display sink: the tool's own message can quote the data
-        // it was given.
+        self.report_primary_completion(PrimaryReport {
+            env,
+            pending,
+            tool_result: &tool_result,
+            tool: tool_ref.as_deref(),
+        })
+        .await;
+        self.send_primary_preview(env, pending, &tool_result).await;
+
+        (tool_result, tool_ref)
+    }
+
+    /// Report the primary call's completion on the status sink.
+    ///
+    /// The sink is a display surface: the tool's own message can quote the
+    /// data it was given, so the result is sanitized for it.
+    async fn report_primary_completion(&self, report: PrimaryReport<'_>) {
+        let PrimaryReport {
+            env,
+            pending,
+            tool_result,
+            tool,
+        } = report;
         let sanitized = crate::tools::execute::sanitized_status_result(
             self.safety(),
             &pending.tool_name,
-            &tool_result,
+            tool_result,
         );
         let _ = self
             .channels
@@ -94,43 +123,46 @@ impl Agent {
                     pending.tool_name.clone(),
                     &sanitized,
                     &pending.display_parameters,
-                    tool_ref.as_deref(),
+                    tool,
                 ),
                 &env.metadata,
             )
             .await;
+    }
 
-        // Process tool result through safety pipeline for preview
-        let processed_preview = if let Ok(ref _output) = tool_result {
-            let (processed, _) = crate::tools::execute::process_tool_result(
-                self.safety(),
-                &pending.tool_name,
-                &pending.tool_call_id,
-                &tool_result,
-            );
-            processed
-        } else {
-            String::new()
-        };
-
-        if !processed_preview.is_empty() {
-            let preview = crate::agent::dispatcher::truncate_for_preview(
-                &processed_preview,
-                crate::agent::dispatcher::PREVIEW_MAX_CHARS,
-            );
-            let _ = self
-                .channels
-                .send_status(
-                    &env.channel,
-                    StatusUpdate::ToolResult {
-                        name: pending.tool_name.clone(),
-                        preview,
-                    },
-                    &env.metadata,
-                )
-                .await;
+    /// Send the processed result preview when there is one.
+    async fn send_primary_preview(
+        &self,
+        env: &MsgEnv,
+        pending: &PendingApproval,
+        tool_result: &Result<String, Error>,
+    ) {
+        if tool_result.is_err() {
+            return;
         }
-
-        (tool_result, tool_ref)
+        let (processed, _) = crate::tools::execute::process_tool_result(
+            self.safety(),
+            &pending.tool_name,
+            &pending.tool_call_id,
+            tool_result,
+        );
+        if processed.is_empty() {
+            return;
+        }
+        let preview = crate::agent::dispatcher::truncate_for_preview(
+            &processed,
+            crate::agent::dispatcher::PREVIEW_MAX_CHARS,
+        );
+        let _ = self
+            .channels
+            .send_status(
+                &env.channel,
+                StatusUpdate::ToolResult {
+                    name: pending.tool_name.clone(),
+                    preview,
+                },
+                &env.metadata,
+            )
+            .await;
     }
 }
