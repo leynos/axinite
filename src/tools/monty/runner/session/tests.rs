@@ -101,14 +101,24 @@ async fn write<W: tokio::io::AsyncWrite + Unpin, T: serde::Serialize>(writer: &m
     writer.write_all(&frame).await.expect("write frame");
 }
 
-/// Drive one session over buffered duplex pipes, returning its resumes.
-async fn drive(
-    frames: &[HelperToParent],
+/// Everything one driven session is built from.
+struct SessionInputs<'a> {
+    frames: &'a [HelperToParent],
     deadline: tokio::time::Instant,
-    broker: &Arc<BrokerContext>,
-    request: &RunRequest,
-    job_ctx: &JobContext,
-) -> (Result<RunOutcome, RunError>, Vec<u8>) {
+    broker: &'a Arc<BrokerContext>,
+    request: &'a RunRequest,
+    job_ctx: &'a JobContext,
+}
+
+/// Drive one session over buffered duplex pipes, returning its resumes.
+async fn drive(inputs: SessionInputs<'_>) -> (Result<RunOutcome, RunError>, Vec<u8>) {
+    let SessionInputs {
+        frames,
+        deadline,
+        broker,
+        request,
+        job_ctx,
+    } = inputs;
     let (mut frame_writer, mut frame_reader) = duplex(1 << 20);
     let (mut control_writer, mut control_reader) = duplex(1 << 20);
     for frame in frames {
@@ -169,13 +179,13 @@ async fn guest_output_is_capped_at_the_capture_limit() {
     }));
     let broker = broker(&Arc::new(AtomicUsize::new(0))).await;
     let request = request();
-    let (result, _) = drive(
-        &frames,
-        tokio::time::Instant::now() + Duration::from_secs(30),
-        &broker,
-        &request,
-        &JobContext::default(),
-    )
+    let (result, _) = drive(SessionInputs {
+        frames: &frames,
+        deadline: tokio::time::Instant::now() + Duration::from_secs(30),
+        broker: &broker,
+        request: &request,
+        job_ctx: &JobContext::default(),
+    })
     .await;
 
     let outcome = result.expect("the run completes");
@@ -193,13 +203,13 @@ async fn a_terminal_at_or_after_the_deadline_is_a_timeout() {
     })];
     let broker = broker(&Arc::new(AtomicUsize::new(0))).await;
     let request = request();
-    let (result, resumes) = drive(
-        &frames,
-        tokio::time::Instant::now() - Duration::from_millis(1),
-        &broker,
-        &request,
-        &JobContext::default(),
-    )
+    let (result, resumes) = drive(SessionInputs {
+        frames: &frames,
+        deadline: tokio::time::Instant::now() - Duration::from_millis(1),
+        broker: &broker,
+        request: &request,
+        job_ctx: &JobContext::default(),
+    })
     .await;
 
     assert!(matches!(result, Err(RunError::Timeout)), "{result:?}");
@@ -212,13 +222,13 @@ async fn a_callback_at_or_after_the_deadline_is_a_timeout() {
     let calls = Arc::new(AtomicUsize::new(0));
     let broker = broker(&calls).await;
     let request = request();
-    let (result, resumes) = drive(
-        &frames,
-        tokio::time::Instant::now() - Duration::from_millis(1),
-        &broker,
-        &request,
-        &JobContext::default(),
-    )
+    let (result, resumes) = drive(SessionInputs {
+        frames: &frames,
+        deadline: tokio::time::Instant::now() - Duration::from_millis(1),
+        broker: &broker,
+        request: &request,
+        job_ctx: &JobContext::default(),
+    })
     .await;
 
     assert!(matches!(result, Err(RunError::Timeout)), "{result:?}");
@@ -236,13 +246,13 @@ async fn a_callback_result_beyond_the_budget_is_a_post_dispatch_failure() {
     let calls = Arc::new(AtomicUsize::new(0));
     let broker = broker(&calls).await;
     let request = request();
-    let (result, resumes) = drive(
-        &frames,
-        tokio::time::Instant::now() + Duration::from_secs(30),
-        &broker,
-        &request,
-        &JobContext::default(),
-    )
+    let (result, resumes) = drive(SessionInputs {
+        frames: &frames,
+        deadline: tokio::time::Instant::now() + Duration::from_secs(30),
+        broker: &broker,
+        request: &request,
+        job_ctx: &JobContext::default(),
+    })
     .await;
 
     assert!(
