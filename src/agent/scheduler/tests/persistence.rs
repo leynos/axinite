@@ -175,6 +175,7 @@ async fn test_stop_does_not_overwrite_completed_jobs() -> Result<()> {
 #[cfg(feature = "libsql")]
 #[tokio::test]
 async fn test_stop_all_timeout_transitions_context_and_db_to_cancelled() -> Result<()> {
+    let _gate = REAPING_GATE.lock().await;
     let (sched, store, _dir) = make_test_scheduler_with_store(1000).await?;
     let job_id = sched
         .context_manager
@@ -339,4 +340,39 @@ async fn test_stop_returns_not_found_for_unknown_job() {
         .await
         .expect_err("unknown job should not stop successfully");
     assert!(matches!(error, JobError::NotFound { id } if id == job_id));
+}
+
+/// Serializes tests that read the process-wide reaping barrier.
+///
+/// Those tests run in one process under cargo-test threads; an unobserved
+/// exit from one test must not be seen by another test's shutdown.
+static REAPING_GATE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Shutdown refuses to report an observed reap when a helper exit was missed.
+#[tokio::test]
+async fn stop_all_reports_an_unobserved_helper_exit() {
+    let _gate = REAPING_GATE.lock().await;
+    let scheduler = make_test_scheduler(0);
+    let registration = crate::tools::child_reaping::ReaperRegistration::started();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        registration.finish(false);
+    });
+
+    assert_eq!(
+        scheduler.stop_all().await,
+        crate::agent::ShutdownOutcome::Unobserved
+    );
+}
+
+/// Shutdown reports an observed reap when no helper exit was missed.
+#[tokio::test]
+async fn stop_all_reports_an_observed_shutdown() {
+    let _gate = REAPING_GATE.lock().await;
+    let scheduler = make_test_scheduler(0);
+
+    assert_eq!(
+        scheduler.stop_all().await,
+        crate::agent::ShutdownOutcome::Observed
+    );
 }

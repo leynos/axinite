@@ -3,7 +3,7 @@
 use super::*;
 use axinite::agent::cost_guard::{CostGuard, CostGuardConfig};
 use axinite::agent::task::{NativeTaskHandler, Task, TaskContext, TaskOutput};
-use axinite::agent::{Agent, AgentDeps, Scheduler};
+use axinite::agent::{Agent, AgentDeps, Scheduler, ShutdownOutcome};
 use axinite::channels::{ChannelManager, IncomingMessage};
 use axinite::config::{AgentConfig, SafetyConfig, SkillsConfig};
 use axinite::context::{ContextManager, JobContext};
@@ -173,7 +173,11 @@ async fn scheduler_shutdown_reaps_a_running_helper() {
     .await
     .expect("the helper never started");
 
-    scheduler.stop_all().await;
+    assert_eq!(
+        scheduler.stop_all().await,
+        ShutdownOutcome::Observed,
+        "shutdown must observe the helper's exit"
+    );
 
     assert!(
         children.iter().all(|pid| !process_exists(*pid)),

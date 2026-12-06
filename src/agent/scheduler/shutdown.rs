@@ -11,6 +11,7 @@ use uuid::Uuid;
 use super::{Scheduler, WorkerMessage};
 use crate::context::JobState;
 use crate::error::JobError;
+use crate::tools::child_reaping::ReapOutcome;
 
 const STOP_GRACE_PERIOD: Duration = Duration::from_millis(500);
 
@@ -232,10 +233,17 @@ impl Scheduler {
         }
     }
 
-    /// Stop all jobs.
-    pub async fn stop_all(&self) {
+    /// Stop all jobs and sub-tasks.
+    ///
+    /// The outcome reports whether every helper that was exiting during
+    /// shutdown had its exit observed; a caller must not report a completed
+    /// shutdown on [`ReapOutcome::Unobserved`].
+    pub async fn stop_all(&self) -> crate::agent::ShutdownOutcome {
         self.stop_all_jobs().await;
-        self.stop_all_subtasks().await;
+        match self.stop_all_subtasks().await {
+            ReapOutcome::Observed => crate::agent::ShutdownOutcome::Observed,
+            ReapOutcome::Unobserved => crate::agent::ShutdownOutcome::Unobserved,
+        }
     }
 
     /// Stop every job, persisting each cancellation.
@@ -278,7 +286,7 @@ impl Scheduler {
     /// is the process-wide reaping barrier awaited: a helper that outlives
     /// shutdown would otherwise be reported as reaped on evidence nobody
     /// obtained.
-    async fn stop_all_subtasks(&self) {
+    async fn stop_all_subtasks(&self) -> ReapOutcome {
         let handles: Vec<_> = self
             .subtasks
             .write()
@@ -292,6 +300,6 @@ impl Scheduler {
         for handle in handles {
             let _ = handle.await;
         }
-        crate::tools::child_reaping::wait_for_reaped_children().await;
+        crate::tools::child_reaping::wait_for_reaped_children().await
     }
 }

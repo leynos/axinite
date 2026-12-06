@@ -186,14 +186,18 @@ impl Drop for ChildGuard {
         // this task ends, whether the wait completed or the task was dropped.
         let registration = crate::tools::child_reaping::ReaperRegistration::started();
         handle.spawn(async move {
-            let _registration = registration;
-            match child.wait().await {
-                Ok(_) => permit.release(),
-                Err(error) if exit_was_observed(&error) => permit.release(),
+            let observed = match child.wait().await {
+                Ok(_) => true,
+                Err(error) if exit_was_observed(&error) => true,
                 Err(error) => {
                     tracing::error!(%error, "helper exit was never observed; retaining its admission slot");
+                    false
                 }
+            };
+            if observed {
+                permit.release();
             }
+            registration.finish(observed);
         });
     }
 }

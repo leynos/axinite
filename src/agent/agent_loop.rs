@@ -29,6 +29,7 @@ use crate::safety::SafetyLayer;
 use crate::skills::SkillRegistry;
 use crate::tools::ToolRegistry;
 use crate::workspace::Workspace;
+use uuid::Uuid;
 
 mod background_tasks;
 mod notifications;
@@ -245,12 +246,23 @@ impl Agent {
     }
 
     /// Clear the routine engine slot, stop all scheduled jobs and shut the channels down.
+    ///
+    /// A helper whose exit was not observed leaves the run reporting failure:
+    /// its effect may already have happened, and a clean shutdown would
+    /// wrongly suggest that everything is accounted for.
     async fn shutdown_channels(&self) -> Result<(), Error> {
         if let Some(ref slot) = self.routine_engine_slot {
             *slot.write().await = None;
         }
-        self.scheduler.stop_all().await;
+        let shutdown = self.scheduler.stop_all().await;
         self.channels.shutdown_all().await?;
+        if shutdown == crate::agent::ShutdownOutcome::Unobserved {
+            return Err(crate::error::JobError::ContextError {
+                id: Uuid::nil(),
+                reason: "a Monty helper exit was never observed during shutdown".to_string(),
+            }
+            .into());
+        }
         Ok(())
     }
 

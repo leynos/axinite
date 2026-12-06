@@ -29,6 +29,19 @@ pub use dispatch::JobRequest;
 mod shutdown;
 mod subtasks;
 
+/// Whether every helper that was exiting during shutdown was observed to exit.
+///
+/// `Unobserved` means a child's wait failed, or its reaper task was dropped
+/// before the wait completed. Shutdown must not report success in that case:
+/// the helper's effect may already have happened.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShutdownOutcome {
+    /// Every helper that was exiting during shutdown was observed to exit.
+    Observed,
+    /// At least one helper exit was never observed.
+    Unobserved,
+}
+
 /// Message to send to a worker.
 #[derive(Debug)]
 pub enum WorkerMessage {
