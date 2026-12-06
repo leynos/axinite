@@ -279,18 +279,15 @@ pub(in crate::agent::dispatcher::delegate) async fn maybe_emit_image_sentinel(
     if let Ok(sentinel) = serde_json::from_str::<serde_json::Value>(output)
         && sentinel.get("type").and_then(|v| v.as_str()) == Some("image_generated")
     {
-        let data_url = sentinel
-            .get("data")
-            .and_then(|v| v.as_str())
-            .unwrap_or_default()
-            .to_string();
+        let raw_data_url = sentinel.get("data").and_then(|v| v.as_str());
+        let data_url = raw_data_url
+            .filter(|value| value.starts_with("data:image/"))
+            .map(String::from);
         let path = sentinel
             .get("path")
             .and_then(|v| v.as_str())
             .map(String::from);
-        if data_url.is_empty() {
-            tracing::warn!("Image generation sentinel has empty data URL, skipping broadcast");
-        } else {
+        if let Some(data_url) = data_url {
             let _ = delegate
                 .agent
                 .channels
@@ -300,6 +297,11 @@ pub(in crate::agent::dispatcher::delegate) async fn maybe_emit_image_sentinel(
                     &delegate.message.metadata,
                 )
                 .await;
+        } else {
+            tracing::warn!(
+                has_data = raw_data_url.is_some(),
+                "Image generation sentinel has invalid or empty data URL, skipping broadcast"
+            );
         }
         return true;
     }
