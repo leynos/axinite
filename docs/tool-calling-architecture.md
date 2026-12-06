@@ -71,10 +71,9 @@ sequenceDiagram
         ToolExec->>ToolExec: run_tool_batch_parallel
         par each runnable tc
             ToolExec->>Channels: send_status(ToolStarted)
-            ToolExec->>Tools: execute_chat_tool_standalone(ToolCallSpec)
-            Tools->>Safety: execute_tool_with_safety
-            Safety-->>Tools: Result<String,Error>
-            Tools-->>ToolExec: result
+            ToolExec->>Tools: ToolRegistry::get(name)
+            ToolExec->>Safety: execute_resolved_tool_with_safety(&dyn Tool)
+            Safety-->>ToolExec: Result<String,Error>
             ToolExec->>Channels: send_status(ToolCompleted)
         end
         ToolExec->>ToolExec: fill missing exec_results with ToolError

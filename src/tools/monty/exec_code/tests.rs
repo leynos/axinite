@@ -102,10 +102,8 @@ fn a_long_sensitive_value_is_replaced_in_the_error() {
     let sensitive = sensitive_fragments(&json!({
         "params": {"token": "SENTINEL-TOKEN-7f3c9a1e"}
     }));
-    let error = scrub_error(
-        ToolError::ExecutionFailed(
-            "the guest script failed: ValueError: SENTINEL-TOKEN-7f3c9a1e".to_string(),
-        ),
+    let error = scrub_run_error(
+        RunError::ScriptError("ValueError: SENTINEL-TOKEN-7f3c9a1e".to_string()),
         &sensitive,
     );
 
@@ -120,8 +118,8 @@ fn a_long_sensitive_value_is_replaced_in_the_error() {
 #[test]
 fn a_short_sensitive_value_withholds_the_error_text() {
     let sensitive = sensitive_fragments(&json!({"params": {"token": "xQ7"}}));
-    let error = scrub_error(
-        ToolError::ExecutionFailed("the guest script failed: ValueError: xQ7".to_string()),
+    let error = scrub_run_error(
+        RunError::ScriptError("ValueError: xQ7".to_string()),
         &sensitive,
     );
 
@@ -131,6 +129,25 @@ fn a_short_sensitive_value_withholds_the_error_text() {
     assert!(!message.contains("xQ7"), "{message}");
     assert!(!message.contains("ValueError"), "{message}");
     assert!(message.contains("withheld"), "{message}");
+}
+
+#[test]
+fn a_post_dispatch_failure_keeps_its_warning_when_withholding() {
+    let sensitive = sensitive_fragments(&json!({"params": {"count": 42}}));
+    let error = scrub_run_error(
+        RunError::PostDispatchFailure("the result exceeded the frame limit".to_string()),
+        &sensitive,
+    );
+
+    let ToolError::ExecutionFailed(message) = error else {
+        panic!("the error class must not change: {error:?}");
+    };
+    assert!(
+        message.contains("tool callback ran"),
+        "the post-dispatch warning must survive withholding: {message}"
+    );
+    assert!(message.contains("withheld"), "{message}");
+    assert!(!message.contains("exceeded the frame limit"), "{message}");
 }
 
 #[test]

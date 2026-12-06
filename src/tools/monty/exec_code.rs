@@ -15,7 +15,7 @@ use crate::tools::monty::broker::{BrokerContext, BrokerDenial};
 use crate::tools::monty::is_python_identifier;
 mod scrub;
 
-use scrub::{scrub_error, sensitive_fragments};
+use scrub::{scrub_run_error, sensitive_fragments};
 
 use crate::tools::monty::runner::{HelperProgram, RunError, RunLimits, RunRequest, Supervisor};
 use crate::tools::{ApprovalRequirement, HostedToolEligibility, NativeTool, ToolError, ToolOutput};
@@ -182,7 +182,8 @@ impl NativeTool for ExecCodeTool {
         let program = self.program.clone().ok_or_else(|| {
             ToolError::ExecutionFailed("the Monty helper is not available".into())
         })?;
-        let supervisor = Supervisor::with_program(program);
+        let supervisor = Supervisor::with_pool(program, Supervisor::global_permits())
+            .with_observer(crate::tools::monty::telemetry::observer());
         let outcome = supervisor
             .run(
                 RunRequest {
@@ -197,7 +198,7 @@ impl NativeTool for ExecCodeTool {
                 ctx,
             )
             .await
-            .map_err(|error| scrub_error(run_error(error), &sensitive))?;
+            .map_err(|error| scrub_run_error(error, &sensitive))?;
         Ok(ToolOutput::success(
             json!({"result": outcome.result, "state": outcome.state}),
             start.elapsed(),
@@ -239,20 +240,7 @@ fn verify_attenuation(broker: &BrokerContext, requested: &[String]) -> Result<()
 }
 
 fn parse_allowed(value: Option<&Value>) -> Result<Vec<String>, ToolError> {
-    let array = value
-        .and_then(Value::as_array)
-        .ok_or_else(|| invalid("allowed_tools must be an array of tool names"))?;
-    let mut names = Vec::with_capacity(array.len());
-    for entry in array {
-        let name = entry
-            .as_str()
-            .ok_or_else(|| invalid("allowed_tools must contain only strings"))?;
-        if names.iter().any(|existing| existing == name) {
-            return Err(invalid("allowed_tools contains a duplicate name"));
-        }
-        names.push(name.to_string());
-    }
-    Ok(names)
+    crate::tools::monty::allowed_tools(value).map_err(invalid)
 }
 
 /// Parse an optional object field, treating absent and explicit `null` alike.

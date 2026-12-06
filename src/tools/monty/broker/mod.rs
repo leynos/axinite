@@ -157,6 +157,11 @@ impl JobContext {
     pub fn set_monty_broker(&mut self, broker: Arc<BrokerContext>) {
         self.authority = crate::context::ToolAuthority::new(broker);
     }
+
+    /// Drop any authority inherited from a previous invocation.
+    pub fn clear_monty_broker(&mut self) {
+        self.authority = crate::context::ToolAuthority::default();
+    }
 }
 
 impl std::fmt::Debug for BrokerContext {
@@ -303,3 +308,7 @@ fn approval_denial(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+#[path = "telemetry_tests.rs"]
+mod telemetry_tests;

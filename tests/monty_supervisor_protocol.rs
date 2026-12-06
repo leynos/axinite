@@ -61,7 +61,7 @@ async fn a_callback_for_another_run_is_refused() {
 
     let ctx = context_with(vec![], &[]).await;
     let broker = ctx.monty_broker().expect("broker");
-    let error = Supervisor::with_program(HelperProgram::at(&script))
+    let error = Supervisor::with_pool(HelperProgram::at(&script), Supervisor::global_permits())
         .run(request("fixed-run"), &broker, &ctx)
         .await
         .expect_err("foreign callback");
@@ -101,7 +101,7 @@ async fn a_replayed_callback_id_is_refused() {
     );
     let ctx = context_with(vec![tool], &["echo"]).await;
     let broker = ctx.monty_broker().expect("broker");
-    let error = Supervisor::with_program(HelperProgram::at(&script))
+    let error = Supervisor::with_pool(HelperProgram::at(&script), Supervisor::global_permits())
         .run(request("fixed-run"), &broker, &ctx)
         .await
         .expect_err("replayed callback id");
@@ -131,7 +131,7 @@ async fn a_terminal_for_another_run_is_refused() {
 
     let ctx = context_with(vec![], &[]).await;
     let broker = ctx.monty_broker().expect("broker");
-    let error = Supervisor::with_program(HelperProgram::at(&script))
+    let error = Supervisor::with_pool(HelperProgram::at(&script), Supervisor::global_permits())
         .run(request("fixed-run"), &broker, &ctx)
         .await
         .expect_err("foreign terminal");
@@ -216,7 +216,7 @@ async fn a_crashed_helper_is_followed_by_a_successful_run() {
     let ctx = context_with(vec![], &[]).await;
     let broker = ctx.monty_broker().expect("broker");
 
-    let crashed = Supervisor::with_program(HelperProgram::at(&crashing))
+    let crashed = Supervisor::with_pool(HelperProgram::at(&crashing), Supervisor::global_permits())
         .run(request("crashed-run"), &broker, &ctx)
         .await;
     assert!(
@@ -254,7 +254,7 @@ async fn a_completion_with_non_object_state_is_refused() {
     let ctx = context_with(vec![], &[]).await;
     let broker = ctx.monty_broker().expect("broker");
 
-    let error = Supervisor::with_program(HelperProgram::at(&script))
+    let error = Supervisor::with_pool(HelperProgram::at(&script), Supervisor::global_permits())
         .run(request("fixed-run"), &broker, &ctx)
         .await
         .expect_err("non-object state");
@@ -275,10 +275,13 @@ async fn an_oversized_request_is_refused_before_spawning() {
 
     // Nothing exists at this path, so reaching the spawn step would report
     // `Spawn`; the encoded-frame refusal must come first.
-    let error = Supervisor::with_program(HelperProgram::at("/nonexistent/axinite-monty-helper"))
-        .run(oversized, &broker, &ctx)
-        .await
-        .expect_err("oversized request");
+    let error = Supervisor::with_pool(
+        HelperProgram::at("/nonexistent/axinite-monty-helper"),
+        Supervisor::global_permits(),
+    )
+    .run(oversized, &broker, &ctx)
+    .await
+    .expect_err("oversized request");
 
     assert!(matches!(error, RunError::RequestTooLarge), "{error:?}");
 }
@@ -291,10 +294,13 @@ async fn an_unrepresentable_deadline_is_refused_before_spawning() {
     let mut unrepresentable = request("huge-deadline");
     unrepresentable.limits.deadline = std::time::Duration::MAX;
 
-    let error = Supervisor::with_program(HelperProgram::at("/nonexistent/axinite-monty-helper"))
-        .run(unrepresentable, &broker, &ctx)
-        .await
-        .expect_err("unrepresentable deadline");
+    let error = Supervisor::with_pool(
+        HelperProgram::at("/nonexistent/axinite-monty-helper"),
+        Supervisor::global_permits(),
+    )
+    .run(unrepresentable, &broker, &ctx)
+    .await
+    .expect_err("unrepresentable deadline");
 
     assert!(matches!(error, RunError::InvalidLimit), "{error:?}");
 }

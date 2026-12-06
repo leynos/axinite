@@ -29,3 +29,39 @@ fn floor_char_boundary(text: &str, mut index: usize) -> usize {
     }
     index
 }
+
+#[cfg(test)]
+mod tests {
+    //! Both helpers stop at the byte limit on a character boundary.
+
+    use super::*;
+
+    #[test]
+    fn truncate_keeps_a_short_message_unchanged() {
+        assert_eq!(truncate("short".to_string()), "short");
+    }
+
+    #[test]
+    fn truncate_cuts_a_long_message_on_a_character_boundary() {
+        let long = format!("{}x", "é".repeat(8 * 1024 / 2));
+        assert!(long.len() > 8 * 1024);
+        let truncated = truncate(long);
+        assert_eq!(truncated.len(), 8 * 1024);
+        assert!(truncated.chars().all(|character| character == 'é'));
+    }
+
+    #[test]
+    fn append_bounded_stops_at_the_limit_on_a_boundary() {
+        let mut output = "ab".to_string();
+        append_bounded(&mut output, "ééé", 4);
+        assert_eq!(output, "abé");
+        assert_eq!(output.len(), 4);
+    }
+
+    #[test]
+    fn append_bounded_is_a_no_op_at_the_limit() {
+        let mut output = "abcd".to_string();
+        append_bounded(&mut output, "e", 4);
+        assert_eq!(output, "abcd");
+    }
+}

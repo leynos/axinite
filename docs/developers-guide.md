@@ -3721,25 +3721,51 @@ Ownership boundary:
 The following structs were introduced to keep function arity within the
 project's four-argument limit:
 
-| Struct                   | Fields                                | Used by                        |
-| ------------------------ | ------------------------------------- | ------------------------------ |
-| `UserTurnRequest`        | `session`, `thread_id`, `content`     | `process_user_input`           |
-| `TurnPersistContext<'a>` | `thread_id`, `user_id`, `turn_number` | `persist_tool_calls`           |
-| `ToolCallSpec<'a>`       | `name`, `params`                      | `execute_chat_tool_standalone` |
-| `ApprovalCandidate`      | `idx`, `tool_call`, `tool`            | `build_pending_approval`       |
+| Struct                   | Fields                                | Used by                  |
+| ------------------------ | ------------------------------------- | ------------------------ |
+| `UserTurnRequest`        | `session`, `thread_id`, `content`     | `process_user_input`     |
+| `TurnPersistContext<'a>` | `thread_id`, `user_id`, `turn_number` | `persist_tool_calls`     |
+| `ApprovalCandidate`      | `idx`, `tool_call`, `tool`            | `build_pending_approval` |
 
 #### Dispatcher delegate (`src/agent/dispatcher/delegate/`)
 
-| File                      | Responsibility                                                                                                                          |
-| ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `mod.rs`                  | `ChatDelegate<'a>` struct plus thin `NativeLoopDelegate` wiring for the stage helpers                                                   |
-| `llm_hooks.rs`            | Signal checking, pre-LLM call preparation, LLM invocation with context-length retry, text-response sanitization, and message compaction |
-| `loops.rs`                | Shared agentic-loop orchestration glue that hands each stage off to the focused helpers                                                 |
-| `tool_exec/mod.rs`        | Tool preflight classification, parallel or sequential execution, post-flight result folding, approval detection, and auth handling      |
-| `tool_exec/preflight.rs`  | Hook dispatch, approval gating, and runnable-batch construction                                                                         |
-| `tool_exec/execution.rs`  | Inline and parallel tool execution plus standalone tool-call execution helpers                                                          |
-| `tool_exec/postflight.rs` | Result folding, auth-barrier handling, preview generation, and image-sentinel emission                                                  |
-| `tool_exec/recording.rs`  | Redacted tool-call recording and indexed thread-history updates                                                                         |
+| File                              | Responsibility                                                                                                                               |
+| --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `mod.rs`                          | `ChatDelegate<'a>` struct plus thin `NativeLoopDelegate` wiring for the stage helpers                                                        |
+| `loops.rs`                        | Signal checking, pre-LLM preparation, LLM invocation with context-length retry, text-response sanitization, and per-iteration tool refreshes |
+| `preflight.rs`                    | Legacy approval helper retained for the dispatcher approval tests                                                                            |
+| `tool_exec/mod.rs`                | Tool preflight classification, batch execution, approval detection, and auth handling                                                        |
+| `tool_exec/preflight.rs`          | Hook dispatch, approval gating, and runnable-batch construction                                                                              |
+| `tool_exec/execution.rs`          | Batch dispatch, inline execution, and the shared resolved-tool pipeline                                                                      |
+| `tool_exec/execution/parallel.rs` | Sensitive-parameter capture for spawned parallel tasks                                                                                       |
+| `tool_exec/execution/status.rs`   | Tool-start and tool-completion status sinks                                                                                                  |
+| `tool_exec/postflight.rs`         | Result folding, auth-barrier handling, preview generation, and image-sentinel emission                                                       |
+| `tool_exec/recording.rs`          | Redacted tool-call recording and indexed thread-history updates                                                                              |
+
+#### Advertised-tool snapshot and authority
+
+The dispatcher and the approval continuation must run the implementations the
+model was actually offered, not whatever the registry holds later.
+
+- `ChatDelegate` snapshots the tools for the turn in `advertised_tools`. The
+  snapshot is built from one `tool_definitions_with_impls` read, so each name
+  is paired with the `Arc` that produced it.
+- Preflight rejects a tool call whose name is outside that snapshot, and
+  `exec_code` refuses a requested name the snapshot does not contain.
+- An approval pause is serializable, so it carries names, not objects. The
+  agent-owned `AdvertisedStore` keeps the implementation snapshot for each
+  pending request; `approved_broker` rebuilds the authority from that snapshot
+  and refuses a request whose snapshot is missing, which is the
+  resume-after-restart case.
+- `JobContext` carries the resulting capability as an opaque `ToolAuthority`.
+  The core model stays free of the Monty domain, and `exec_code` narrows the
+  capability with `monty_broker()`, failing closed on an absent or foreign
+  authority.
+- `execute_resolved_tool_with_safety` runs an already-resolved implementation
+  through the shared validate, timeout, execute and serialize pipeline.
+  `sanitized_status_result` sanitizes an error result for a status sink; a
+  successful result is left unchanged because it has already passed the tool's
+  own output scan.
 
 #### Thread operations (`src/agent/thread_ops/`)
 
@@ -5210,9 +5236,11 @@ Every supervised run logs one structured line with `operation = "monty.run"`,
 the run id, a bounded `outcome` category and `elapsed_ms`. Runtime crashes and
 post-dispatch delivery failures log at `error`, other failures at `warn`, and
 expected guest outcomes at `info`. Spawn failures carry the I/O error kind,
-helper exits carry the exit code, and a bounded stderr excerpt is logged at
-`debug`. Broker denials log the tool name, denial code and callback index at
-`info`; arguments are never logged.
+helper exits carry the exit code. Helper stderr is drained but never logged:
+its contents are untrusted, so only the byte count is recorded at `debug`.
+Broker denials log the tool name, denial code and callback index at `info`;
+arguments are never logged, and a guest-supplied name that is not selected is
+replaced by `<unselected>`.
 
 With the `metrics` feature enabled, the same events record `axinite.monty.runs`
 (labelled by outcome), `axinite.monty.run_duration_ms`,

@@ -50,6 +50,10 @@ impl Agent {
         arguments: &serde_json::Value,
     ) -> Result<JobContext, Error> {
         let mut job_ctx = exec.job_ctx.clone();
+        // An ordinary deferred tool must not inherit the primary `exec_code`
+        // call's broker: authority is issued per call, never carried by the
+        // context it happened to be cloned from.
+        job_ctx.clear_monty_broker();
         if tool_name == "exec_code" {
             job_ctx.set_monty_broker(Arc::new(
                 super::broker::approved_broker(self, &exec.env.user_id, exec.pending, arguments)

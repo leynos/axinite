@@ -251,3 +251,16 @@ fn test_stuck_since_matches_latest_stuck_transition_across_bounded_sequences() {
         }
     }
 }
+
+#[test]
+fn tool_authority_downsasts_only_the_matching_type() {
+    #[derive(Debug)]
+    struct Left;
+    #[derive(Debug)]
+    struct Right;
+
+    let authority = ToolAuthority::new(Arc::new(Left));
+    assert!(authority.downcast::<Left>().is_some());
+    assert!(authority.downcast::<Right>().is_none());
+    assert!(ToolAuthority::default().downcast::<Left>().is_none());
+}

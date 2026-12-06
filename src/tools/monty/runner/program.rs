@@ -16,6 +16,15 @@ pub const HELPER_ENV: &str = "AXINITE_MONTY_HELPER";
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HelperProgram(PathBuf);
 
+/// Why a helper could not be resolved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HelperUnavailable {
+    /// The override was present but not an absolute path.
+    RelativeOverride,
+    /// No override was set and no sibling executable exists.
+    MissingSibling,
+}
+
 impl HelperProgram {
     /// Uses an explicit executable path.
     ///
@@ -38,7 +47,35 @@ impl HelperProgram {
     /// Returns [`RunError::HelperUnavailable`] when no executable can be
     /// resolved.
     pub fn resolve() -> Result<Self, RunError> {
-        Self::resolve_from(&EnvContext::capture_ambient())
+        Self::resolve_detailed().map_err(|_| RunError::HelperUnavailable)
+    }
+
+    /// Resolves the helper from the ambient environment with a typed reason.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HelperUnavailable`] naming whether the override was rejected
+    /// or no sibling exists.
+    pub fn resolve_detailed() -> Result<Self, HelperUnavailable> {
+        Self::resolve_detailed_from(&EnvContext::capture_ambient())
+    }
+
+    /// Resolves from a snapshot with a typed reason.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HelperUnavailable`] naming whether the override was rejected
+    /// or no sibling exists.
+    pub fn resolve_detailed_from(env: &EnvContext) -> Result<Self, HelperUnavailable> {
+        if let Some(path) = env.get(HELPER_ENV) {
+            let path = PathBuf::from(path);
+            if !path.is_absolute() {
+                return Err(HelperUnavailable::RelativeOverride);
+            }
+            return Ok(Self(path));
+        }
+        let parent = std::env::current_exe().map_err(|_| HelperUnavailable::MissingSibling)?;
+        Self::resolve_beside_detailed(&parent)
     }
 
     /// Resolves the helper from an environment snapshot, then beside the
@@ -62,18 +99,7 @@ impl HelperProgram {
     /// no sibling executable exists. A relative override does not fall back to
     /// the sibling search.
     pub fn resolve_from(env: &EnvContext) -> Result<Self, RunError> {
-        if let Some(path) = env.get(HELPER_ENV) {
-            // The plan requires a trusted absolute path: a relative override
-            // would resolve against whatever directory the parent happens to
-            // be in, which is not an authority the caller supplied.
-            let path = PathBuf::from(path);
-            if !path.is_absolute() {
-                return Err(RunError::HelperUnavailable);
-            }
-            return Ok(Self(path));
-        }
-        let parent = std::env::current_exe().map_err(|_| RunError::HelperUnavailable)?;
-        Self::resolve_beside(&parent)
+        Self::resolve_detailed_from(env).map_err(|_| RunError::HelperUnavailable)
     }
 
     /// Resolves the helper installed in the parent executable's directory.
@@ -82,13 +108,14 @@ impl HelperProgram {
     /// together, so the parent finds its helper without an environment
     /// override. `parent` is a parameter so the search can be exercised
     /// without installing a binary.
-    fn resolve_beside(parent: &Path) -> Result<Self, RunError> {
-        let directory = parent.parent().ok_or(RunError::HelperUnavailable)?;
+    /// The typed sibling search behind both resolution APIs.
+    fn resolve_beside_detailed(parent: &Path) -> Result<Self, HelperUnavailable> {
+        let directory = parent.parent().ok_or(HelperUnavailable::MissingSibling)?;
         let candidate = directory.join(HELPER_NAME);
         if candidate.is_file() {
             Ok(Self(candidate))
         } else {
-            Err(RunError::HelperUnavailable)
+            Err(HelperUnavailable::MissingSibling)
         }
     }
 
@@ -141,7 +168,7 @@ mod tests {
         let sibling = directory.path().join(HELPER_NAME);
         ambient_fs::write(&sibling, b"#!/bin/sh\n").expect("write helper stand-in");
 
-        let program = HelperProgram::resolve_beside(&directory.path().join("axinite"))
+        let program = HelperProgram::resolve_beside_detailed(&directory.path().join("axinite"))
             .expect("the sibling resolves");
 
         assert_eq!(program.path(), sibling.as_path());
@@ -151,7 +178,7 @@ mod tests {
     fn a_missing_sibling_leaves_the_helper_unavailable() {
         let directory = tempfile::tempdir().expect("temp dir");
         assert!(
-            HelperProgram::resolve_beside(&directory.path().join("axinite")).is_err(),
+            HelperProgram::resolve_beside_detailed(&directory.path().join("axinite")).is_err(),
             "an installed pair is required; nothing else is searched"
         );
     }

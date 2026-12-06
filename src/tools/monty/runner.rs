@@ -33,7 +33,7 @@ pub use request::{RunError, RunLimits, RunOutcome, RunRequest};
 use self::converse::{Conversation, Settled, greet};
 use self::session::Session;
 
-pub use self::program::{HELPER_ENV, HELPER_NAME, HelperProgram};
+pub use self::program::{HELPER_ENV, HELPER_NAME, HelperProgram, HelperUnavailable};
 
 /// Concurrent helper processes admitted across the whole process.
 pub const MAX_CONCURRENT_RUNS: usize = 4;
@@ -50,40 +50,56 @@ fn permits() -> Arc<Semaphore> {
     Arc::clone(PERMITS.get_or_init(|| Arc::new(Semaphore::new(MAX_CONCURRENT_RUNS))))
 }
 
+/// Receives one finished run's outcome.
+///
+/// `Supervisor::run` holds no observability code of its own: the composition
+/// root attaches the observer it wants, and tests attach none.
+pub trait RunObserver: Send + Sync {
+    /// Record one finished run.
+    fn finished(
+        &self,
+        run_id: &str,
+        elapsed: std::time::Duration,
+        result: &Result<RunOutcome, RunError>,
+    );
+}
+
 /// Admission and supervision for one-shot helper runs.
 pub struct Supervisor {
     permits: Arc<Semaphore>,
     program: HelperProgram,
+    observer: Option<Arc<dyn RunObserver>>,
 }
 
 impl Supervisor {
-    /// Creates a supervisor for the resolved helper.
+    /// The process-wide admission pool.
     ///
-    /// # Errors
-    ///
-    /// Returns [`RunError`] when no executable is available.
-    pub fn resolve() -> Result<Self, RunError> {
-        Ok(Self {
-            permits: permits(),
-            program: HelperProgram::resolve()?,
-        })
+    /// Composition roots pass this explicitly. Tests and embedded callers
+    /// supply their own pool through [`Supervisor::with_pool`], so a suite
+    /// never contends with the process-wide pool by accident.
+    pub fn global_permits() -> Arc<Semaphore> {
+        permits()
     }
 
-    /// Creates a supervisor for an explicit executable.
+    /// Creates a supervisor for an explicit executable and admission pool.
     ///
     /// # Parameters
     ///
     /// - `program`: the helper to launch; the path is not checked here, so a
     ///   missing executable fails at spawn.
-    ///
-    /// # Returns
-    ///
-    /// A supervisor sharing the process-wide admission pool.
-    pub fn with_program(program: HelperProgram) -> Self {
+    /// - `permits`: the admission pool this supervisor draws from.
+    pub fn with_pool(program: HelperProgram, permits: Arc<Semaphore>) -> Self {
         Self {
-            permits: permits(),
+            permits,
             program,
+            observer: None,
         }
+    }
+
+    /// Attaches the observer that records this supervisor's runs.
+    pub fn with_observer(mut self, observer: Arc<dyn RunObserver>) -> Self {
+        self.observer = Some(observer);
+        self
     }
 
     /// Runs one request, admitting it or failing fast when saturated.
@@ -112,7 +128,9 @@ impl Supervisor {
         let started = std::time::Instant::now();
         let run_id = request.run_id.clone();
         let result = self.run_inner(request, broker, job_ctx).await;
-        super::telemetry::run_finished(&run_id, started.elapsed(), &result);
+        if let Some(observer) = &self.observer {
+            observer.finished(&run_id, started.elapsed(), &result);
+        }
         result
     }
 

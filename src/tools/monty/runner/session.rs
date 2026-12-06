@@ -195,3 +195,6 @@ impl<W: AsyncWrite + Unpin, R: AsyncRead + Unpin> Session<'_, W, R> {
         Ok(denial)
     }
 }
+#[cfg(test)]
+#[path = "session/tests.rs"]
+mod tests;

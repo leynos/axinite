@@ -69,6 +69,7 @@ impl BrokerContext {
         deadline: Option<tokio::time::Instant>,
     ) -> Result<Value, BrokerDenial> {
         let name = request.name;
+        let selected = self.table.index_of(name).is_some();
         let call_index = self
             .calls
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -80,7 +81,8 @@ impl BrokerContext {
             })
             .await;
         if let Err(denial) = &result {
-            crate::tools::monty::telemetry::broker_denied(name, denial.code, call_index);
+            let tool = selected.then_some(name);
+            crate::tools::monty::telemetry::broker_denied(tool, denial.code, call_index);
         }
         result
     }

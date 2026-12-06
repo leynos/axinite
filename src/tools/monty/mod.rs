@@ -29,6 +29,33 @@ const PYTHON_KEYWORDS: &[&str] = &[
     "with", "yield",
 ];
 
+/// Parse a validated `allowed_tools` list.
+///
+/// This is the one parser for every consumer: the tool's own request, the
+/// dispatcher's pre-broker check, and an approval continuation. The value
+/// must be an array of unique strings; anything else is refused before
+/// authority is built.
+///
+/// # Errors
+///
+/// Returns a message naming the malformed shape.
+pub fn allowed_tools(value: Option<&serde_json::Value>) -> Result<Vec<String>, String> {
+    let array = value
+        .and_then(serde_json::Value::as_array)
+        .ok_or_else(|| "allowed_tools must be an array of tool names".to_string())?;
+    let mut names = Vec::with_capacity(array.len());
+    for entry in array {
+        let name = entry
+            .as_str()
+            .ok_or_else(|| "allowed_tools must contain only strings".to_string())?;
+        if names.iter().any(|existing| existing == name) {
+            return Err("allowed_tools contains a duplicate name".to_string());
+        }
+        names.push(name.to_string());
+    }
+    Ok(names)
+}
+
 /// Whether `name` is a non-keyword ASCII Python identifier.
 ///
 /// The subset is deliberately narrower than Python's: identifiers are ASCII,
@@ -54,6 +81,21 @@ mod tests {
     //! Unit tests for the Monty module wiring.
 
     use super::*;
+
+    #[test]
+    fn allowed_tools_accepts_unique_names() {
+        let names = allowed_tools(Some(&serde_json::json!(["alpha", "beta"])))
+            .expect("a unique string array is valid");
+        assert_eq!(names, vec!["alpha".to_string(), "beta".to_string()]);
+    }
+
+    #[test]
+    fn allowed_tools_rejects_malformed_values() {
+        assert!(allowed_tools(None).is_err());
+        assert!(allowed_tools(Some(&serde_json::json!("alpha"))).is_err());
+        assert!(allowed_tools(Some(&serde_json::json!(["alpha", 2]))).is_err());
+        assert!(allowed_tools(Some(&serde_json::json!(["alpha", "alpha"]))).is_err());
+    }
 
     #[test]
     fn accepts_ordinary_identifiers() {

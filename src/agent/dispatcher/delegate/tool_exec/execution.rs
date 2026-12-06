@@ -108,7 +108,16 @@ pub(super) async fn prepare_job_context(
     if tc.name != "exec_code" {
         return Ok(job_ctx);
     }
-    let names = requested_tools(tc);
+    let names = match crate::tools::monty::allowed_tools(tc.arguments.get("allowed_tools")) {
+        Ok(names) => names,
+        Err(reason) => {
+            return Err(crate::error::ToolError::InvalidParameters {
+                name: "exec_code".to_string(),
+                reason,
+            }
+            .into());
+        }
+    };
     let policy = caller_policy(delegate, advertised).await;
     let services = BrokerServices {
         tools: delegate.agent.tools().clone(),
@@ -136,21 +145,6 @@ fn invalid_exec_code_request(error: crate::tools::monty::capabilities::Selection
         reason: error.to_string(),
     }
     .into()
-}
-
-/// Read the tool names an `exec_code` call asked to expose to its guest.
-fn requested_tools(tc: &crate::llm::ToolCall) -> Vec<String> {
-    tc.arguments
-        .get("allowed_tools")
-        .and_then(serde_json::Value::as_array)
-        .map(|entries| {
-            entries
-                .iter()
-                .filter_map(serde_json::Value::as_str)
-                .map(str::to_owned)
-                .collect()
-        })
-        .unwrap_or_default()
 }
 
 /// Snapshot the caller's authority for one `exec_code` call.

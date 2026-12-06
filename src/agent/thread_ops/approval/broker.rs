@@ -116,7 +116,13 @@ pub(super) async fn approved_broker(
                 .to_string(),
         })
     })?;
-    let requested = requested_tools(parameters);
+    let requested =
+        crate::tools::monty::allowed_tools(parameters.get("allowed_tools")).map_err(|reason| {
+            crate::error::ToolError::InvalidParameters {
+                name: "exec_code".to_string(),
+                reason,
+            }
+        })?;
     let policy = CallerPolicy {
         user_id: user_id.to_string(),
         hook_context: "chat".to_string(),
@@ -144,17 +150,55 @@ fn invalid_parameters(error: crate::tools::monty::capabilities::SelectionError) 
     .into()
 }
 
-/// Read the tool names an `exec_code` call asked to expose.
-fn requested_tools(parameters: &serde_json::Value) -> Vec<String> {
-    parameters
-        .get("allowed_tools")
-        .and_then(serde_json::Value::as_array)
-        .map(|entries| {
-            entries
-                .iter()
-                .filter_map(serde_json::Value::as_str)
-                .map(str::to_owned)
-                .collect()
-        })
-        .unwrap_or_default()
+#[cfg(test)]
+mod tests {
+    //! The snapshot store's lifetime and guard behaviour.
+
+    use super::*;
+
+    fn snapshot() -> Advertised {
+        HashMap::new()
+    }
+
+    #[test]
+    fn a_guard_forgets_its_request_when_dropped() {
+        let store = AdvertisedStore::default();
+        let kept = Uuid::new_v4();
+        let dropped = Uuid::new_v4();
+        store.remember(kept, snapshot());
+        store.remember(dropped, snapshot());
+
+        {
+            let _guard = store.forget_on_drop(dropped);
+        }
+
+        assert!(
+            store.get(dropped).is_none(),
+            "the guard forgets its request"
+        );
+        assert!(store.get(kept).is_some(), "other requests are untouched");
+    }
+
+    #[test]
+    fn a_completed_continuation_removes_its_snapshot() {
+        let store = AdvertisedStore::default();
+        let request = Uuid::new_v4();
+        store.remember(request, snapshot());
+
+        store.forget(request);
+
+        assert!(store.get(request).is_none());
+    }
+
+    #[test]
+    fn a_restaged_request_inherits_the_snapshot() {
+        let store = AdvertisedStore::default();
+        let original = Uuid::new_v4();
+        let restaged = Uuid::new_v4();
+        store.remember(original, snapshot());
+
+        store.copy(original, restaged);
+
+        assert!(store.get(restaged).is_some());
+    }
 }

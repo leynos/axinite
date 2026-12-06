@@ -322,3 +322,37 @@ async fn a_parallel_deferred_batch_issues_authority_per_call() {
         "each parallel call needs its own broker, got {seen:?}"
     );
 }
+
+/// Authority is issued per call; an ordinary tool must not inherit it.
+#[tokio::test]
+async fn an_ordinary_deferred_tool_does_not_inherit_the_primary_broker() {
+    let agent = make_agent().await;
+    let pending = pending();
+    let first = env(&pending);
+    advertise(&agent, &pending, &["alpha", "beta"]).await;
+    let primary = agent
+        .deferred_job_context(
+            &first,
+            "exec_code",
+            &serde_json::json!({"allowed_tools": ["alpha"]}),
+        )
+        .await
+        .expect("primary authority");
+    assert!(
+        primary.monty_broker().is_some(),
+        "the primary exec_code call carries a broker"
+    );
+
+    let second = DeferredEnv {
+        job_ctx: primary,
+        ..first
+    };
+    let ordinary = agent
+        .deferred_job_context(&second, "deferred_tool", &serde_json::json!({}))
+        .await
+        .expect("ordinary context");
+    assert!(
+        ordinary.monty_broker().is_none(),
+        "an ordinary tool must not inherit the primary call's authority"
+    );
+}
