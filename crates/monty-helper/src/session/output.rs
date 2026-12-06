@@ -1,18 +1,24 @@
 //! Bounded diagnostic and guest-output helpers.
 
+use monty_protocol::TRUNCATION_MARKER;
+
 /// Longest diagnostic message the helper sends.
 pub(super) const MAX_MESSAGE_BYTES: usize = 8 * 1024;
 
 /// Truncates a diagnostic to the helper's message ceiling.
+///
+/// The cut is marked explicitly: the parent must be able to tell that a
+/// message was shortened, because a cut can land inside a caller-marked
+/// sensitive value and leave a prefix that exact replacement cannot match.
 pub(super) fn truncate(message: &str) -> String {
     if message.len() <= MAX_MESSAGE_BYTES {
         return message.to_owned();
     }
-    let mut end = MAX_MESSAGE_BYTES;
+    let mut end = MAX_MESSAGE_BYTES - TRUNCATION_MARKER.len();
     while !message.is_char_boundary(end) {
         end -= 1;
     }
-    format!("{}…", &message[..end])
+    format!("{}{TRUNCATION_MARKER}", &message[..end])
 }
 
 /// Splits `text` at or before `limit`, on a character boundary.
@@ -53,16 +59,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn truncation_respects_utf8_boundaries() {
+    fn truncation_respects_utf8_boundaries_and_marks_the_cut() {
         let message = "é".repeat(MAX_MESSAGE_BYTES);
         let truncated = truncate(&message);
-        assert!(truncated.len() <= MAX_MESSAGE_BYTES + '…'.len_utf8());
-        assert!(truncated.ends_with('…'));
+        assert!(truncated.len() <= MAX_MESSAGE_BYTES);
+        assert!(truncated.ends_with(TRUNCATION_MARKER));
     }
 
     #[test]
     fn short_messages_are_unchanged() {
         assert_eq!(truncate("short"), "short");
+        assert!(!truncate("short").contains(TRUNCATION_MARKER));
     }
 
     #[test]

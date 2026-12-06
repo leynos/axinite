@@ -184,6 +184,7 @@ async fn advertise_all(agent: &Agent, delegate: &ChatDelegate<'_>) {
 }
 
 mod batch_split;
+mod pinning;
 mod snapshot;
 
 #[rstest]

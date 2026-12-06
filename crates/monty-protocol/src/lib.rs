@@ -40,3 +40,11 @@ pub use schema::{SchemaError, validate_arguments, validate_schema};
 
 /// The only wire protocol version this crate speaks.
 pub const PROTOCOL_VERSION: u32 = 1;
+
+/// Appended to a diagnostic that was cut at a byte ceiling.
+///
+/// A cut can fall inside a caller-marked sensitive value, leaving a prefix
+/// that exact replacement cannot match. Both the helper and the parent append
+/// this marker when they truncate, so the parent withholds a marked message
+/// instead of inferring truncation from its length.
+pub const TRUNCATION_MARKER: &str = " [truncated]";

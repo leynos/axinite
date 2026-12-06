@@ -15,15 +15,19 @@ pub(super) struct Session<'a, W, R> {
     pub(super) deadline: tokio::time::Instant,
 }
 
-/// The error to report when a refusal could not be delivered.
+/// The error to report when a message could not be delivered.
 ///
 /// A post-dispatch failure must survive a broken control pipe: the tool's
 /// effect already happened, so reporting only the transport error would lose
-/// the fact that retrying is unsafe.
-fn undelivered(error: RunError, reported: Option<&RunError>) -> RunError {
+/// the fact that retrying is unsafe. A successful callback is post-dispatch
+/// for the same reason even though it carries no denial.
+fn undelivered(error: RunError, reported: Option<&RunError>, dispatched: bool) -> RunError {
     match reported {
         Some(RunError::PostDispatchFailure(message)) => RunError::PostDispatchFailure(format!(
             "{message}; the refusal could not be delivered: {error}"
+        )),
+        _ if dispatched => RunError::PostDispatchFailure(format!(
+            "the callback ran but its result could not be delivered: {error}"
         )),
         _ => error,
     }
@@ -220,7 +224,7 @@ impl<W: AsyncWrite + Unpin, R: AsyncRead + Unpin> Session<'_, W, R> {
         )
         .await
         {
-            return Err(undelivered(error, denial.as_ref()));
+            return Err(undelivered(error, denial.as_ref(), denial.is_none()));
         }
         Ok(denial)
     }

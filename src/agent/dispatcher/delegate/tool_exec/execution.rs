@@ -12,6 +12,7 @@ use crate::channels::{ChannelManager, StatusUpdate};
 use crate::context::JobContext;
 use crate::error::Error;
 use crate::safety::SafetyLayer;
+use crate::tools::ToolRegistry;
 use crate::tools::monty::broker::{BrokerContext, BrokerServices, CallerPolicy};
 
 use super::postflight::check_auth_required;
@@ -182,6 +183,7 @@ struct ParallelToolTask {
     tc: crate::llm::ToolCall,
     /// The implementation the model was advertised for this call, if any.
     tool: Option<Arc<dyn crate::tools::Tool>>,
+    tools: Arc<ToolRegistry>,
     safety: Arc<SafetyLayer>,
     channels: Arc<ChannelManager>,
     job_ctx: JobContext,
@@ -201,6 +203,7 @@ impl ParallelToolTask {
             pf_idx,
             tc: tc.clone(),
             tool: advertised.get(&tc.name).cloned(),
+            tools: delegate.agent.tools().clone(),
             safety: delegate.agent.safety().clone(),
             channels: delegate.agent.channels.clone(),
             job_ctx: delegate.job_ctx.clone(),
@@ -233,13 +236,18 @@ impl ParallelToolTask {
         });
         let result = match self.tool.as_ref() {
             Some(tool) => {
-                crate::tools::execute::execute_resolved_tool_with_safety(
-                    tool.as_ref(),
-                    &self.safety,
-                    &self.tc.arguments,
-                    &self.job_ctx,
-                )
-                .await
+                match crate::tools::execute::verify_pinned(&self.tools, &self.tc.name, tool).await {
+                    Ok(()) => {
+                        crate::tools::execute::execute_resolved_tool_with_safety(
+                            tool.as_ref(),
+                            &self.safety,
+                            &self.tc.arguments,
+                            &self.job_ctx,
+                        )
+                        .await
+                    }
+                    Err(error) => Err(error),
+                }
             }
             None => Err(crate::error::ToolError::NotFound {
                 name: self.tc.name.clone(),
@@ -336,13 +344,19 @@ pub(super) async fn execute_one_tool(
     let job_ctx = prepare_job_context(delegate, tc, advertised).await?;
     let result = match tool.as_ref() {
         Some(tool) => {
-            crate::tools::execute::execute_resolved_tool_with_safety(
-                tool.as_ref(),
-                delegate.agent.safety(),
-                &tc.arguments,
-                &job_ctx,
-            )
-            .await
+            match crate::tools::execute::verify_pinned(delegate.agent.tools(), &tc.name, tool).await
+            {
+                Ok(()) => {
+                    crate::tools::execute::execute_resolved_tool_with_safety(
+                        tool.as_ref(),
+                        delegate.agent.safety(),
+                        &tc.arguments,
+                        &job_ctx,
+                    )
+                    .await
+                }
+                Err(error) => Err(error),
+            }
         }
         None => Err(crate::error::ToolError::NotFound {
             name: tc.name.clone(),

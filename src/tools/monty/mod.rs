@@ -22,8 +22,10 @@ pub(crate) mod telemetry;
 ///
 /// The marker makes a cut explicit: `exec_code` withholds a marked message
 /// whenever a sensitive input is present, rather than inferring truncation
-/// from the message's length.
-pub(crate) const TRUNCATION_MARKER: &str = " [truncated]";
+/// from the message's length. The helper appends the same protocol marker
+/// when its own ceiling cuts a message, so a helper-side cut is detected
+/// the same way.
+pub(crate) const TRUNCATION_MARKER: &str = monty_protocol::TRUNCATION_MARKER;
 
 /// The largest diagnostic text retained from a helper or guest error.
 ///

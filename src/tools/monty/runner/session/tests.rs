@@ -299,6 +299,7 @@ fn an_undelivered_post_dispatch_refusal_keeps_its_signal() {
     let error = undelivered(
         RunError::RuntimeCrash("cannot write to the helper".to_string()),
         Some(&post_dispatch),
+        false,
     );
     assert!(matches!(
         error,
@@ -312,7 +313,27 @@ fn an_undelivered_post_dispatch_refusal_keeps_its_signal() {
     assert!(matches!(
         undelivered(
             RunError::RuntimeCrash("cannot write to the helper".to_string()),
-            Some(&early)
+            Some(&early),
+            false
+        ),
+        RunError::RuntimeCrash(_)
+    ));
+
+    // A successful callback is post-dispatch even with no denial to report.
+    assert!(matches!(
+        undelivered(
+            RunError::RuntimeCrash("cannot write to the helper".to_string()),
+            None,
+            true
+        ),
+        RunError::PostDispatchFailure(message) if message.contains("could not be delivered")
+    ));
+    // A pre-dispatch failure with nothing to report stays a transport error.
+    assert!(matches!(
+        undelivered(
+            RunError::RuntimeCrash("cannot write to the helper".to_string()),
+            None,
+            false
         ),
         RunError::RuntimeCrash(_)
     ));

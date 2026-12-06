@@ -290,71 +290,12 @@ pub async fn execute_tool_simple(
         .map_err(|e| e.to_string())
 }
 
+mod preview;
+
+pub use preview::preview_without_sensitive_values;
+
 #[cfg(test)]
 mod tests;
-
-/// Remove a call's sensitive parameter values from display text.
-///
-/// A status preview must not repeat a value the caller marked sensitive, even
-/// when the tool itself echoed it. Values shorter than four characters cannot
-/// be replaced without mangling ordinary prose, so the preview is withheld
-/// (`None`) when one is present.
-pub fn preview_without_sensitive_values(
-    text: &str,
-    params: &serde_json::Value,
-    sensitive: &[&str],
-) -> Option<String> {
-    let values = sensitive_values(params, sensitive);
-    if values.iter().any(|value| is_unredactable(value)) {
-        return None;
-    }
-    Some(redact_values(text, &values))
-}
-
-/// Every scalar leaf of the named sensitive parameters.
-fn sensitive_values(params: &serde_json::Value, sensitive: &[&str]) -> Vec<String> {
-    let mut values = Vec::new();
-    for name in sensitive {
-        if let Some(value) = params.get(*name) {
-            collect_sensitive_leaves(value, &mut values);
-        }
-    }
-    values
-}
-
-/// Whether a value is too short to replace without mangling ordinary prose.
-fn is_unredactable(value: &str) -> bool {
-    !value.is_empty() && value.len() < 4
-}
-
-/// Replace every non-empty value in `values` with a redaction marker.
-fn redact_values(text: &str, values: &[String]) -> String {
-    values
-        .iter()
-        .filter(|value| !value.is_empty())
-        .fold(text.to_string(), |clean, value| {
-            clean.replace(value.as_str(), "[REDACTED]")
-        })
-}
-
-/// Collect the scalar leaves of one sensitive parameter.
-fn collect_sensitive_leaves(value: &serde_json::Value, out: &mut Vec<String>) {
-    match value {
-        serde_json::Value::String(text) => out.push(text.clone()),
-        serde_json::Value::Array(items) => {
-            items
-                .iter()
-                .for_each(|item| collect_sensitive_leaves(item, out));
-        }
-        serde_json::Value::Object(map) => {
-            map.values()
-                .for_each(|item| collect_sensitive_leaves(item, out));
-        }
-        serde_json::Value::Number(number) => out.push(number.to_string()),
-        serde_json::Value::Bool(flag) => out.push(flag.to_string()),
-        serde_json::Value::Null => {}
-    }
-}
 
 /// Refuse a call whose advertised implementation is no longer the live one.
 ///

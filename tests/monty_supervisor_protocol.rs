@@ -344,3 +344,6 @@ async fn a_helper_with_another_protocol_version_is_refused() {
         "{error:?}"
     );
 }
+
+#[path = "monty_supervisor_protocol/lifecycle.rs"]
+mod lifecycle;
