@@ -34,6 +34,8 @@ enum DeferredPreflight {
 
 struct DeferredToolCallCtx<'a> {
     agent: &'a Agent,
+    /// The pending request whose advertised snapshot these calls run from.
+    request_id: uuid::Uuid,
     auto_approved: &'a std::collections::HashSet<String>,
     /// The names the loop advertised when the approval was requested. A
     /// deferred call is admitted from this snapshot, never from the live
@@ -104,21 +106,18 @@ async fn run_before_tool_call_hook_for_deferred(
     }
 }
 
-async fn approval_required_deferred_tool(
-    agent: &Agent,
+fn approval_required_deferred_tool(
+    tool: &Arc<dyn crate::tools::Tool>,
     auto_approved: &std::collections::HashSet<String>,
     tc: &crate::llm::ToolCall,
-) -> Option<Arc<dyn crate::tools::Tool>> {
-    let tool = agent.tools().get(&tc.name).await?;
+) -> bool {
     use crate::tools::ApprovalRequirement;
 
-    let needs_approval = match tool.requires_approval(&tc.arguments) {
+    match tool.requires_approval(&tc.arguments) {
         ApprovalRequirement::Never => false,
         ApprovalRequirement::UnlessAutoApproved => !auto_approved.contains(&tc.name),
         ApprovalRequirement::Always => true,
-    };
-
-    if needs_approval { Some(tool) } else { None }
+    }
 }
 
 async fn classify_deferred_tool_call(
@@ -135,11 +134,13 @@ async fn classify_deferred_tool_call(
         );
         return DeferredPreflight::Rejected { tc, msg };
     }
-    let tool_opt = ctx.agent.tools().get(&tc.name).await;
-    let sensitive = tool_opt
+    // The implementation the caller was advertised is the one the approval
+    // decision, hooks and execution use. A snapshot that no longer holds it
+    // is a revoked registration, not a call that needs no approval.
+    let tool_opt = ctx.agent.advertised().tool_for(ctx.request_id, &tc.name);
+    let sensitive: &[&str] = tool_opt
         .as_ref()
-        .map(|tool| tool.sensitive_params())
-        .unwrap_or(&[]);
+        .map_or(&[], |tool| tool.sensitive_params());
 
     let hook_ctx = DeferredHookCtx {
         agent: ctx.agent,
@@ -152,7 +153,14 @@ async fn classify_deferred_tool_call(
         return DeferredPreflight::Rejected { tc, msg };
     }
 
-    if let Some(tool) = approval_required_deferred_tool(ctx.agent, ctx.auto_approved, &tc).await {
+    let Some(tool) = tool_opt else {
+        let msg = format!(
+            "the approval's advertised tool snapshot no longer holds {}; re-run the request",
+            tc.name
+        );
+        return DeferredPreflight::Rejected { tc, msg };
+    };
+    if approval_required_deferred_tool(&tool, ctx.auto_approved, &tc) {
         return DeferredPreflight::NeedsApproval {
             idx: ctx.idx,
             tc,
@@ -170,6 +178,7 @@ impl Agent {
         scope: &TurnScope,
         deferred: &[crate::llm::ToolCall],
         permitted: &[String],
+        request_id: uuid::Uuid,
     ) -> (
         Vec<(crate::llm::ToolCall, DeferredPreflightOutcome)>,
         Vec<crate::llm::ToolCall>,
@@ -193,6 +202,7 @@ impl Agent {
         for (idx, original_tc) in deferred.iter().enumerate() {
             let classify_ctx = DeferredToolCallCtx {
                 agent: self,
+                request_id,
                 auto_approved: &auto_approved,
                 permitted,
                 message: &message,

@@ -5,6 +5,7 @@
 //! never links the interpreter and never invokes a tool directly: nested
 //! effects go through [`BrokerContext::mediate`].
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::{Map, Value, json};
@@ -17,8 +18,12 @@ mod scrub;
 
 use scrub::{scrub_run_error, sensitive_fragments};
 
-use crate::tools::monty::runner::{HelperProgram, RunError, RunLimits, RunRequest, Supervisor};
+use crate::tools::monty::runner::{
+    HelperProgram, HelperUnavailable, MAX_CONCURRENT_RUNS, RunError, RunLimits, RunObserver,
+    RunRequest, Supervisor,
+};
 use crate::tools::{ApprovalRequirement, HostedToolEligibility, NativeTool, ToolError, ToolOutput};
+use tokio::sync::Semaphore;
 
 /// Default wall-clock budget for one run.
 pub const DEFAULT_DEADLINE: Duration = Duration::from_secs(120);
@@ -39,23 +44,49 @@ pub const MAX_GUEST_MEMORY_BYTES: u64 = 64 * 1024 * 1024;
 pub const MAX_RECURSION_DEPTH: u64 = 256;
 
 /// Executes bounded Python through the isolated Monty helper.
+///
+/// Every dependency — the resolved helper, the admission pool and the run
+/// observer — is supplied at construction. The composition root resolves the
+/// ambient environment once; the execute path only uses these values.
 pub struct ExecCodeTool {
-    program: Option<HelperProgram>,
+    program: Result<HelperProgram, HelperUnavailable>,
+    pool: Arc<Semaphore>,
+    observer: Option<Arc<dyn RunObserver>>,
 }
 
 impl ExecCodeTool {
-    /// Creates the tool using the helper resolution rules.
-    pub fn new() -> Self {
+    /// Creates the tool with explicit dependencies.
+    pub fn with_dependencies(
+        program: Result<HelperProgram, HelperUnavailable>,
+        pool: Arc<Semaphore>,
+        observer: Option<Arc<dyn RunObserver>>,
+    ) -> Self {
         Self {
-            program: HelperProgram::resolve().ok(),
+            program,
+            pool,
+            observer,
         }
     }
 
-    /// Creates the tool with an explicit helper executable.
+    /// Creates a parse/schema instance without resolving a helper.
+    ///
+    /// `execute` fails with the typed reason until the composition root
+    /// supplies a resolved helper through [`ExecCodeTool::with_dependencies`].
+    pub fn new() -> Self {
+        Self::with_dependencies(
+            Err(HelperUnavailable::MissingSibling),
+            Arc::new(Semaphore::new(MAX_CONCURRENT_RUNS)),
+            None,
+        )
+    }
+
+    /// Creates the tool with an explicit helper and a private admission pool.
     pub fn with_helper(path: impl Into<std::path::PathBuf>) -> Self {
-        Self {
-            program: Some(HelperProgram::at(path)),
-        }
+        Self::with_dependencies(
+            Ok(HelperProgram::at(path)),
+            Arc::new(Semaphore::new(MAX_CONCURRENT_RUNS)),
+            None,
+        )
     }
 
     fn parse(&self, params: &Value) -> Result<ParsedRequest, ToolError> {
@@ -179,14 +210,19 @@ impl NativeTool for ExecCodeTool {
             .monty_broker()
             .ok_or_else(|| ToolError::NotAuthorized(BrokerDenial::unavailable().message))?;
         verify_attenuation(&broker, &request.allowed)?;
-        let program = self.program.clone().ok_or_else(|| {
-            ToolError::ExecutionFailed("the Monty helper is not available".into())
+        let program = self.program.clone().map_err(|reason| {
+            ToolError::ExecutionFailed(format!("the Monty helper is unavailable: {reason}"))
         })?;
-        let supervisor = Supervisor::with_pool(program, Supervisor::global_permits())
-            .with_observer(crate::tools::monty::telemetry::observer());
+        let mut supervisor = Supervisor::with_pool(program, Arc::clone(&self.pool));
+        if let Some(observer) = &self.observer {
+            supervisor = supervisor.with_observer(Arc::clone(observer));
+        }
         let outcome = supervisor
             .run(
                 RunRequest {
+                    // Opaque to the guest and generated per call. The deadline
+                    // is measured on the tokio clock, so a paused-time test
+                    // needs no second clock source.
                     run_id: Uuid::new_v4().to_string(),
                     code: request.code,
                     entrypoint: request.entrypoint,

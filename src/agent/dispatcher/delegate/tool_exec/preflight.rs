@@ -178,11 +178,13 @@ async fn classify_tool_call(
             rewritten.name
         ));
     }
-    let tool_opt = delegate.agent.tools().get(&rewritten.name).await;
-    let sensitive = tool_opt
+    // The approval decision, the sensitive parameters and the candidate all
+    // use the implementation advertised to the model, not a later registry
+    // entry under the same name.
+    let tool_opt = advertised.get(&rewritten.name).cloned();
+    let sensitive: &[&str] = tool_opt
         .as_ref()
-        .map(|t| t.sensitive_params())
-        .unwrap_or(&[]);
+        .map_or(&[], |tool| tool.sensitive_params());
     let hook_ctx = BeforeToolCallCtx {
         delegate,
         original_tc: original,

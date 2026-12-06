@@ -32,6 +32,30 @@ pub(super) fn advertised_missing(name: &str) -> Error {
     .into()
 }
 
+/// Run one deferred call with the advertised implementation.
+async fn run_deferred_call(
+    tool: Option<Arc<dyn crate::tools::Tool>>,
+    tools: &crate::tools::ToolRegistry,
+    safety: &crate::safety::SafetyLayer,
+    tc: &crate::llm::ToolCall,
+    job_ctx: Result<JobContext, Error>,
+) -> Result<String, Error> {
+    match (tool.as_ref(), job_ctx) {
+        (Some(tool), Ok(job_ctx)) => {
+            crate::tools::execute::verify_pinned(tools, &tc.name, tool).await?;
+            crate::tools::execute::execute_resolved_tool_with_safety(
+                tool.as_ref(),
+                safety,
+                &tc.arguments,
+                &job_ctx,
+            )
+            .await
+        }
+        (None, _) => Err(advertised_missing(&tc.name)),
+        (_, Err(error)) => Err(error),
+    }
+}
+
 /// Deferred execution environment.
 #[derive(Clone)]
 pub(super) struct DeferredEnv<'a> {
@@ -103,13 +127,18 @@ impl Agent {
                     .await,
             ) {
                 (Some(tool), Ok(job_ctx)) => {
-                    crate::tools::execute::execute_resolved_tool_with_safety(
-                        tool.as_ref(),
-                        self.safety(),
-                        &tc.arguments,
-                        &job_ctx,
-                    )
-                    .await
+                    match crate::tools::execute::verify_pinned(self.tools(), &tc.name, tool).await {
+                        Ok(()) => {
+                            crate::tools::execute::execute_resolved_tool_with_safety(
+                                tool.as_ref(),
+                                self.safety(),
+                                &tc.arguments,
+                                &job_ctx,
+                            )
+                            .await
+                        }
+                        Err(error) => Err(error),
+                    }
                 }
                 (None, _) => Err(advertised_missing(&tc.name)),
                 (_, Err(error)) => Err(error),
@@ -191,6 +220,7 @@ impl Agent {
                 .advertised()
                 .tool_for(exec.pending.request_id, &tc.name);
             let safety = self.safety().clone();
+            let tools = self.tools().clone();
             let channels = self.channels.clone();
             // Authority is issued before the task is spawned: it borrows the
             // agent, which a `'static` task cannot.
@@ -213,19 +243,7 @@ impl Agent {
                     .as_ref()
                     .map_or_else(Vec::new, |tool| sensitive_params(tool.as_ref()));
 
-                let result = match (tool.as_ref(), job_ctx) {
-                    (Some(tool), Ok(job_ctx)) => {
-                        crate::tools::execute::execute_resolved_tool_with_safety(
-                            tool.as_ref(),
-                            &safety,
-                            &tc.arguments,
-                            &job_ctx,
-                        )
-                        .await
-                    }
-                    (None, _) => Err(advertised_missing(&tc.name)),
-                    (_, Err(error)) => Err(error),
-                };
+                let result = run_deferred_call(tool, &tools, &safety, &tc, job_ctx).await;
 
                 let sanitized =
                     crate::tools::execute::sanitized_status_result(&safety, &tc.name, &result);

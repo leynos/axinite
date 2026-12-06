@@ -23,14 +23,14 @@ use super::deferred_exec::DeferredEnv;
 use super::deferred_preflight::DeferredPreflightOutcome;
 
 /// Context for entering deferred approval.
-struct DeferredApprovalContext<'a> {
-    scope: &'a TurnScope,
-    approval_idx: usize,
-    tc: crate::llm::ToolCall,
-    tool: Arc<dyn crate::tools::Tool>,
-    deferred_tool_calls: &'a [crate::llm::ToolCall],
-    context_messages: &'a [ChatMessage],
-    pending: &'a PendingApproval,
+pub(super) struct DeferredApprovalContext<'a> {
+    pub(super) scope: &'a TurnScope,
+    pub(super) approval_idx: usize,
+    pub(super) tc: crate::llm::ToolCall,
+    pub(super) tool: Arc<dyn crate::tools::Tool>,
+    pub(super) deferred_tool_calls: &'a [crate::llm::ToolCall],
+    pub(super) context_messages: &'a [ChatMessage],
+    pub(super) pending: &'a PendingApproval,
 }
 
 /// Deferred flow parameter object for bundling co-travelling arguments.
@@ -124,17 +124,39 @@ fn live_continuation(
 
 impl Agent {
     /// Send a `ToolResult` preview of sanitized, non-empty `content`.
-    async fn send_result_preview(&self, scope: &TurnScope, tool_name: &str, content: &str) {
+    async fn send_result_preview(
+        &self,
+        scope: &TurnScope,
+        tc: &crate::llm::ToolCall,
+        content: &str,
+        pending: &PendingApproval,
+    ) {
+        let tool = self.advertised().tool_for(pending.request_id, &tc.name);
+        let sensitive: Vec<String> = tool.as_ref().map_or_else(Vec::new, |tool| {
+            tool.sensitive_params()
+                .iter()
+                .map(|parameter| (*parameter).to_string())
+                .collect()
+        });
+        let names: Vec<&str> = sensitive.iter().map(String::as_str).collect();
+        let Some(clean) =
+            crate::tools::execute::preview_without_sensitive_values(content, &tc.arguments, &names)
+        else {
+            return;
+        };
         let preview = crate::agent::dispatcher::truncate_for_preview(
-            content,
+            &clean,
             crate::agent::dispatcher::PREVIEW_MAX_CHARS,
         );
+        if preview.is_empty() {
+            return;
+        }
         let _ = self
             .channels
             .send_status(
                 &scope.env.channel,
                 StatusUpdate::ToolResult {
-                    name: tool_name.to_string(),
+                    name: tc.name.clone(),
                     preview,
                 },
                 &scope.env.metadata,
@@ -179,7 +201,7 @@ impl Agent {
 
             // Send ToolResult preview using sanitized content (only on success and non-empty)
             if !is_deferred_error && !deferred_content.is_empty() {
-                self.send_result_preview(scope, &tc.name, &deferred_content)
+                self.send_result_preview(scope, &tc, &deferred_content, pending)
                     .await;
             }
 
@@ -212,7 +234,7 @@ impl Agent {
     }
 
     /// Enter deferred approval mode and notify.
-    async fn enter_deferred_approval_and_notify(
+    pub(super) async fn enter_deferred_approval_and_notify(
         &self,
         ctx: DeferredApprovalContext<'_>,
     ) -> SubmissionResult {
@@ -286,6 +308,7 @@ impl Agent {
                 flow.scope,
                 &flow.deferred_tool_calls,
                 &flow.pending.permitted_tools,
+                flow.pending.request_id,
             )
             .await;
 

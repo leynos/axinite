@@ -14,6 +14,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use axinite::tools::monty::exec_code::ExecCodeTool;
+use axinite::tools::monty::runner::HelperProgram;
 use axinite::tools::{ApprovalRequirement, NativeTool, ToolError};
 use serde_json::{Value, json};
 use support::{context_with, context_with_policy, policy, run, skip_without_helper, stub};
@@ -199,17 +200,22 @@ async fn executions_beyond_the_permit_pool_fail_fast() {
         return;
     };
     let ctx = Arc::new(context_with(vec![], &[]).await);
+    // One permit shared by every task: the seventh and eighth runs must be
+    // refused fast rather than queued.
+    let pool = Arc::new(tokio::sync::Semaphore::new(1));
     let mut tasks = Vec::new();
     for _ in 0..8 {
         let helper = helper.clone();
         let ctx = Arc::clone(&ctx);
+        let pool = Arc::clone(&pool);
         tasks.push(tokio::spawn(async move {
             let params = json!({
                 "code": "while True:\n    pass",
                 "allowed_tools": [],
                 "limits": {"deadline_ms": 2000}
             });
-            NativeTool::execute(&ExecCodeTool::with_helper(helper), params, &ctx).await
+            let tool = ExecCodeTool::with_dependencies(Ok(HelperProgram::at(helper)), pool, None);
+            NativeTool::execute(&tool, params, &ctx).await
         }));
     }
     let mut overloaded = 0;

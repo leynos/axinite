@@ -88,9 +88,9 @@ pub(super) fn scrub_run_error(error: RunError, sensitive: &[String]) -> ToolErro
     }
 }
 
-/// Whether `message` may have been cut inside a sensitive value.
+/// Whether `message` was cut and must be withheld for a sensitive request.
 fn truncated(message: &str, sensitive: &[String]) -> bool {
-    !sensitive.is_empty() && message.len() >= crate::tools::monty::MAX_DIAGNOSTIC_BYTES
+    !sensitive.is_empty() && message.contains(crate::tools::monty::TRUNCATION_MARKER)
 }
 
 /// Whether the run error's detail may have been cut inside a sensitive value.

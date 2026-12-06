@@ -4,6 +4,8 @@
 //! pipeline used by all agentic loop consumers (chat, job, container) and the
 //! scheduler's subtask execution.
 
+use std::sync::Arc;
+
 use crate::context::JobContext;
 use crate::error::Error;
 use crate::llm::ChatMessage;
@@ -290,3 +292,83 @@ pub async fn execute_tool_simple(
 
 #[cfg(test)]
 mod tests;
+
+/// Remove a call's sensitive parameter values from display text.
+///
+/// A status preview must not repeat a value the caller marked sensitive, even
+/// when the tool itself echoed it. Values shorter than four characters cannot
+/// be replaced without mangling ordinary prose, so the preview is withheld
+/// (`None`) when one is present.
+pub fn preview_without_sensitive_values(
+    text: &str,
+    params: &serde_json::Value,
+    sensitive: &[&str],
+) -> Option<String> {
+    let mut values = Vec::new();
+    for name in sensitive {
+        if let Some(value) = params.get(*name) {
+            collect_sensitive_leaves(value, &mut values);
+        }
+    }
+    if values
+        .iter()
+        .any(|value| !value.is_empty() && value.len() < 4)
+    {
+        return None;
+    }
+    let mut clean = text.to_string();
+    for value in values {
+        if !value.is_empty() {
+            clean = clean.replace(&value, "[REDACTED]");
+        }
+    }
+    Some(clean)
+}
+
+/// Collect the scalar leaves of one sensitive parameter.
+fn collect_sensitive_leaves(value: &serde_json::Value, out: &mut Vec<String>) {
+    match value {
+        serde_json::Value::String(text) => out.push(text.clone()),
+        serde_json::Value::Array(items) => {
+            items
+                .iter()
+                .for_each(|item| collect_sensitive_leaves(item, out));
+        }
+        serde_json::Value::Object(map) => {
+            map.values()
+                .for_each(|item| collect_sensitive_leaves(item, out));
+        }
+        serde_json::Value::Number(number) => out.push(number.to_string()),
+        serde_json::Value::Bool(flag) => out.push(flag.to_string()),
+        serde_json::Value::Null => {}
+    }
+}
+
+/// Refuse a call whose advertised implementation is no longer the live one.
+///
+/// The dispatcher and the approval continuations may only run the object the
+/// model was offered. A registration removed or replaced after advertisement
+/// is refused, so neither the stale object nor its replacement runs.
+///
+/// # Errors
+///
+/// Returns an invalid-parameter error naming the removed or replaced tool.
+pub async fn verify_pinned(
+    tools: &ToolRegistry,
+    name: &str,
+    advertised: &Arc<dyn crate::tools::Tool>,
+) -> Result<(), Error> {
+    match tools.get(name).await {
+        Some(current) if Arc::ptr_eq(&current, advertised) => Ok(()),
+        Some(_) => Err(crate::error::ToolError::InvalidParameters {
+            name: name.to_string(),
+            reason: "the tool was replaced after it was advertised; re-run the request".to_string(),
+        }
+        .into()),
+        None => Err(crate::error::ToolError::InvalidParameters {
+            name: name.to_string(),
+            reason: "the tool was removed after it was advertised; re-run the request".to_string(),
+        }
+        .into()),
+    }
+}

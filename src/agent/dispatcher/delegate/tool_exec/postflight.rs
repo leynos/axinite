@@ -4,7 +4,6 @@
 //! indexed outcome back into both thread history and the reasoning context.
 
 use crate::agent::dispatcher::delegate::ChatDelegate;
-use crate::agent::dispatcher::{PREVIEW_MAX_CHARS, truncate_for_preview};
 use crate::channels::StatusUpdate;
 use crate::error::Error;
 use crate::llm::{ChatMessage, ReasoningContext};
@@ -165,7 +164,7 @@ async fn report_tool_failure(
 ) {
     let error_msg = format!("Tool '{}' failed: {}", tool.tc.name, error);
     let (preview_text, wrapped_text) = sanitize_output(delegate, &tool.tc.name, &error_msg);
-    let preview = truncate_for_preview(&preview_text, PREVIEW_MAX_CHARS);
+    let preview = preview::preview_for(delegate, tool.tc, &preview_text);
     let name = tool.tc.name.clone();
     fold_into_context(
         delegate,
@@ -177,7 +176,7 @@ async fn report_tool_failure(
         reason_ctx,
     )
     .await;
-    if !preview.is_empty() {
+    if let Some(preview) = preview {
         send_result_preview(delegate, &name, preview).await;
     }
 }
@@ -204,19 +203,19 @@ async fn send_result_preview(delegate: &ChatDelegate<'_>, tool_name: &str, previ
 /// `None` for image sentinels and empty previews.
 async fn render_tool_output(
     delegate: &ChatDelegate<'_>,
-    tool_name: &str,
+    tc: &crate::llm::ToolCall,
     output: &str,
 ) -> (String, Option<String>) {
-    let is_image_sentinel = maybe_emit_image_sentinel(delegate, tool_name, output).await;
+    let is_image_sentinel = maybe_emit_image_sentinel(delegate, &tc.name, output).await;
     let shown = if is_image_sentinel {
         image_sentinel_summary(output).unwrap_or_else(|| "[Image generated]".to_string())
     } else {
         output.to_string()
     };
-    let (preview_text, wrapped_text) = sanitize_output(delegate, tool_name, &shown);
-    let preview = truncate_for_preview(&preview_text, PREVIEW_MAX_CHARS);
-    let show = !is_image_sentinel && !preview.is_empty();
-    (wrapped_text, show.then_some(preview))
+    let (preview_text, wrapped_text) = sanitize_output(delegate, &tc.name, &shown);
+    let preview = preview::preview_for(delegate, tc, &preview_text);
+    let show = !is_image_sentinel && preview.is_some();
+    (wrapped_text, show.then_some(preview).flatten())
 }
 
 /// Process post-flight for a single runnable tool.
@@ -237,7 +236,7 @@ pub(super) async fn process_runnable_tool(
         }
     };
 
-    let (result_content, preview) = render_tool_output(delegate, &tc.name, output).await;
+    let (result_content, preview) = render_tool_output(delegate, tc, output).await;
     if let Some(preview) = preview {
         send_result_preview(delegate, &tc.name, preview).await;
     }
@@ -265,6 +264,8 @@ pub(super) async fn process_runnable_tool(
 
     auth_instructions
 }
+
+mod preview;
 
 /// Emit image sentinel status update if applicable.
 pub(in crate::agent::dispatcher::delegate) async fn maybe_emit_image_sentinel(

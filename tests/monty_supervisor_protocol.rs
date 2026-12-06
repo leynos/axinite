@@ -225,8 +225,11 @@ async fn a_crashed_helper_is_followed_by_a_successful_run() {
     );
     let ctx = context_with(vec![], &[]).await;
     let broker = ctx.monty_broker().expect("broker");
+    // One permit: the healthy run can only start if the crashed run released
+    // its slot.
+    let shared_pool = Arc::new(Semaphore::new(1));
 
-    let crashed = Supervisor::with_pool(HelperProgram::at(&crashing), pool())
+    let crashed = Supervisor::with_pool(HelperProgram::at(&crashing), Arc::clone(&shared_pool))
         .run(request("crashed-run"), &broker, &ctx)
         .await;
     assert!(
@@ -234,10 +237,12 @@ async fn a_crashed_helper_is_followed_by_a_successful_run() {
         "a helper that exits mid-run must fail the run, got {crashed:?}"
     );
 
-    let healthy = run(&helper, &ctx, "return {'state': {}}", &[]).await;
+    let healthy = Supervisor::with_pool(HelperProgram::at(&helper), Arc::clone(&shared_pool))
+        .run(request("healthy-run"), &broker, &ctx)
+        .await;
     assert!(
         healthy.is_ok(),
-        "the next run should succeed from the same admission pool: {healthy:?}"
+        "the next run should succeed from the release of the crashed run's slot: {healthy:?}"
     );
 }
 

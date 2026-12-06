@@ -2,6 +2,14 @@
 
 use super::*;
 
+/// The processed preview, with the call's sensitive values withheld.
+struct PrimaryPreview<'a> {
+    env: &'a MsgEnv,
+    pending: &'a PendingApproval,
+    tool_result: &'a Result<String, Error>,
+    sensitive: &'a [String],
+}
+
 /// The primary call's completion, as the status sink needs it.
 struct PrimaryReport<'a> {
     env: &'a MsgEnv,
@@ -74,13 +82,20 @@ impl Agent {
             .tool_for(pending.request_id, &pending.tool_name);
         let tool_result = match tool.as_ref() {
             Some(tool) => {
-                crate::tools::execute::execute_resolved_tool_with_safety(
-                    tool.as_ref(),
-                    self.safety(),
-                    &pending.parameters,
-                    job_ctx,
-                )
-                .await
+                match crate::tools::execute::verify_pinned(self.tools(), &pending.tool_name, tool)
+                    .await
+                {
+                    Ok(()) => {
+                        crate::tools::execute::execute_resolved_tool_with_safety(
+                            tool.as_ref(),
+                            self.safety(),
+                            &pending.parameters,
+                            job_ctx,
+                        )
+                        .await
+                    }
+                    Err(error) => Err(error),
+                }
             }
             None => Err(super::super::deferred_exec::advertised_missing(
                 &pending.tool_name,
@@ -94,7 +109,19 @@ impl Agent {
             tool: tool_ref.as_deref(),
         })
         .await;
-        self.send_primary_preview(env, pending, &tool_result).await;
+        let sensitive: Vec<String> = tool_ref.as_ref().map_or_else(Vec::new, |tool| {
+            tool.sensitive_params()
+                .iter()
+                .map(|parameter| (*parameter).to_string())
+                .collect()
+        });
+        self.send_primary_preview(PrimaryPreview {
+            env,
+            pending,
+            tool_result: &tool_result,
+            sensitive: &sensitive,
+        })
+        .await;
 
         (tool_result, tool_ref)
     }
@@ -131,12 +158,13 @@ impl Agent {
     }
 
     /// Send the processed result preview when there is one.
-    async fn send_primary_preview(
-        &self,
-        env: &MsgEnv,
-        pending: &PendingApproval,
-        tool_result: &Result<String, Error>,
-    ) {
+    async fn send_primary_preview(&self, preview: PrimaryPreview<'_>) {
+        let PrimaryPreview {
+            env,
+            pending,
+            tool_result,
+            sensitive,
+        } = preview;
         if tool_result.is_err() {
             return;
         }
@@ -146,13 +174,21 @@ impl Agent {
             &pending.tool_call_id,
             tool_result,
         );
-        if processed.is_empty() {
-            return;
-        }
-        let preview = crate::agent::dispatcher::truncate_for_preview(
+        let names: Vec<&str> = sensitive.iter().map(String::as_str).collect();
+        let Some(clean) = crate::tools::execute::preview_without_sensitive_values(
             &processed,
+            &pending.parameters,
+            &names,
+        ) else {
+            return;
+        };
+        let preview = crate::agent::dispatcher::truncate_for_preview(
+            &clean,
             crate::agent::dispatcher::PREVIEW_MAX_CHARS,
         );
+        if preview.is_empty() {
+            return;
+        }
         let _ = self
             .channels
             .send_status(

@@ -10,6 +10,9 @@ use pretty_assertions::assert_eq;
 use uuid::Uuid;
 
 use super::*;
+
+#[path = "tests/restage.rs"]
+mod restage;
 use crate::agent::cost_guard::{CostGuard, CostGuardConfig};
 use crate::agent::{AgentDeps, SessionManager};
 use crate::channels::ChannelManager;

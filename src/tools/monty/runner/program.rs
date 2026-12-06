@@ -25,6 +25,17 @@ pub enum HelperUnavailable {
     MissingSibling,
 }
 
+impl std::fmt::Display for HelperUnavailable {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::RelativeOverride => {
+                formatter.write_str("AXINITE_MONTY_HELPER is not an absolute path")
+            }
+            Self::MissingSibling => formatter.write_str("no helper was found beside axinite"),
+        }
+    }
+}
+
 impl HelperProgram {
     /// Uses an explicit executable path.
     ///

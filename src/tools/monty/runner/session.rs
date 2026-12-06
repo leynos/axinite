@@ -15,6 +15,20 @@ pub(super) struct Session<'a, W, R> {
     pub(super) deadline: tokio::time::Instant,
 }
 
+/// The error to report when a refusal could not be delivered.
+///
+/// A post-dispatch failure must survive a broken control pipe: the tool's
+/// effect already happened, so reporting only the transport error would lose
+/// the fact that retrying is unsafe.
+fn undelivered(error: RunError, reported: Option<&RunError>) -> RunError {
+    match reported {
+        Some(RunError::PostDispatchFailure(message)) => RunError::PostDispatchFailure(format!(
+            "{message}; the refusal could not be delivered: {error}"
+        )),
+        _ => error,
+    }
+}
+
 /// Why a broker denial ends the run.
 ///
 /// A denial raised after the tool ran is a delivery failure, not a refusal:
@@ -196,7 +210,7 @@ impl<W: AsyncWrite + Unpin, R: AsyncRead + Unpin> Session<'_, W, R> {
         if tokio::time::Instant::now() >= self.deadline {
             return Err(RunError::Timeout);
         }
-        write_message(
+        if let Err(error) = write_message(
             self.stdin,
             &ParentToHelper::ResumeRun(ResumeRun {
                 run_id: self.request.run_id.clone(),
@@ -204,7 +218,10 @@ impl<W: AsyncWrite + Unpin, R: AsyncRead + Unpin> Session<'_, W, R> {
                 outcome,
             }),
         )
-        .await?;
+        .await
+        {
+            return Err(undelivered(error, denial.as_ref()));
+        }
         Ok(denial)
     }
 }

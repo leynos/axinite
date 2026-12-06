@@ -168,10 +168,12 @@ fn an_unknown_limit_key_is_rejected() {
 #[test]
 fn a_diagnostic_truncated_inside_a_sensitive_value_is_withheld() {
     let sensitive = vec!["A".repeat(crate::tools::monty::MAX_DIAGNOSTIC_BYTES + 1)];
-    let error = scrub_run_error(
-        RunError::ScriptError("A".repeat(crate::tools::monty::MAX_DIAGNOSTIC_BYTES)),
-        &sensitive,
+    let cut = format!(
+        "{}{}",
+        "A".repeat(crate::tools::monty::MAX_DIAGNOSTIC_BYTES),
+        crate::tools::monty::TRUNCATION_MARKER
     );
+    let error = scrub_run_error(RunError::ScriptError(cut), &sensitive);
 
     let ToolError::ExecutionFailed(message) = error else {
         panic!("the error class must not change: {error:?}");
@@ -241,4 +243,86 @@ fn the_limit_boundaries_are_enforced() {
             "{key}={value}: {error:?}"
         );
     }
+}
+
+async fn empty_authority_context() -> JobContext {
+    use crate::tools::monty::broker::{BrokerServices, CallerPolicy};
+
+    let services = BrokerServices {
+        tools: Arc::new(crate::tools::ToolRegistry::new()),
+        safety: Arc::new(crate::safety::SafetyLayer::new(
+            &crate::config::SafetyConfig {
+                max_output_length: 100_000,
+                injection_check_enabled: false,
+            },
+        )),
+        hooks: None,
+        policy: CallerPolicy {
+            user_id: "test".to_string(),
+            hook_context: "test".to_string(),
+            auto_approved: Default::default(),
+            permitted: Default::default(),
+        },
+    };
+    let broker = BrokerContext::new(services, &[])
+        .await
+        .expect("an empty broker is valid");
+    let mut ctx = JobContext::default();
+    ctx.set_monty_broker(Arc::new(broker));
+    ctx
+}
+
+#[tokio::test]
+async fn an_unavailable_helper_reports_its_reason() {
+    for (reason, fragment) in [
+        (
+            crate::tools::monty::runner::HelperUnavailable::RelativeOverride,
+            "absolute",
+        ),
+        (
+            crate::tools::monty::runner::HelperUnavailable::MissingSibling,
+            "beside",
+        ),
+    ] {
+        let ctx = empty_authority_context().await;
+        let tool = ExecCodeTool::with_dependencies(
+            Err(reason),
+            Arc::new(tokio::sync::Semaphore::new(1)),
+            None,
+        );
+
+        let error = NativeTool::execute(
+            &tool,
+            json!({"code": "return {'state': {}}", "allowed_tools": []}),
+            &ctx,
+        )
+        .await
+        .expect_err("the helper is unavailable");
+
+        assert!(
+            matches!(&error, ToolError::ExecutionFailed(message) if message.contains(fragment)),
+            "{reason:?}: {error:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_foreign_authority_is_refused() {
+    struct Foreign;
+
+    let ctx = JobContext {
+        authority: crate::context::ToolAuthority::new(Arc::new(Foreign)),
+        ..JobContext::default()
+    };
+    let tool = ExecCodeTool::with_helper("/nonexistent/axinite-monty-helper");
+
+    let error = NativeTool::execute(
+        &tool,
+        json!({"code": "return {'state': {}}", "allowed_tools": []}),
+        &ctx,
+    )
+    .await
+    .expect_err("a foreign authority must be refused");
+
+    assert!(matches!(error, ToolError::NotAuthorized(_)), "{error:?}");
 }

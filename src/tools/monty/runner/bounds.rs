@@ -7,8 +7,9 @@ pub(super) fn truncate(message: String) -> String {
     if message.len() <= MAX {
         return message;
     }
-    let cut = floor_char_boundary(&message, MAX);
-    message[..cut].to_string()
+    let marker = crate::tools::monty::TRUNCATION_MARKER;
+    let cut = floor_char_boundary(&message, MAX - marker.len());
+    format!("{}{marker}", &message[..cut])
 }
 
 /// Appends `text` to `output` without exceeding `limit` bytes.
@@ -46,8 +47,12 @@ mod tests {
         let long = format!("{}x", "é".repeat(8 * 1024 / 2));
         assert!(long.len() > 8 * 1024);
         let truncated = truncate(long);
-        assert_eq!(truncated.len(), 8 * 1024);
-        assert!(truncated.chars().all(|character| character == 'é'));
+        assert!(truncated.len() <= 8 * 1024);
+        assert!(truncated.ends_with(crate::tools::monty::TRUNCATION_MARKER));
+        let body = truncated
+            .strip_suffix(crate::tools::monty::TRUNCATION_MARKER)
+            .expect("the marker is present");
+        assert!(body.chars().all(|character| character == 'é'));
     }
 
     #[test]

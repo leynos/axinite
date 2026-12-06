@@ -183,6 +183,7 @@ async fn advertise_all(agent: &Agent, delegate: &ChatDelegate<'_>) {
         .unwrap_or_else(std::sync::PoisonError::into_inner) = advertised;
 }
 
+mod batch_split;
 mod snapshot;
 
 #[rstest]

@@ -7,6 +7,9 @@ use monty_protocol::{HelperToParent, HostCall, Terminal, TerminalOutcome, encode
 use tokio::io::{AsyncReadExt, AsyncWriteExt, duplex};
 
 use super::*;
+
+#[path = "tests/delivery.rs"]
+mod delivery;
 use crate::config::SafetyConfig;
 use crate::safety::SafetyLayer;
 use crate::tools::monty::broker::{BrokerServices, CallerPolicy};
@@ -287,4 +290,30 @@ fn an_after_dispatch_denial_is_a_post_dispatch_failure() {
     );
     assert!(matches!(denial_error(&early), RunError::ToolDenied(_)));
     assert!(!early.after_dispatch);
+}
+
+#[test]
+fn an_undelivered_post_dispatch_refusal_keeps_its_signal() {
+    let post_dispatch =
+        RunError::PostDispatchFailure("the result exceeded the frame limit".to_string());
+    let error = undelivered(
+        RunError::RuntimeCrash("cannot write to the helper".to_string()),
+        Some(&post_dispatch),
+    );
+    assert!(matches!(
+        error,
+        RunError::PostDispatchFailure(message) if message.contains("exceeded the frame limit")
+    ));
+
+    let early = RunError::ToolDenied(BrokerDenial::new(
+        monty_protocol::DenialCode::NotAllowed,
+        "tool is not selected",
+    ));
+    assert!(matches!(
+        undelivered(
+            RunError::RuntimeCrash("cannot write to the helper".to_string()),
+            Some(&early)
+        ),
+        RunError::RuntimeCrash(_)
+    ));
 }

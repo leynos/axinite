@@ -41,10 +41,7 @@ async fn a_relative_override_names_the_override_in_the_skip() {
 #[cfg(unix)]
 #[tokio::test]
 async fn a_reachable_helper_passes_every_probe() {
-    let Some(jq) = jq_path() else {
-        eprintln!("skipping: jq is not on PATH");
-        return;
-    };
+    let jq = jq_path().expect("jq is required by the repository's workflow contracts");
     let directory = tempfile::tempdir().expect("temp dir");
     let script = directory.path().join("stub-helper.sh");
     let body = STUB_HELPER.replace("__JQ__", &jq.display().to_string());

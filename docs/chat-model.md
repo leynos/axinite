@@ -238,8 +238,9 @@ Attachment-derived transcripts and extracted document text are appended later,
 after that specific gate has already run.
 
 The retry-specific message cleanup helpers `compact_messages_for_retry()` and
-`strip_internal_tool_call_text()` now live in
-`src/agent/dispatcher/delegate/loops.rs`.
+`strip_internal_tool_call_text()` are defined in
+`src/agent/dispatcher/types.rs`; `loops.rs` calls
+`compact_messages_for_retry()` on the context-length retry path.
 
 ### 4.4 Session resolution and thread hydration
 
@@ -423,9 +424,11 @@ That becomes `PendingApproval` on the thread, and the agent emits
 `StatusUpdate::ApprovalNeeded`. The turn does not receive a normal assistant
 text response at that point.
 
-The approval gating and auth detection logic live in
-`src/agent/dispatcher/delegate/tool_exec/execution.rs`, while the
-resume-from-approval flow lives in `src/agent/thread_ops/approval.rs`.
+Approval gating lives in
+`src/agent/dispatcher/delegate/tool_exec/preflight.rs`, pending-approval
+construction in `tool_exec/mod.rs`, and auth detection in
+`tool_exec/postflight.rs` (`handle_auth_barrier()`); the resume-from-approval
+flow lives in `src/agent/thread_ops/approval.rs`.
 
 When the user approves or denies the request, the browser sends a serialized
 `ExecApproval` message back into the same gateway message pipeline. The agent
@@ -608,17 +611,17 @@ Table 8. Thread states and how chat actions move between them.
 
 Table 9. High-value actions in the chat path.
 
-| Action               | Input                                              | Output                                          | Evidence                                                                                   |
-| -------------------- | -------------------------------------------------- | ----------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| Send chat message    | `SendMessageRequest` or `WsClientMessage::Message` | `IncomingMessage`                               | `src/channels/web/handlers/chat.rs`, `src/channels/web/ws.rs`                              |
-| Start turn           | normalized message plus resolved thread            | in-memory turn plus durable user record         | `src/agent/thread_ops/turn_execution.rs`                                                   |
-| Run model iteration  | `ReasoningContext`                                 | assistant text or tool-call batch               | `src/agent/dispatcher/mod.rs`                                                              |
-| Execute tool batch   | tool calls                                         | status events plus `tool_result` messages       | `src/agent/dispatcher/delegate/tool_exec/execution.rs`, `src/tools/execute.rs`             |
-| Suspend for approval | approval-required tool call                        | `PendingApproval` plus SSE event                | `src/agent/dispatcher/delegate/tool_exec/execution.rs`, `src/agent/thread_ops/approval.rs` |
-| Submit approval      | approval REST or WebSocket message                 | resumed suspended context                       | `src/channels/web/handlers/chat_auth.rs`, `src/channels/web/ws.rs`                         |
-| Enter auth mode      | auth-required tool result                          | `PendingAuth` plus auth event                   | `src/agent/dispatcher/delegate/tool_exec/execution.rs`, `src/agent/session.rs`             |
-| Submit auth token    | auth REST or WebSocket request                     | extension activation attempt and auth broadcast | `src/channels/web/handlers/chat_auth.rs`, `src/channels/web/ws.rs`                         |
-| Load history         | thread query                                       | `HistoryResponse`                               | `src/channels/web/handlers/chat_history.rs`                                                |
+| Action               | Input                                              | Output                                          | Evidence                                                                                                       |
+| -------------------- | -------------------------------------------------- | ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| Send chat message    | `SendMessageRequest` or `WsClientMessage::Message` | `IncomingMessage`                               | `src/channels/web/handlers/chat.rs`, `src/channels/web/ws.rs`                                                  |
+| Start turn           | normalized message plus resolved thread            | in-memory turn plus durable user record         | `src/agent/thread_ops/turn_execution.rs`                                                                       |
+| Run model iteration  | `ReasoningContext`                                 | assistant text or tool-call batch               | `src/agent/dispatcher/mod.rs`                                                                                  |
+| Execute tool batch   | tool calls                                         | status events plus `tool_result` messages       | `src/agent/dispatcher/delegate/tool_exec/execution.rs`, `src/tools/execute.rs`                                 |
+| Suspend for approval | approval-required tool call                        | `PendingApproval` plus SSE event                | `src/agent/dispatcher/delegate/tool_exec/preflight.rs`, `tool_exec/mod.rs`, `src/agent/thread_ops/approval.rs` |
+| Submit approval      | approval REST or WebSocket message                 | resumed suspended context                       | `src/channels/web/handlers/chat_auth.rs`, `src/channels/web/ws.rs`                                             |
+| Enter auth mode      | auth-required tool result                          | `PendingAuth` plus auth event                   | `src/agent/dispatcher/delegate/tool_exec/postflight.rs`, `src/agent/session.rs`                                |
+| Submit auth token    | auth REST or WebSocket request                     | extension activation attempt and auth broadcast | `src/channels/web/handlers/chat_auth.rs`, `src/channels/web/ws.rs`                                             |
+| Load history         | thread query                                       | `HistoryResponse`                               | `src/channels/web/handlers/chat_history.rs`                                                                    |
 
 ## 7. Constraints, trade-offs, and risks
 
@@ -669,7 +672,8 @@ chat loop.
 - `src/agent/dispatcher/mod.rs`
 - `src/agent/dispatcher/delegate/mod.rs`
 - `src/agent/dispatcher/delegate/loops.rs`
-- `src/agent/dispatcher/delegate/tool_exec/execution.rs`
+- `src/agent/dispatcher/delegate/tool_exec/` (`mod.rs`, `preflight.rs`,
+  `execution.rs`, `postflight.rs`, `recording.rs`)
 - `src/agent/session.rs`
 - `src/agent/session_manager.rs`
 - `src/agent/thread_ops/`

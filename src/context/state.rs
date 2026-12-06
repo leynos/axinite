@@ -45,7 +45,10 @@ pub struct StateTransition {
 /// A tool that mediates privileged work needs authority the ordinary
 /// parameter bag cannot supply. The context layer carries that capability
 /// without naming the tool domain that issued it, so the core model keeps no
-/// dependency on any one tool family. The tool narrows to its own authority
+/// dependency on any one tool family. Erasure is required because the shared
+/// `Tool` trait passes only `params` and `&JobContext` to every native, WASM
+/// and MCP implementation; a typed broker parameter cannot reach `exec_code`
+/// without changing that public trait. The tool narrows to its own authority
 /// type and refuses to run when the capability is absent or different.
 #[derive(Clone, Default)]
 pub struct ToolAuthority(Option<Arc<dyn std::any::Any + Send + Sync>>);

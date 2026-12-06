@@ -16,7 +16,14 @@ pub mod broker;
 pub mod capabilities;
 pub mod exec_code;
 pub mod runner;
-mod telemetry;
+pub(crate) mod telemetry;
+
+/// Appended when a diagnostic is cut at [`MAX_DIAGNOSTIC_BYTES`].
+///
+/// The marker makes a cut explicit: `exec_code` withholds a marked message
+/// whenever a sensitive input is present, rather than inferring truncation
+/// from the message's length.
+pub(crate) const TRUNCATION_MARKER: &str = " [truncated]";
 
 /// The largest diagnostic text retained from a helper or guest error.
 ///
