@@ -184,7 +184,7 @@ async fn each_deferred_exec_code_call_issues_its_own_authority() {
     let agent = make_agent().await;
     let pending = pending();
     let exec = env(&pending);
-    advertise(&agent, &pending, &["alpha", "beta"]).await;
+    advertise(&agent, &pending, &["alpha", "beta", "exec_code"]).await;
 
     let first = agent
         .deferred_job_context(
@@ -218,7 +218,7 @@ async fn a_deferred_ordinary_tool_runs_without_a_broker() {
     let agent = make_agent().await;
     let pending = pending();
     let exec = env(&pending);
-    advertise(&agent, &pending, &["alpha", "beta"]).await;
+    advertise(&agent, &pending, &["alpha", "beta", "exec_code"]).await;
 
     let ctx = agent
         .deferred_job_context(&exec, "deferred_tool", &serde_json::json!({}))
@@ -237,7 +237,7 @@ async fn a_deferred_exec_code_outside_the_ceiling_is_refused() {
     let mut pending = pending();
     pending.permitted_tools = vec!["alpha".to_string()];
     let exec = env(&pending);
-    advertise(&agent, &pending, &["alpha", "beta"]).await;
+    advertise(&agent, &pending, &["alpha", "beta", "exec_code"]).await;
 
     let refused = agent
         .deferred_job_context(
@@ -270,7 +270,7 @@ async fn a_deferred_exec_code_reaches_its_tool_with_a_broker() {
     .await;
     let pending = pending();
     let exec = env(&pending);
-    advertise(&agent, &pending, &["alpha", "beta"]).await;
+    advertise(&agent, &pending, &["alpha", "beta", "exec_code"]).await;
 
     let results = agent
         .execute_runnable_deferred(&[exec_code_call("call-1", "alpha")], &exec)
@@ -298,7 +298,7 @@ async fn a_parallel_deferred_batch_issues_authority_per_call() {
     .await;
     let pending = pending();
     let exec = env(&pending);
-    advertise(&agent, &pending, &["alpha", "beta"]).await;
+    advertise(&agent, &pending, &["alpha", "beta", "exec_code"]).await;
 
     let results = agent
         .execute_runnable_deferred(
@@ -329,7 +329,7 @@ async fn an_ordinary_deferred_tool_does_not_inherit_the_primary_broker() {
     let agent = make_agent().await;
     let pending = pending();
     let first = env(&pending);
-    advertise(&agent, &pending, &["alpha", "beta"]).await;
+    advertise(&agent, &pending, &["alpha", "beta", "exec_code"]).await;
     let primary = agent
         .deferred_job_context(
             &first,

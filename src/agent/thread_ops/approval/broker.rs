@@ -52,6 +52,11 @@ impl AdvertisedStore {
         self.lock().remove(&request_id);
     }
 
+    /// One advertised implementation recorded for a request.
+    pub(crate) fn tool_for(&self, request_id: Uuid, name: &str) -> Option<Arc<dyn Tool>> {
+        self.get(request_id)?.get(name).cloned()
+    }
+
     /// The snapshot recorded for a request, if this process still holds it.
     ///
     /// A pending approval authorizes several calls (the primary `exec_code`

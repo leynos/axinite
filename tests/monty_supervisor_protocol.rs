@@ -9,12 +9,22 @@
 #[path = "support/monty.rs"]
 mod support;
 
+use std::sync::Arc;
 use std::time::Duration;
 
+use tokio::sync::Semaphore;
+
 use axinite::tools::ToolError;
-use axinite::tools::monty::runner::{HelperProgram, RunError, RunLimits, RunRequest, Supervisor};
+use axinite::tools::monty::runner::{
+    HelperProgram, MAX_CONCURRENT_RUNS, RunError, RunLimits, RunRequest, Supervisor,
+};
 use serde_json::json;
 use support::{context_with, run, skip_without_helper, write_frames, write_script};
+
+/// A fresh admission pool for one test, so parallel tests cannot contend.
+fn pool() -> Arc<Semaphore> {
+    Arc::new(Semaphore::new(MAX_CONCURRENT_RUNS))
+}
 
 fn request(run_id: &str) -> RunRequest {
     RunRequest {
@@ -61,7 +71,7 @@ async fn a_callback_for_another_run_is_refused() {
 
     let ctx = context_with(vec![], &[]).await;
     let broker = ctx.monty_broker().expect("broker");
-    let error = Supervisor::with_pool(HelperProgram::at(&script), Supervisor::global_permits())
+    let error = Supervisor::with_pool(HelperProgram::at(&script), pool())
         .run(request("fixed-run"), &broker, &ctx)
         .await
         .expect_err("foreign callback");
@@ -101,7 +111,7 @@ async fn a_replayed_callback_id_is_refused() {
     );
     let ctx = context_with(vec![tool], &["echo"]).await;
     let broker = ctx.monty_broker().expect("broker");
-    let error = Supervisor::with_pool(HelperProgram::at(&script), Supervisor::global_permits())
+    let error = Supervisor::with_pool(HelperProgram::at(&script), pool())
         .run(request("fixed-run"), &broker, &ctx)
         .await
         .expect_err("replayed callback id");
@@ -131,7 +141,7 @@ async fn a_terminal_for_another_run_is_refused() {
 
     let ctx = context_with(vec![], &[]).await;
     let broker = ctx.monty_broker().expect("broker");
-    let error = Supervisor::with_pool(HelperProgram::at(&script), Supervisor::global_permits())
+    let error = Supervisor::with_pool(HelperProgram::at(&script), pool())
         .run(request("fixed-run"), &broker, &ctx)
         .await
         .expect_err("foreign terminal");
@@ -216,7 +226,7 @@ async fn a_crashed_helper_is_followed_by_a_successful_run() {
     let ctx = context_with(vec![], &[]).await;
     let broker = ctx.monty_broker().expect("broker");
 
-    let crashed = Supervisor::with_pool(HelperProgram::at(&crashing), Supervisor::global_permits())
+    let crashed = Supervisor::with_pool(HelperProgram::at(&crashing), pool())
         .run(request("crashed-run"), &broker, &ctx)
         .await;
     assert!(
@@ -254,7 +264,7 @@ async fn a_completion_with_non_object_state_is_refused() {
     let ctx = context_with(vec![], &[]).await;
     let broker = ctx.monty_broker().expect("broker");
 
-    let error = Supervisor::with_pool(HelperProgram::at(&script), Supervisor::global_permits())
+    let error = Supervisor::with_pool(HelperProgram::at(&script), pool())
         .run(request("fixed-run"), &broker, &ctx)
         .await
         .expect_err("non-object state");
@@ -277,7 +287,7 @@ async fn an_oversized_request_is_refused_before_spawning() {
     // `Spawn`; the encoded-frame refusal must come first.
     let error = Supervisor::with_pool(
         HelperProgram::at("/nonexistent/axinite-monty-helper"),
-        Supervisor::global_permits(),
+        pool(),
     )
     .run(oversized, &broker, &ctx)
     .await
@@ -296,11 +306,36 @@ async fn an_unrepresentable_deadline_is_refused_before_spawning() {
 
     let error = Supervisor::with_pool(
         HelperProgram::at("/nonexistent/axinite-monty-helper"),
-        Supervisor::global_permits(),
+        pool(),
     )
     .run(unrepresentable, &broker, &ctx)
     .await
     .expect_err("unrepresentable deadline");
 
     assert!(matches!(error, RunError::InvalidLimit), "{error:?}");
+}
+
+#[tokio::test]
+async fn a_helper_with_another_protocol_version_is_refused() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let frames = temp.path().join("hello.bin");
+    write_frames(&frames, &[r#"{"kind":"hello","protocol_version":2}"#]);
+    let script = write_script(
+        temp.path(),
+        "wrong-version",
+        &format!("#!/bin/sh\ncat {}\nexec sleep 30\n", frames.display()),
+    );
+
+    let ctx = context_with(vec![], &[]).await;
+    let broker = ctx.monty_broker().expect("broker");
+    let error = Supervisor::with_pool(HelperProgram::at(&script), pool())
+        .run(request("fixed-run"), &broker, &ctx)
+        .await
+        .expect_err("version mismatch");
+
+    assert!(
+        matches!(&error, RunError::RuntimeCrash(message)
+            if message.contains("unexpected helper greeting")),
+        "{error:?}"
+    );
 }

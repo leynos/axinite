@@ -268,3 +268,16 @@ continuation manager is deferred until it has its own design review.
 - [Formal verification methods in
   Axinite](../formal-verification-methods-in-axinite.md), which records the
   Verus proof and its scope.
+
+## Addendum (2026-12-06): The broker is an explicit per-call input
+
+The parent issues one `BrokerContext` per `exec_code` call and attaches it to
+that call's `JobContext` as an opaque capability, so the shared `Tool` trait
+keeps its single `JobContext` parameter for native, WASM and MCP tools while
+the context layer stays free of the Monty domain. Every dispatch path — the
+inline batch, the parallel batch, the deferred continuation and the primary
+approval continuation — runs the implementation advertised to the model for
+that request and refuses a call whose advertised implementation is gone. Guest
+stderr is drained but never logged, and a sensitive input that cannot be
+redacted (a short value, or a diagnostic at the truncation ceiling) makes the
+tool withhold the message rather than return a partial value.

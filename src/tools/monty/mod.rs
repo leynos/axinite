@@ -18,6 +18,13 @@ pub mod exec_code;
 pub mod runner;
 mod telemetry;
 
+/// The largest diagnostic text retained from a helper or guest error.
+///
+/// The runner truncates to this ceiling, so a sensitive value that straddles
+/// the cut cannot be matched by exact replacement; `exec_code` withholds such
+/// messages instead.
+pub(crate) const MAX_DIAGNOSTIC_BYTES: usize = 8 * 1024;
+
 /// Python keywords that cannot be used as a tool or entrypoint name.
 ///
 /// The generated wrapper interpolates names into Python source, so a keyword

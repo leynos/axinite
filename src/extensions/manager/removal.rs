@@ -20,7 +20,7 @@ impl ExtensionManager {
 
     /// Remove an MCP server: unregister its tools, drop the client, and
     /// delete the config entry.
-    async fn remove_mcp(&self, name: &str) -> Result<String, ExtensionError> {
+    pub(super) async fn remove_mcp(&self, name: &str) -> Result<String, ExtensionError> {
         // Unregister tools with this server's prefix
         let tool_names: Vec<String> = self
             .tool_registry

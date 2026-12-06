@@ -164,3 +164,81 @@ fn an_unknown_limit_key_is_rejected() {
         "{error:?}"
     );
 }
+
+#[test]
+fn a_diagnostic_truncated_inside_a_sensitive_value_is_withheld() {
+    let sensitive = vec!["A".repeat(crate::tools::monty::MAX_DIAGNOSTIC_BYTES + 1)];
+    let error = scrub_run_error(
+        RunError::ScriptError("A".repeat(crate::tools::monty::MAX_DIAGNOSTIC_BYTES)),
+        &sensitive,
+    );
+
+    let ToolError::ExecutionFailed(message) = error else {
+        panic!("the error class must not change: {error:?}");
+    };
+    assert!(message.contains("withheld"), "{message}");
+    assert!(
+        !message.contains("AAAAAAAAAAAAAAAA"),
+        "the truncated value leaked: {message}"
+    );
+}
+
+#[test]
+fn a_sensitive_value_cannot_replace_the_post_dispatch_warning() {
+    let sensitive = vec!["a tool callback ran but its result could not be returned".to_string()];
+    let error = scrub_run_error(
+        RunError::PostDispatchFailure("the result exceeded the frame limit".to_string()),
+        &sensitive,
+    );
+
+    let ToolError::ExecutionFailed(message) = error else {
+        panic!("the error class must not change: {error:?}");
+    };
+    assert!(
+        message.contains("a tool callback ran but its result could not be returned"),
+        "the fixed warning must survive: {message}"
+    );
+    assert!(!message.contains("[REDACTED]: "), "{message}");
+}
+
+#[test]
+fn the_limit_boundaries_are_enforced() {
+    let tool = ExecCodeTool::new();
+    let accepted = json!({
+        "code": "return {'state': {}}",
+        "allowed_tools": [],
+        "limits": {
+            "deadline_ms": 300_000,
+            "max_memory_bytes": 67_108_864,
+            "max_recursion_depth": 256
+        }
+    });
+    tool.parse(&accepted)
+        .expect("the documented ceilings are accepted");
+
+    for (key, value) in [
+        ("deadline_ms", 300_001_u64),
+        ("max_memory_bytes", 67_108_865),
+        ("max_recursion_depth", 257),
+        ("deadline_ms", 0),
+        ("max_memory_bytes", 0),
+        ("max_recursion_depth", 0),
+    ] {
+        let mut limits = serde_json::Map::new();
+        limits.insert(key.to_string(), json!(value));
+        let request = json!({
+            "code": "return {'state': {}}",
+            "allowed_tools": [],
+            "limits": limits
+        });
+        let error = match tool.parse(&request) {
+            Err(error) => error,
+            Ok(_) => panic!("{key}={value} must be refused"),
+        };
+        assert!(
+            matches!(&error, ToolError::InvalidParameters(message)
+                if message.contains(&format!("limits.{key}"))),
+            "{key}={value}: {error:?}"
+        );
+    }
+}

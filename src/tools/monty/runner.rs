@@ -239,10 +239,9 @@ fn terminal_outcome(outcome: TerminalOutcome, output: String) -> Result<RunOutco
             })
         }
         TerminalOutcome::ScriptError { message } => Err(RunError::ScriptError(truncate(message))),
-        TerminalOutcome::ToolError { code, message } => Err(RunError::ToolDenied(BrokerDenial {
-            code,
-            message: truncate(message),
-        })),
+        TerminalOutcome::ToolError { code, message } => Err(RunError::ToolDenied(
+            BrokerDenial::new(code, truncate(message)),
+        )),
         TerminalOutcome::ResourceLimitExceeded { message } => {
             Err(RunError::ResourceLimitExceeded(truncate(message)))
         }

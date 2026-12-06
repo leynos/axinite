@@ -3,7 +3,7 @@
 /// Truncates an operator-facing message to a bounded size on a character
 /// boundary.
 pub(super) fn truncate(message: String) -> String {
-    const MAX: usize = 8 * 1024;
+    const MAX: usize = crate::tools::monty::MAX_DIAGNOSTIC_BYTES;
     if message.len() <= MAX {
         return message;
     }

@@ -6,7 +6,6 @@ use std::sync::Arc;
 use tokio::task::JoinSet;
 
 use crate::agent::Agent;
-use crate::agent::dispatcher::{ChatToolRequest, execute_chat_tool_standalone};
 use crate::agent::session::PendingApproval;
 use crate::channels::StatusUpdate;
 use crate::context::JobContext;
@@ -14,14 +13,23 @@ use crate::error::Error;
 
 use super::context::MsgEnv;
 
-/// The sensitive parameter names of `name`, captured before it runs.
-async fn sensitive_params_of(tools: &crate::tools::ToolRegistry, name: &str) -> Vec<String> {
-    tools.get(name).await.map_or_else(Vec::new, |tool| {
-        tool.sensitive_params()
-            .iter()
-            .map(|parameter| (*parameter).to_string())
-            .collect()
-    })
+/// The sensitive parameter names of an advertised implementation.
+fn sensitive_params(tool: &dyn crate::tools::Tool) -> Vec<String> {
+    tool.sensitive_params()
+        .iter()
+        .map(|parameter| (*parameter).to_string())
+        .collect()
+}
+
+/// The refusal for a call whose advertised implementation is gone.
+pub(super) fn advertised_missing(name: &str) -> Error {
+    crate::error::ToolError::InvalidParameters {
+        name: "exec_code".to_string(),
+        reason: format!(
+            "the approval's advertised tool snapshot no longer holds {name}; re-run the request"
+        ),
+    }
+    .into()
 }
 
 /// Deferred execution environment.
@@ -81,18 +89,30 @@ impl Agent {
                 )
                 .await;
 
-            // Captured before execution: a registry change during the run
-            // must not leave the completion without the redaction list.
-            let sensitive = sensitive_params_of(self.tools(), &tc.name).await;
-            let result = match self
-                .deferred_job_context(exec, &tc.name, &tc.arguments)
-                .await
-            {
-                Ok(job_ctx) => {
-                    self.execute_chat_tool(&tc.name, &tc.arguments, &job_ctx)
-                        .await
+            // The advertised implementation is the one that runs, and its
+            // sensitive list is captured before execution.
+            let tool = self
+                .advertised()
+                .tool_for(exec.pending.request_id, &tc.name);
+            let sensitive = tool
+                .as_ref()
+                .map_or_else(Vec::new, |tool| sensitive_params(tool.as_ref()));
+            let result = match (
+                tool.as_ref(),
+                self.deferred_job_context(exec, &tc.name, &tc.arguments)
+                    .await,
+            ) {
+                (Some(tool), Ok(job_ctx)) => {
+                    crate::tools::execute::execute_resolved_tool_with_safety(
+                        tool.as_ref(),
+                        self.safety(),
+                        &tc.arguments,
+                        &job_ctx,
+                    )
+                    .await
                 }
-                Err(error) => Err(error),
+                (None, _) => Err(advertised_missing(&tc.name)),
+                (_, Err(error)) => Err(error),
             };
 
             let sanitized =
@@ -167,7 +187,9 @@ impl Agent {
         let mut join_set = JoinSet::new();
 
         for (idx, tc) in runnable.iter().cloned().enumerate() {
-            let tools = self.tools().clone();
+            let tool = self
+                .advertised()
+                .tool_for(exec.pending.request_id, &tc.name);
             let safety = self.safety().clone();
             let channels = self.channels.clone();
             // Authority is issued before the task is spawned: it borrows the
@@ -187,22 +209,22 @@ impl Agent {
                     )
                     .await;
 
-                let sensitive = sensitive_params_of(&tools, &tc.name).await;
+                let sensitive = tool
+                    .as_ref()
+                    .map_or_else(Vec::new, |tool| sensitive_params(tool.as_ref()));
 
-                let result = match job_ctx {
-                    Ok(job_ctx) => {
-                        execute_chat_tool_standalone(
-                            &tools,
+                let result = match (tool.as_ref(), job_ctx) {
+                    (Some(tool), Ok(job_ctx)) => {
+                        crate::tools::execute::execute_resolved_tool_with_safety(
+                            tool.as_ref(),
                             &safety,
-                            &ChatToolRequest {
-                                tool_name: &tc.name,
-                                params: &tc.arguments,
-                            },
+                            &tc.arguments,
                             &job_ctx,
                         )
                         .await
                     }
-                    Err(error) => Err(error),
+                    (None, _) => Err(advertised_missing(&tc.name)),
+                    (_, Err(error)) => Err(error),
                 };
 
                 let sanitized =
@@ -245,5 +267,5 @@ impl Agent {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "libsql"))]
 mod tests;

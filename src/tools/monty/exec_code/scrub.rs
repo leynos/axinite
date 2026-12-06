@@ -13,9 +13,11 @@ const MIN_SCRUB_LEN: usize = 4;
 const WITHHELD: &str = "the guest script failed; details are withheld because \
                         the request contains a sensitive value too short to redact safely";
 
-/// The same withholding for a failure whose tool effect already happened.
-const WITHHELD_AFTER_EFFECT: &str = "a tool callback ran but its result could not be returned; details are withheld because the \
-     request contains a sensitive value too short to redact safely";
+/// The fixed warning a post-dispatch failure must always carry.
+const POST_DISPATCH_WARNING: &str = "a tool callback ran but its result could not be returned";
+
+/// The bounded detail used when a value cannot be scrubbed.
+const WITHHELD_DETAIL: &str = "details are withheld because the request contains a sensitive value too short to redact safely";
 
 /// Replace every textual occurrence of a sensitive input value in `message`.
 fn scrub(message: &str, sensitive: &[String]) -> String {
@@ -64,15 +66,44 @@ pub(super) fn sensitive_fragments(params: &Value) -> Vec<String> {
 /// A request with a short sensitive value withholds the whole guest message:
 /// any partial scrub would either leave the value in place or make the text
 /// unusable, and the caller's sensitivity marker outranks diagnostics. A
-/// post-dispatch failure is the exception to the generic text: the tool's
-/// effect may already have happened, so the warning survives the withholding.
+/// message at the diagnostic ceiling may have been cut inside a sensitive
+/// value, so exact replacement cannot be relied on and the message is withheld
+/// too. A post-dispatch failure keeps a fixed warning that is added after the
+/// untrusted detail is scrubbed, so replacement can never erase it.
 pub(super) fn scrub_run_error(error: RunError, sensitive: &[String]) -> ToolError {
-    let post_dispatch = matches!(error, RunError::PostDispatchFailure(_));
+    if let RunError::PostDispatchFailure(detail) = error {
+        let detail = if has_short_fragment(sensitive) || truncated(&detail, sensitive) {
+            WITHHELD_DETAIL.to_string()
+        } else {
+            scrub(&detail, sensitive)
+        };
+        return ToolError::ExecutionFailed(format!("{POST_DISPATCH_WARNING}: {detail}"));
+    }
+    let truncated = truncated_error(&error, sensitive);
     let mapped = super::run_error(error);
-    if has_short_fragment(sensitive) {
-        withhold(mapped, post_dispatch)
+    if has_short_fragment(sensitive) || truncated {
+        withhold(mapped)
     } else {
         scrub_error(mapped, sensitive)
+    }
+}
+
+/// Whether `message` may have been cut inside a sensitive value.
+fn truncated(message: &str, sensitive: &[String]) -> bool {
+    !sensitive.is_empty() && message.len() >= crate::tools::monty::MAX_DIAGNOSTIC_BYTES
+}
+
+/// Whether the run error's detail may have been cut inside a sensitive value.
+fn truncated_error(error: &RunError, sensitive: &[String]) -> bool {
+    if sensitive.is_empty() {
+        return false;
+    }
+    match error {
+        RunError::ScriptError(message)
+        | RunError::RuntimeCrash(message)
+        | RunError::ResourceLimitExceeded(message) => truncated(message, sensitive),
+        RunError::ToolDenied(denial) => truncated(&denial.message, sensitive),
+        _ => false,
     }
 }
 
@@ -91,13 +122,8 @@ fn scrub_error(error: ToolError, sensitive: &[String]) -> ToolError {
 }
 
 /// Replace a message that cannot be scrubbed with its bounded warning.
-fn withhold(error: ToolError, post_dispatch: bool) -> ToolError {
-    let message = if post_dispatch {
-        WITHHELD_AFTER_EFFECT
-    } else {
-        WITHHELD
-    }
-    .to_string();
+fn withhold(error: ToolError) -> ToolError {
+    let message = WITHHELD.to_string();
     match error {
         ToolError::ExecutionFailed(_) => ToolError::ExecutionFailed(message),
         ToolError::NotAuthorized(_) => ToolError::NotAuthorized(message),

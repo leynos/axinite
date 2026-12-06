@@ -260,7 +260,8 @@ impl BrokerContext {
             return Err(BrokerDenial::new(
                 DenialCode::ContractError,
                 "tool result exceeds the callback frame limit",
-            ));
+            )
+            .after_dispatch());
         }
         Ok(value)
     }

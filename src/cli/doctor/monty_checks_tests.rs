@@ -41,9 +41,14 @@ async fn a_relative_override_names_the_override_in_the_skip() {
 #[cfg(unix)]
 #[tokio::test]
 async fn a_reachable_helper_passes_every_probe() {
+    let Some(jq) = jq_path() else {
+        eprintln!("skipping: jq is not on PATH");
+        return;
+    };
     let directory = tempfile::tempdir().expect("temp dir");
     let script = directory.path().join("stub-helper.sh");
-    ambient_fs::write(&script, STUB_HELPER).expect("write stub");
+    let body = STUB_HELPER.replace("__JQ__", &jq.display().to_string());
+    ambient_fs::write(&script, body).expect("write stub");
     ambient_fs::set_permissions(&script, ambient_fs::Permissions::from_mode(0o755))
         .expect("make stub executable");
 
@@ -52,6 +57,17 @@ async fn a_reachable_helper_passes_every_probe() {
         CheckResult::Fail(message) => panic!("a reachable helper failed: {message}"),
         CheckResult::Skip(message) => panic!("a reachable helper was skipped: {message}"),
     }
+}
+
+/// The absolute path of `jq` on this host, resolved before the supervisor
+/// restricts the helper's `PATH`.
+#[cfg(unix)]
+fn jq_path() -> Option<std::path::PathBuf> {
+    let env = crate::config::EnvContext::capture_ambient();
+    let path = env.get("PATH")?;
+    std::env::split_paths(path)
+        .map(|directory| directory.join("jq"))
+        .find(|candidate| candidate.is_file())
 }
 
 /// A helper stub that frames its replies and mirrors the parent's run id.
@@ -76,15 +92,15 @@ run_id=$(printf '%s' "$payload" | sed -n 's/.*"run_id":"\([^"]*\)".*/\1/p')
 if printf '%s' "$payload" | grep -q 'answer = await doctor_echo'; then
   emit "{\"kind\":\"host_call\",\"run_id\":\"$run_id\",\"call_id\":1,\"name\":\"doctor_echo\",\"arguments\":{\"message\":\"doctor\"}}"
   reply=$(read_frame)
-  value=$(printf '%s' "$reply" | jq -c '.outcome.value')
+  value=$(printf '%s' "$reply" | "__JQ__" -c '.outcome.value')
   emit "{\"kind\":\"terminal\",\"run_id\":\"$run_id\",\"outcome\":{\"status\":\"completed\",\"result\":$value,\"state\":{}}}"
 elif printf '%s' "$payload" | grep -q 'await doctor_probe'; then
   emit "{\"kind\":\"host_call\",\"run_id\":\"$run_id\",\"call_id\":1,\"name\":\"doctor_probe\",\"arguments\":{}}"
   reply=$(read_frame)
-  status=$(printf '%s' "$reply" | jq -r '.outcome.outcome')
+  status=$(printf '%s' "$reply" | "__JQ__" -r '.outcome.outcome')
   if [ "$status" = "terminate" ]; then
-    code=$(printf '%s' "$reply" | jq -r '.outcome.code')
-    message=$(printf '%s' "$reply" | jq -r '.outcome.message')
+    code=$(printf '%s' "$reply" | "__JQ__" -r '.outcome.code')
+    message=$(printf '%s' "$reply" | "__JQ__" -r '.outcome.message')
     emit "{\"kind\":\"terminal\",\"run_id\":\"$run_id\",\"outcome\":{\"status\":\"tool_error\",\"code\":\"$code\",\"message\":\"$message\"}}"
   else
     emit "{\"kind\":\"terminal\",\"run_id\":\"$run_id\",\"outcome\":{\"status\":\"runtime_crash\",\"message\":\"expected a denial\"}}"

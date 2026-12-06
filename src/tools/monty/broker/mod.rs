@@ -99,6 +99,11 @@ pub struct BrokerDenial {
     pub code: DenialCode,
     /// A redacted, bounded operator-facing message.
     pub message: String,
+    /// Whether the tool had already run when the denial was detected.
+    ///
+    /// A post-dispatch denial is not a safe retry signal: the callback's
+    /// effect may already have happened.
+    pub after_dispatch: bool,
 }
 
 impl BrokerDenial {
@@ -107,7 +112,14 @@ impl BrokerDenial {
         Self {
             code,
             message: message.into(),
+            after_dispatch: false,
         }
+    }
+
+    /// Mark a denial detected after the tool ran.
+    pub fn after_dispatch(mut self) -> Self {
+        self.after_dispatch = true;
+        self
     }
 
     /// The denial produced when a caller supplies no broker capability.

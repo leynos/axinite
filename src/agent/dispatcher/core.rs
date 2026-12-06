@@ -375,20 +375,4 @@ impl Agent {
             }
         }
     }
-
-    /// Execute a tool for chat (without full job context).
-    pub(crate) async fn execute_chat_tool(
-        &self,
-        tool_name: &str,
-        params: &serde_json::Value,
-        job_ctx: &JobContext,
-    ) -> Result<String, Error> {
-        execute_chat_tool_standalone(
-            self.tools(),
-            self.safety(),
-            &ChatToolRequest { tool_name, params },
-            job_ctx,
-        )
-        .await
-    }
 }

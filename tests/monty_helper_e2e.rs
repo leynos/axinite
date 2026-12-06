@@ -356,3 +356,36 @@ async fn a_short_sensitive_value_withholds_the_guest_error() {
     );
     assert!(message.contains("withheld"), "{message}");
 }
+
+/// A sensitive value longer than the diagnostic ceiling is withheld.
+///
+/// The runner truncates a guest error to 8 KiB, so a longer sensitive value
+/// can no longer be matched exactly. The tool withholds the message rather
+/// than returning the value's prefix.
+#[tokio::test]
+async fn a_sensitive_value_beyond_the_diagnostic_ceiling_is_withheld() {
+    let Some(helper) = skip_without_helper() else {
+        return;
+    };
+    let ctx = context_with(vec![], &[]).await;
+    let token = "A".repeat(9_000);
+
+    let error = run_with_inputs(
+        &helper,
+        &ctx,
+        "raise ValueError(params['token'])",
+        RunInputs {
+            allowed: &[],
+            params: json!({"token": token}),
+        },
+    )
+    .await
+    .expect_err("the guest raises");
+
+    let message = error.to_string();
+    assert!(message.contains("withheld"), "{message}");
+    assert!(
+        !message.contains("AAAAAAAAAAAAAAAA"),
+        "the value's prefix leaked: {message}"
+    );
+}

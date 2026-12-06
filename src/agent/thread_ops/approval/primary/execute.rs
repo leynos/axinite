@@ -10,7 +10,7 @@ impl Agent {
     /// attenuated ceiling and auto-approval snapshot, so the continuation
     /// rebuilds the authority from them rather than running with none. Outer
     /// approval still does not authorize a nested tool.
-    pub(super) async fn build_job_context_for_approval(
+    pub(crate) async fn build_job_context_for_approval(
         &self,
         env: &MsgEnv,
         pending: &PendingApproval,
@@ -42,7 +42,7 @@ impl Agent {
     }
 
     /// Execute primary tool and send notifications.
-    pub(super) async fn execute_primary_tool_and_notify(
+    pub(crate) async fn execute_primary_tool_and_notify(
         &self,
         env: &MsgEnv,
         pending: &PendingApproval,
@@ -59,11 +59,26 @@ impl Agent {
             )
             .await;
 
-        let tool_result = self
-            .execute_chat_tool(&pending.tool_name, &pending.parameters, job_ctx)
-            .await;
-
-        let tool_ref = self.tools().get(&pending.tool_name).await;
+        // The continuation runs the implementation the caller was advertised
+        // for this pending request, not a later registration.
+        let tool = self
+            .advertised()
+            .tool_for(pending.request_id, &pending.tool_name);
+        let tool_result = match tool.as_ref() {
+            Some(tool) => {
+                crate::tools::execute::execute_resolved_tool_with_safety(
+                    tool.as_ref(),
+                    self.safety(),
+                    &pending.parameters,
+                    job_ctx,
+                )
+                .await
+            }
+            None => Err(super::super::deferred_exec::advertised_missing(
+                &pending.tool_name,
+            )),
+        };
+        let tool_ref = tool;
         // Status is a display sink: the tool's own message can quote the data
         // it was given.
         let sanitized = crate::tools::execute::sanitized_status_result(

@@ -3763,9 +3763,9 @@ model was actually offered, not whatever the registry holds later.
   authority.
 - `execute_resolved_tool_with_safety` runs an already-resolved implementation
   through the shared validate, timeout, execute and serialize pipeline.
-  `sanitized_status_result` sanitizes an error result for a status sink; a
-  successful result is left unchanged because it has already passed the tool's
-  own output scan.
+  `sanitized_status_result` sanitizes an error result for a status sink;
+  successful output is left unchanged there because the postflight result fold
+  sanitizes it before it reaches the model.
 
 #### Thread operations (`src/agent/thread_ops/`)
 

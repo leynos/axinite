@@ -12,7 +12,6 @@ use crate::channels::{ChannelManager, StatusUpdate};
 use crate::context::JobContext;
 use crate::error::Error;
 use crate::safety::SafetyLayer;
-use crate::tools::ToolRegistry;
 use crate::tools::monty::broker::{BrokerContext, BrokerServices, CallerPolicy};
 
 use super::postflight::check_auth_required;
@@ -21,7 +20,7 @@ mod parallel;
 
 mod status;
 
-use parallel::{sensitive_params_of, sensitive_refs};
+use parallel::sensitive_refs;
 use status::{ToolCompletion, send_tool_completed, send_tool_started};
 
 /// The implementations advertised to the model this iteration, by name.
@@ -57,7 +56,7 @@ pub(super) async fn run_phase2(
         if batch.len() <= 1 {
             run_tool_batch_inline(delegate, batch, &mut exec_results, advertised).await;
         } else {
-            run_tool_batch_parallel(delegate, batch, &mut exec_results).await;
+            run_tool_batch_parallel(delegate, batch, &mut exec_results, advertised).await;
         }
         start = end;
     }
@@ -181,7 +180,8 @@ pub(super) async fn run_tool_batch_inline(
 struct ParallelToolTask {
     pf_idx: usize,
     tc: crate::llm::ToolCall,
-    tools: Arc<ToolRegistry>,
+    /// The implementation the model was advertised for this call, if any.
+    tool: Option<Arc<dyn crate::tools::Tool>>,
     safety: Arc<SafetyLayer>,
     channels: Arc<ChannelManager>,
     job_ctx: JobContext,
@@ -191,11 +191,16 @@ struct ParallelToolTask {
 
 impl ParallelToolTask {
     /// Clone the delegate state needed to run `tc` on its own task.
-    fn new(delegate: &ChatDelegate<'_>, pf_idx: usize, tc: &crate::llm::ToolCall) -> Self {
+    fn new(
+        delegate: &ChatDelegate<'_>,
+        pf_idx: usize,
+        tc: &crate::llm::ToolCall,
+        advertised: &AdvertisedTools,
+    ) -> Self {
         Self {
             pf_idx,
             tc: tc.clone(),
-            tools: delegate.agent.tools().clone(),
+            tool: advertised.get(&tc.name).cloned(),
             safety: delegate.agent.safety().clone(),
             channels: delegate.agent.channels.clone(),
             job_ctx: delegate.job_ctx.clone(),
@@ -217,18 +222,16 @@ impl ParallelToolTask {
             )
             .await;
 
-        // Resolve once: the redaction list and the executed implementation
-        // must come from the same registration. Captured before execution, so
-        // a registry change during the run cannot leave the completion without
-        // the redaction list.
-        let resolved = self.tools.get(&self.tc.name).await;
-        let sensitive: Vec<String> = resolved.as_ref().map_or_else(Vec::new, |tool| {
+        // The advertised implementation is the one that runs, even if the
+        // registry changed after the model was offered it. The redaction list
+        // comes from that same object.
+        let sensitive: Vec<String> = self.tool.as_ref().map_or_else(Vec::new, |tool| {
             tool.sensitive_params()
                 .iter()
                 .map(|parameter| (*parameter).to_string())
                 .collect()
         });
-        let result = match resolved.as_ref() {
+        let result = match self.tool.as_ref() {
             Some(tool) => {
                 crate::tools::execute::execute_resolved_tool_with_safety(
                     tool.as_ref(),
@@ -270,10 +273,11 @@ pub(super) async fn run_tool_batch_parallel(
     delegate: &ChatDelegate<'_>,
     runnable: &[(usize, crate::llm::ToolCall)],
     exec_results: &mut [Option<Result<String, Error>>],
+    advertised: &AdvertisedTools,
 ) {
     let mut join_set = JoinSet::new();
     for (pf_idx, tc) in runnable {
-        join_set.spawn(ParallelToolTask::new(delegate, *pf_idx, tc).run());
+        join_set.spawn(ParallelToolTask::new(delegate, *pf_idx, tc, advertised).run());
     }
     collect_parallel_results(&mut join_set, exec_results).await;
     fill_failed_slots(runnable, exec_results);
@@ -322,12 +326,29 @@ pub(super) async fn execute_one_tool(
     advertised: &AdvertisedTools,
 ) -> Result<String, Error> {
     send_tool_started(delegate, &tc.name).await;
-    let sensitive = sensitive_params_of(delegate.agent.tools(), &tc.name).await;
+    let tool = advertised.get(&tc.name).cloned();
+    let sensitive: Vec<String> = tool.as_ref().map_or_else(Vec::new, |tool| {
+        tool.sensitive_params()
+            .iter()
+            .map(|parameter| (*parameter).to_string())
+            .collect()
+    });
     let job_ctx = prepare_job_context(delegate, tc, advertised).await?;
-    let result = delegate
-        .agent
-        .execute_chat_tool(&tc.name, &tc.arguments, &job_ctx)
-        .await;
+    let result = match tool.as_ref() {
+        Some(tool) => {
+            crate::tools::execute::execute_resolved_tool_with_safety(
+                tool.as_ref(),
+                delegate.agent.safety(),
+                &tc.arguments,
+                &job_ctx,
+            )
+            .await
+        }
+        None => Err(crate::error::ToolError::NotFound {
+            name: tc.name.clone(),
+        }
+        .into()),
+    };
     send_tool_completed(
         delegate,
         ToolCompletion {

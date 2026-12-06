@@ -15,6 +15,19 @@ pub(super) struct Session<'a, W, R> {
     pub(super) deadline: tokio::time::Instant,
 }
 
+/// Why a broker denial ends the run.
+///
+/// A denial raised after the tool ran is a delivery failure, not a refusal:
+/// the effect may already have happened, so the run must not be retried as if
+/// nothing occurred.
+fn denial_error(denial: &BrokerDenial) -> RunError {
+    if denial.after_dispatch {
+        RunError::PostDispatchFailure(denial.message.clone())
+    } else {
+        RunError::ToolDenied(denial.clone())
+    }
+}
+
 /// The run-wide callback budgets the parent enforces itself.
 ///
 /// The helper counts suspensions too, but the parent must not rely on a
@@ -170,7 +183,7 @@ impl<W: AsyncWrite + Unpin, R: AsyncRead + Unpin> Session<'_, W, R> {
                 (CallOutcome::Value { value }, None)
             }
             Err(denial) => {
-                let reported = RunError::ToolDenied(denial.clone());
+                let reported = denial_error(&denial);
                 (
                     CallOutcome::Terminate {
                         code: denial.code,

@@ -14,6 +14,6 @@ mod types;
 /// across `core`, `types`, and `delegate`.
 pub(crate) use core::RunLoopCtx;
 pub(crate) use types::{
-    AgenticLoopResult, ChatToolRequest, PREVIEW_MAX_CHARS, check_auth_required,
-    execute_chat_tool_standalone, parse_auth_result, truncate_for_preview,
+    AgenticLoopResult, PREVIEW_MAX_CHARS, check_auth_required, parse_auth_result,
+    truncate_for_preview,
 };

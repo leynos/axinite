@@ -268,3 +268,23 @@ async fn a_callback_result_beyond_the_budget_is_a_post_dispatch_failure() {
         "the failing callback's result is never resumed"
     );
 }
+
+#[test]
+fn an_after_dispatch_denial_is_a_post_dispatch_failure() {
+    let denial = BrokerDenial::new(
+        monty_protocol::DenialCode::ContractError,
+        "tool result exceeds the callback frame limit",
+    )
+    .after_dispatch();
+    assert!(matches!(
+        denial_error(&denial),
+        RunError::PostDispatchFailure(message) if message.contains("frame limit")
+    ));
+
+    let early = BrokerDenial::new(
+        monty_protocol::DenialCode::NotAllowed,
+        "tool is not selected",
+    );
+    assert!(matches!(denial_error(&early), RunError::ToolDenied(_)));
+    assert!(!early.after_dispatch);
+}
