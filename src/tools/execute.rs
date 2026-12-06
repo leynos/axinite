@@ -304,25 +304,37 @@ pub fn preview_without_sensitive_values(
     params: &serde_json::Value,
     sensitive: &[&str],
 ) -> Option<String> {
+    let values = sensitive_values(params, sensitive);
+    if values.iter().any(|value| is_unredactable(value)) {
+        return None;
+    }
+    Some(redact_values(text, &values))
+}
+
+/// Every scalar leaf of the named sensitive parameters.
+fn sensitive_values(params: &serde_json::Value, sensitive: &[&str]) -> Vec<String> {
     let mut values = Vec::new();
     for name in sensitive {
         if let Some(value) = params.get(*name) {
             collect_sensitive_leaves(value, &mut values);
         }
     }
-    if values
+    values
+}
+
+/// Whether a value is too short to replace without mangling ordinary prose.
+fn is_unredactable(value: &str) -> bool {
+    !value.is_empty() && value.len() < 4
+}
+
+/// Replace every non-empty value in `values` with a redaction marker.
+fn redact_values(text: &str, values: &[String]) -> String {
+    values
         .iter()
-        .any(|value| !value.is_empty() && value.len() < 4)
-    {
-        return None;
-    }
-    let mut clean = text.to_string();
-    for value in values {
-        if !value.is_empty() {
-            clean = clean.replace(&value, "[REDACTED]");
-        }
-    }
-    Some(clean)
+        .filter(|value| !value.is_empty())
+        .fold(text.to_string(), |clean, value| {
+            clean.replace(value.as_str(), "[REDACTED]")
+        })
 }
 
 /// Collect the scalar leaves of one sensitive parameter.

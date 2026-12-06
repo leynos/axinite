@@ -48,6 +48,14 @@ struct TurnWriteCtx<'a> {
     thread_id: Uuid,
 }
 
+/// The sanitized content and originating call for a result preview.
+struct ResultPreview<'a> {
+    scope: &'a TurnScope,
+    tc: &'a crate::llm::ToolCall,
+    content: &'a str,
+    pending: &'a PendingApproval,
+}
+
 async fn record_tool_error_and_push(
     ctx: &TurnWriteCtx<'_>,
     reason_ctx: &mut Vec<ChatMessage>,
@@ -123,14 +131,14 @@ fn live_continuation(
 }
 
 impl Agent {
-    /// Send a `ToolResult` preview of sanitized, non-empty `content`.
-    async fn send_result_preview(
-        &self,
-        scope: &TurnScope,
-        tc: &crate::llm::ToolCall,
-        content: &str,
-        pending: &PendingApproval,
-    ) {
+    /// Send a `ToolResult` preview of sanitized, non-empty content.
+    async fn send_result_preview(&self, preview: ResultPreview<'_>) {
+        let ResultPreview {
+            scope,
+            tc,
+            content,
+            pending,
+        } = preview;
         let tool = self.advertised().tool_for(pending.request_id, &tc.name);
         let sensitive: Vec<String> = tool.as_ref().map_or_else(Vec::new, |tool| {
             tool.sensitive_params()
@@ -201,8 +209,13 @@ impl Agent {
 
             // Send ToolResult preview using sanitized content (only on success and non-empty)
             if !is_deferred_error && !deferred_content.is_empty() {
-                self.send_result_preview(scope, &tc, &deferred_content, pending)
-                    .await;
+                self.send_result_preview(ResultPreview {
+                    scope,
+                    tc: &tc,
+                    content: &deferred_content,
+                    pending,
+                })
+                .await;
             }
 
             // Record sanitized result in thread
@@ -304,12 +317,7 @@ impl Agent {
     ) -> Result<(Vec<ChatMessage>, Option<SubmissionResult>), Error> {
         // Preflight deferred tools
         let (preflight, runnable, approval_needed) = self
-            .preflight_deferred_tools(
-                flow.scope,
-                &flow.deferred_tool_calls,
-                &flow.pending.permitted_tools,
-                flow.pending.request_id,
-            )
+            .preflight_deferred_tools(flow.scope, &flow.deferred_tool_calls, flow.pending)
             .await;
 
         // Execute runnable deferred tools

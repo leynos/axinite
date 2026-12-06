@@ -14,6 +14,26 @@ async fn advertise_deferred(agent: &Agent, request_id: uuid::Uuid) {
     agent.advertised().remember(request_id, advertised);
 }
 
+/// A pending approval carrying the advertised ceiling for a preflight test.
+fn preflight_pending(
+    request_id: uuid::Uuid,
+    permitted: &[&str],
+) -> crate::agent::session::PendingApproval {
+    crate::agent::session::PendingApproval {
+        request_id,
+        tool_name: "exec_code".to_string(),
+        parameters: serde_json::json!({}),
+        display_parameters: serde_json::json!({}),
+        description: "exec_code".to_string(),
+        tool_call_id: "call-1".to_string(),
+        context_messages: Vec::new(),
+        deferred_tool_calls: Vec::new(),
+        user_timezone: None,
+        permitted_tools: permitted.iter().map(|name| (*name).to_string()).collect(),
+        auto_approved_tools: Vec::new(),
+    }
+}
+
 #[rstest]
 #[tokio::test]
 async fn preflight_deferred_tools_applies_hook_parameter_rewrites(
@@ -29,13 +49,9 @@ async fn preflight_deferred_tools_applies_hook_parameter_rewrites(
 
     let request_id = uuid::Uuid::new_v4();
     advertise_deferred(&agent, request_id).await;
+    let pending = preflight_pending(request_id, &["deferred_tool"]);
     let (preflight, runnable, approval_needed) = agent
-        .preflight_deferred_tools(
-            &scope,
-            &deferred,
-            &["deferred_tool".to_string()],
-            request_id,
-        )
+        .preflight_deferred_tools(&scope, &deferred, &pending)
         .await;
 
     assert!(
@@ -76,13 +92,9 @@ async fn preflight_deferred_tools_blocks_hook_rejections(approval_message: Incom
 
     let request_id = uuid::Uuid::new_v4();
     advertise_deferred(&agent, request_id).await;
+    let pending = preflight_pending(request_id, &["deferred_tool"]);
     let (preflight, runnable, approval_needed) = agent
-        .preflight_deferred_tools(
-            &scope,
-            &deferred,
-            &["deferred_tool".to_string()],
-            request_id,
-        )
+        .preflight_deferred_tools(&scope, &deferred, &pending)
         .await;
 
     assert!(
@@ -132,8 +144,9 @@ async fn preflight_deferred_tools_refuses_a_name_outside_the_ceiling(
     }];
 
     let request_id = uuid::Uuid::new_v4();
+    let pending = preflight_pending(request_id, &[]);
     let (preflight, runnable, approval_needed) = agent
-        .preflight_deferred_tools(&scope, &deferred, &[], request_id)
+        .preflight_deferred_tools(&scope, &deferred, &pending)
         .await;
 
     assert!(

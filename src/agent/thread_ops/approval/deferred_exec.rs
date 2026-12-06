@@ -32,14 +32,24 @@ pub(super) fn advertised_missing(name: &str) -> Error {
     .into()
 }
 
-/// Run one deferred call with the advertised implementation.
-async fn run_deferred_call(
+/// One deferred call resolved against the advertised snapshot.
+struct DeferredCall<'a> {
     tool: Option<Arc<dyn crate::tools::Tool>>,
-    tools: &crate::tools::ToolRegistry,
-    safety: &crate::safety::SafetyLayer,
-    tc: &crate::llm::ToolCall,
+    tools: &'a crate::tools::ToolRegistry,
+    safety: &'a crate::safety::SafetyLayer,
+    tc: &'a crate::llm::ToolCall,
     job_ctx: Result<JobContext, Error>,
-) -> Result<String, Error> {
+}
+
+/// Run one deferred call with the advertised implementation.
+async fn run_deferred_call(call: DeferredCall<'_>) -> Result<String, Error> {
+    let DeferredCall {
+        tool,
+        tools,
+        safety,
+        tc,
+        job_ctx,
+    } = call;
     match (tool.as_ref(), job_ctx) {
         (Some(tool), Ok(job_ctx)) => {
             crate::tools::execute::verify_pinned(tools, &tc.name, tool).await?;
@@ -243,7 +253,14 @@ impl Agent {
                     .as_ref()
                     .map_or_else(Vec::new, |tool| sensitive_params(tool.as_ref()));
 
-                let result = run_deferred_call(tool, &tools, &safety, &tc, job_ctx).await;
+                let result = run_deferred_call(DeferredCall {
+                    tool,
+                    tools: &tools,
+                    safety: &safety,
+                    tc: &tc,
+                    job_ctx,
+                })
+                .await;
 
                 let sanitized =
                     crate::tools::execute::sanitized_status_result(&safety, &tc.name, &result);

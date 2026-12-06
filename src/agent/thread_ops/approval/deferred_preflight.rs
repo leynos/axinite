@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use crate::agent::Agent;
+use crate::agent::session::PendingApproval;
 use crate::channels::IncomingMessage;
 use crate::tools::redact_params;
 
@@ -177,8 +178,7 @@ impl Agent {
         &self,
         scope: &TurnScope,
         deferred: &[crate::llm::ToolCall],
-        permitted: &[String],
-        request_id: uuid::Uuid,
+        pending: &PendingApproval,
     ) -> (
         Vec<(crate::llm::ToolCall, DeferredPreflightOutcome)>,
         Vec<crate::llm::ToolCall>,
@@ -202,9 +202,9 @@ impl Agent {
         for (idx, original_tc) in deferred.iter().enumerate() {
             let classify_ctx = DeferredToolCallCtx {
                 agent: self,
-                request_id,
+                request_id: pending.request_id,
                 auto_approved: &auto_approved,
-                permitted,
+                permitted: &pending.permitted_tools,
                 message: &message,
                 idx,
             };
