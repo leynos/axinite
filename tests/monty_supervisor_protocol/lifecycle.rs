@@ -4,15 +4,100 @@ use super::*;
 use axinite::agent::cost_guard::{CostGuard, CostGuardConfig};
 use axinite::agent::task::{NativeTaskHandler, Task, TaskContext, TaskOutput};
 use axinite::agent::{Agent, AgentDeps, Scheduler};
-use axinite::channels::{ChannelManager, IncomingMessage};
+use axinite::channels::{
+    ChannelManager, IncomingMessage, MessageStream, NativeChannel, OutgoingResponse, StatusUpdate,
+};
 use axinite::config::{AgentConfig, SafetyConfig, SkillsConfig};
 use axinite::context::{ContextManager, JobContext};
-use axinite::error::Error;
+use axinite::error::{ChannelError, Error};
 use axinite::hooks::HookRegistry;
-use axinite::llm::LlmProvider;
+use axinite::llm::{
+    CompletionRequest, CompletionResponse, LlmProvider, NativeLlmProvider, ToolCompletionRequest,
+    ToolCompletionResponse,
+};
 use axinite::safety::SafetyLayer;
-use axinite::testing::{StubChannel, StubLlm};
 use axinite::tools::ToolRegistry;
+use serde_json::Value;
+
+/// A provider stub: this witness never runs an LLM turn.
+#[derive(Debug, Default)]
+struct IdleLlm;
+
+impl NativeLlmProvider for IdleLlm {
+    fn model_name(&self) -> &str {
+        "idle"
+    }
+
+    fn cost_per_token(&self) -> (rust_decimal::Decimal, rust_decimal::Decimal) {
+        (rust_decimal::Decimal::ZERO, rust_decimal::Decimal::ZERO)
+    }
+
+    async fn complete(
+        &self,
+        _request: CompletionRequest,
+    ) -> Result<CompletionResponse, axinite::error::LlmError> {
+        Ok(CompletionResponse::default())
+    }
+
+    async fn complete_with_tools(
+        &self,
+        _request: ToolCompletionRequest,
+    ) -> Result<ToolCompletionResponse, axinite::error::LlmError> {
+        Ok(ToolCompletionResponse::default())
+    }
+}
+
+/// One channel whose message stream the test sends `/quit` through.
+struct QuitChannel {
+    rx: tokio::sync::Mutex<Option<tokio::sync::mpsc::Receiver<IncomingMessage>>>,
+}
+
+impl QuitChannel {
+    fn new(rx: tokio::sync::mpsc::Receiver<IncomingMessage>) -> Self {
+        Self {
+            rx: tokio::sync::Mutex::new(Some(rx)),
+        }
+    }
+}
+
+impl NativeChannel for QuitChannel {
+    fn name(&self) -> &str {
+        "shutdown-witness"
+    }
+
+    async fn start(&self) -> Result<MessageStream, ChannelError> {
+        let rx = self
+            .rx
+            .lock()
+            .await
+            .take()
+            .ok_or_else(|| ChannelError::StartupFailed {
+                name: "shutdown-witness".to_string(),
+                reason: "start() already called".to_string(),
+            })?;
+        Ok(Box::pin(tokio_stream::wrappers::ReceiverStream::new(rx)))
+    }
+
+    async fn respond(
+        &self,
+        _msg: &IncomingMessage,
+        _response: OutgoingResponse,
+    ) -> Result<(), ChannelError> {
+        Ok(())
+    }
+
+    async fn send_status(
+        &self,
+        _status: StatusUpdate,
+        _metadata: &Value,
+    ) -> Result<(), ChannelError> {
+        Ok(())
+    }
+
+    async fn health_check(&self) -> Result<(), ChannelError> {
+        Ok(())
+    }
+}
 
 /// Poll `condition` until it holds or `limit` passes.
 async fn wait_for(limit: Duration, mut condition: impl FnMut() -> bool) -> Result<(), String> {
@@ -33,7 +118,11 @@ fn process_exists(pid: u32) -> bool {
     std::fs::metadata(format!("/proc/{pid}")).is_ok()
 }
 
-/// The live child processes of this test process running `helper`.
+/// This process's own child processes running `helper`.
+///
+/// The scan is scoped by parent PID: an unrelated test running the same
+/// helper concurrently is not this test's child, and counting it would make
+/// a correct shutdown look like a leak.
 fn helper_children(helper: &std::path::Path) -> Vec<u32> {
     let mut found = Vec::new();
     let Ok(entries) = std::fs::read_dir("/proc") else {
@@ -47,6 +136,21 @@ fn helper_children(helper: &std::path::Path) -> Vec<u32> {
         else {
             continue;
         };
+        let Ok(stat) = std::fs::read_to_string(entry.path().join("stat")) else {
+            continue;
+        };
+        // The stat format is `pid (comm) state ppid ...`; the comm field may
+        // contain spaces or parentheses, so split after the last `)`.
+        let Some(ppid) = stat
+            .rsplit_once(')')
+            .and_then(|(_, rest)| rest.split_whitespace().nth(1))
+            .and_then(|ppid| ppid.parse::<u32>().ok())
+        else {
+            continue;
+        };
+        if ppid != std::process::id() {
+            continue;
+        }
         let Ok(exe) = std::fs::read_link(entry.path().join("exe")) else {
             continue;
         };
@@ -181,7 +285,7 @@ async fn scheduler_shutdown_reaps_a_running_helper() {
     let scheduler = Scheduler::new(
         scheduler_config(),
         Arc::new(ContextManager::new(5)),
-        Arc::new(StubLlm::default()) as Arc<dyn LlmProvider>,
+        Arc::new(IdleLlm) as Arc<dyn LlmProvider>,
         Arc::new(SafetyLayer::new(&SafetyConfig {
             max_output_length: 100_000,
             injection_check_enabled: false,
@@ -245,13 +349,13 @@ async fn agent_run_shutdown_reaps_a_running_helper() {
 
     // `/quit` ends the agent's message loop through the same graceful
     // shutdown path as Ctrl+C or every channel stream ending.
-    let (channel, sender) = StubChannel::new("shutdown-witness");
+    let (sender, receiver) = tokio::sync::mpsc::channel(4);
     let channels = Arc::new(ChannelManager::new());
-    channels.add(Box::new(channel)).await;
+    channels.add(Box::new(QuitChannel::new(receiver))).await;
 
     let deps = AgentDeps {
         store: None,
-        llm: Arc::new(StubLlm::default()) as Arc<dyn LlmProvider>,
+        llm: Arc::new(IdleLlm) as Arc<dyn LlmProvider>,
         cheap_llm: None,
         safety: Arc::new(SafetyLayer::new(&SafetyConfig {
             max_output_length: 100_000,

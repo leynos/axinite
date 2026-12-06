@@ -182,9 +182,11 @@ impl Drop for ChildGuard {
             return;
         };
         // Register before spawning so shutdown cannot observe an empty count
-        // while this reaper is about to start.
-        crate::tools::child_reaping::reaper_started();
+        // while this reaper is about to start. The registration clears when
+        // this task ends, whether the wait completed or the task was dropped.
+        let registration = crate::tools::child_reaping::ReaperRegistration::started();
         handle.spawn(async move {
+            let _registration = registration;
             match child.wait().await {
                 Ok(_) => permit.release(),
                 Err(error) if exit_was_observed(&error) => permit.release(),
@@ -192,7 +194,6 @@ impl Drop for ChildGuard {
                     tracing::error!(%error, "helper exit was never observed; retaining its admission slot");
                 }
             }
-            crate::tools::child_reaping::reaper_finished();
         });
     }
 }

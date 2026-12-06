@@ -234,6 +234,12 @@ impl Scheduler {
 
     /// Stop all jobs.
     pub async fn stop_all(&self) {
+        self.stop_all_jobs().await;
+        self.stop_all_subtasks().await;
+    }
+
+    /// Stop every job, persisting each cancellation.
+    async fn stop_all_jobs(&self) {
         let job_ids: Vec<Uuid> = self.jobs.read().await.keys().cloned().collect();
         let stop_timeout = tokio::time::Duration::from_secs(5);
         let stop_reason = "Stopped by scheduler";
@@ -263,9 +269,16 @@ impl Scheduler {
                 }
             }
         }
+    }
 
-        // Abort all subtasks and await their cancellation, so every detached
-        // reaper has been registered, then wait for those reapers to finish.
+    /// Stop every sub-task and wait for its helper to be reaped.
+    ///
+    /// Each handle is aborted and then awaited, so every cancelled run has
+    /// dropped its child guard and registered its detached reaper. Only then
+    /// is the process-wide reaping barrier awaited: a helper that outlives
+    /// shutdown would otherwise be reported as reaped on evidence nobody
+    /// obtained.
+    async fn stop_all_subtasks(&self) {
         let handles: Vec<_> = self
             .subtasks
             .write()
