@@ -14,12 +14,11 @@ use tokio::sync::{RwLock, mpsc};
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
-use crate::agent::task::TaskOutput;
 use crate::channels::web::types::SseEvent;
 use crate::config::AgentConfig;
 use crate::context::ContextManager;
 use crate::db::Database;
-use crate::error::{Error, JobError};
+use crate::error::JobError;
 use crate::hooks::HookRegistry;
 use crate::llm::LlmProvider;
 use crate::safety::SafetyLayer;
@@ -53,7 +52,12 @@ pub struct ScheduledJob {
 
 /// Status of a scheduled sub-task.
 struct ScheduledSubtask {
-    handle: JoinHandle<Result<TaskOutput, Error>>,
+    /// The task that actually runs the work.
+    ///
+    /// It must be the real handle, not a wrapper awaiting it: aborting a
+    /// handle only drops that handle, so aborting a wrapper would detach the
+    /// work instead of stopping it.
+    handle: JoinHandle<()>,
 }
 
 /// Schedules and manages parallel job execution.

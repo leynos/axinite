@@ -3,6 +3,7 @@
 //! optional libSQL-backed dependencies.
 
 use super::*;
+use crate::agent::task::TaskOutput;
 use crate::config::SafetyConfig;
 use crate::context::{JobContext, JobState};
 use crate::llm::{
