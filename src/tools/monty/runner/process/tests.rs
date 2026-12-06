@@ -195,3 +195,49 @@ fn runtime_shutdown_kills_the_helper_and_retains_admission() {
         "an unobserved exit must retain the admission slot"
     );
 }
+
+/// A dropped guard is reaped while the runtime keeps running.
+///
+/// This is the graceful path: the detached reaper gets to run, so the child is
+/// waited for and the admission slot is released before the runtime ends.
+#[test]
+fn a_dropped_guard_is_reaped_while_the_runtime_runs() {
+    let semaphore = Arc::new(Semaphore::new(1));
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .expect("build a runtime");
+    let pid = Arc::new(std::sync::Mutex::new(None));
+    let recorded = Arc::clone(&pid);
+    let pool = Arc::clone(&semaphore);
+    runtime.block_on(async move {
+        let permit = Arc::clone(&pool)
+            .try_acquire_owned()
+            .expect("the fresh pool has a permit");
+        let child = Command::new("sleep")
+            .arg("30")
+            .kill_on_drop(true)
+            .spawn()
+            .expect("spawn the stand-in helper");
+        *recorded.lock().expect("pid slot") = child.id();
+        drop(ChildGuard::new(child, permit));
+        for _ in 0..500 {
+            if !alive(pid_of(&recorded)) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    });
+    let pid = pid_of(&pid);
+    assert!(!alive(pid), "the reaper must reap the helper");
+    assert!(
+        runtime.block_on(released(&semaphore)),
+        "an observed exit releases the admission slot"
+    );
+    drop(runtime);
+}
+
+fn pid_of(slot: &Arc<std::sync::Mutex<Option<u32>>>) -> u32 {
+    slot.lock().expect("pid slot").expect("a pid was recorded")
+}

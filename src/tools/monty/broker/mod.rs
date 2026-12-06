@@ -312,3 +312,7 @@ mod tests;
 #[cfg(test)]
 #[path = "telemetry_tests.rs"]
 mod telemetry_tests;
+
+#[cfg(test)]
+#[path = "approval_tests.rs"]
+mod approval_tests;
