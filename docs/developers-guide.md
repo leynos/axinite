@@ -187,7 +187,8 @@ obtain an Ubicloud runner at all; see "The fork fallback" below.
 | Class                                  | Jobs                                                                                                                                                                 | Runner                                                                          |
 | -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
 | Build and test                         | `coverage.yml` `coverage` (two matrix legs), `coverage.yml` `coverage-libsql`, `coverage.yml` `e2e-coverage`                                                         | `ubicloud-standard-4`                                                           |
-| Build and test, fork-dependent         | `code_style.yml` `format`, `code_style.yml` `clippy`, `codescene-coverage.yml` `coverage-check`                                                                      | `ubicloud-standard-4` on a branch pull request, `ubuntu-latest` on a fork's     |
+| Build and test, fork-dependent         | `code_style.yml` `clippy`, `codescene-coverage.yml` `coverage-check`                                                                                                 | `ubicloud-standard-4` on a branch pull request, `ubuntu-latest` on a fork's     |
+| Build and test, fork-dependent, small  | `code_style.yml` `format`                                                                                                                                            | `ubicloud-standard-2` on a branch pull request, `ubuntu-latest` on a fork's     |
 | Build and test, event-dependent        | `test.yml` `tests` (not on `push`), `test.yml` `wasm-wit-compat`                                                                                                     | `ubicloud-standard-4` on a developer event, `ubuntu-latest` on `schedule`       |
 | Build and test, event-dependent, small | `test.yml` `telegram-tests`, `test.yml` `github-tool-tests`                                                                                                          | `ubicloud-standard-2` on a developer event, `ubuntu-latest` on `schedule`       |
 | Build and test, event-dependent        | `e2e.yml` `build`                                                                                                                                                    | `ubicloud-standard-4` on a developer event, `ubuntu-latest` on `schedule`       |
@@ -230,11 +231,11 @@ asserts both.
 encodes it by counting `cargo fmt` as qualifying. The job compiles nothing:
 `cargo fmt`, `make spelling`, `make nixie`, and `make test-workflow-contracts`
 are all analysis. It keeps a paid label because it needs the Rust toolchain and
-sits on the developer feedback path, where it finishes in about 55 seconds. It
-is not a precedent: no other non-compiling job qualifies, and `format` is
-excluded from the sccache wiring for exactly the reason it is the exception
-here. Its shape is decided under "Runner shape" below, where it is the case
-that shows why wall time alone cannot choose one.
+sits on the developer feedback path, where it finishes in a median of about 175
+seconds. It is not a precedent: no other non-compiling job qualifies, and
+`format` is excluded from the sccache wiring for exactly the reason it is the
+exception here. Its shape is decided under "Runner shape" below, where it is
+the case that shows why wall time alone cannot choose one.
 
 `tests/workflow_contracts/runner_placement_test.py` enforces the rule against
 an allow-list of the jobs permitted on Ubicloud. Adding a job to that
@@ -303,9 +304,17 @@ everything and so costs more than the warm run being measured.
 The first measurement moved three jobs, and each is recorded in the table with
 the number that decided it. `docker-build` at 1.60x and `coverage-check` at
 1.50x are off the critical path and stay on the cheaper shape, at 35% and 46%
-of memory. `format` went the other way: it is fast on the smallest shape, at
-1.10x, and still reached 6,741 MiB of its 7,940 MiB rendering Mermaid through a
-headless browser, so it has no room for a bad day and sits on `standard-4`.
+of memory. `format` first went the other way: it reached 6,741 MiB of its 7,940
+MiB rendering Mermaid through a headless browser, so it sat on `standard-4`.
+Mermaid now renders through `merman-cli`, and the sampler measured a 1,894 MiB
+peak on `standard-2` itself (run 47458935721; 4,040 MiB on a later run, still
+51% of the shape), so `format` moved to `standard-2` on 4 December 2026. The
+minimum supported Rust version (MSRV) check, `msrv`, moved the same day, at a
+4,029 MiB peak (run 47093301625), and peaked at 3,929 MiB on its first run on
+the shape, because it is off the critical path and under 60% of the shape.
+Those peaks were warm: every Rust compile was a cache hit. A cold run compiles
+more, so if `msrv` is ever killed for memory, the sampler's report is the
+evidence to move it back to `standard-4`.
 
 `tests/workflow_contracts/runner_sizing_test.py` holds the assignment as an
 explicit table, job by job, with the reason and the wall time it was decided
@@ -1337,11 +1346,11 @@ that preflight.
 The last slice, `e2e.yml`, moved on the same terms. Its `build` job compiles
 the workspace under `--no-default-features --features libsql` and the sampler
 measured 6,522 and 6,797 MiB on two cold runs, which is 86% of the 7,940 MiB a
-`standard-2` presents, so it took `standard-4` for the same reason `format`
-did: no room for a bad day. Its `test` legs compile nothing, download the binary
-`build` produced and drive it from Playwright, and peaked at 1,273 to 1,432
-MiB across nine legs, under a fifth of a `standard-2`, so they took the smaller
-shape. No job now asks for `standard-8`.
+`standard-2` presents, so it took `standard-4`: no room for a bad day. Its
+`test` legs compile nothing, download the binary `build` produced and drive it
+from Playwright, and peaked at 1,273 to 1,432 MiB across nine legs, under a
+fifth of a `standard-2`, so they took the smaller shape. No job now asks for
+`standard-8`.
 
 The first run on the new shapes confirms the memory side and leaves the wall
 time unsettled, which is worth stating plainly. `build` peaked at 5,746 MiB of
