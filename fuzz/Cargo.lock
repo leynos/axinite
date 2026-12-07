@@ -451,6 +451,8 @@ dependencies = [
  "libsql",
  "lru",
  "mime_guess",
+ "monty-capabilities",
+ "monty-protocol",
  "open",
  "pdf-extract",
  "pgvector",
@@ -1182,6 +1184,12 @@ checksum = "9eb6feb175df65d0a3ccd3e73484e940d0ac664e8034f0519fd49a93db3071d9"
 dependencies = [
  "rustversion",
 ]
+
+[[package]]
+name = "convert_case"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6245d59a3e82a7fc217c5828a6692dbc6dfb63a0c8c90495621f7b9d79704a0e"
 
 [[package]]
 name = "convert_case"
@@ -3674,6 +3682,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "monty-capabilities"
+version = "0.1.0"
+dependencies = [
+ "verus_builtin_macros",
+]
+
+[[package]]
+name = "monty-protocol"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.18",
+]
+
+[[package]]
 name = "multer"
 version = "3.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5426,9 +5450,9 @@ dependencies = [
 
 [[package]]
 name = "serde_json"
-version = "1.0.150"
+version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e8014e44b4736ed0538adeecded0fce2a272f22dc9578a7eb6b2d9993c74cfb9"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
  "itoa",
  "memchr",
@@ -6792,6 +6816,39 @@ name = "version_check"
 version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
+
+[[package]]
+name = "verus_builtin_macros"
+version = "0.0.0-2026-09-20-0158"
+source = "git+https://github.com/verus-lang/verus?rev=426d8b01e7ffb910a36c15e1f870ff985bb61eef#426d8b01e7ffb910a36c15e1f870ff985bb61eef"
+dependencies = [
+ "convert_case 0.4.0",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+ "synstructure",
+ "verus_prettyplease",
+ "verus_syn",
+]
+
+[[package]]
+name = "verus_prettyplease"
+version = "0.0.0-2026-09-06-0133"
+source = "git+https://github.com/verus-lang/verus?rev=426d8b01e7ffb910a36c15e1f870ff985bb61eef#426d8b01e7ffb910a36c15e1f870ff985bb61eef"
+dependencies = [
+ "proc-macro2",
+ "verus_syn",
+]
+
+[[package]]
+name = "verus_syn"
+version = "0.0.0-2026-09-06-0133"
+source = "git+https://github.com/verus-lang/verus?rev=426d8b01e7ffb910a36c15e1f870ff985bb61eef#426d8b01e7ffb910a36c15e1f870ff985bb61eef"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "unicode-ident",
+]
 
 [[package]]
 name = "walkdir"
