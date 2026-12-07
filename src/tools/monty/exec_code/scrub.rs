@@ -16,6 +16,30 @@ const WITHHELD: &str = "the guest script failed; details are withheld because \
 /// The fixed warning a post-dispatch failure must always carry.
 const POST_DISPATCH_WARNING: &str = "a tool callback ran but its result could not be returned";
 
+/// The denial codes a post-dispatch detail may be prefixed with.
+const DENIAL_CODES: [&str; 7] = [
+    "not_allowed",
+    "approval_required",
+    "policy_denied",
+    "tool_failed",
+    "contract_error",
+    "recursion_denied",
+    "broker_unavailable",
+];
+
+/// Split a trusted denial-code prefix from untrusted detail text.
+fn split_denial_code(detail: &str) -> (Option<&'static str>, &str) {
+    for code in DENIAL_CODES {
+        if let Some(rest) = detail
+            .strip_prefix(code)
+            .and_then(|rest| rest.strip_prefix(": "))
+        {
+            return (Some(code), rest);
+        }
+    }
+    (None, detail)
+}
+
 /// The bounded detail used when a value cannot be scrubbed.
 const WITHHELD_DETAIL: &str = "details are withheld because the request contains a sensitive value too short to redact safely";
 
@@ -69,12 +93,16 @@ pub(super) fn sensitive_fragments(params: &Value) -> Vec<String> {
 /// untrusted detail is scrubbed, so replacement can never erase it.
 pub(super) fn scrub_run_error(error: RunError, sensitive: &[String]) -> ToolError {
     if let RunError::PostDispatchFailure(detail) = error {
-        let detail = if has_short_fragment(sensitive) || truncated(&detail, sensitive) {
+        // The denial code is trusted structured metadata; only the detail
+        // after it may need withholding.
+        let (code, detail) = split_denial_code(&detail);
+        let detail = if has_short_fragment(sensitive) || truncated(detail, sensitive) {
             WITHHELD_DETAIL.to_string()
         } else {
-            scrub(&detail, sensitive)
+            scrub(detail, sensitive)
         };
-        return ToolError::ExecutionFailed(format!("{POST_DISPATCH_WARNING}: {detail}"));
+        let code = code.map(|code| format!("{code}: ")).unwrap_or_default();
+        return ToolError::ExecutionFailed(format!("{POST_DISPATCH_WARNING}: {code}{detail}"));
     }
     let truncated = truncated_error(&error, sensitive);
     let mapped = super::run_error(error);

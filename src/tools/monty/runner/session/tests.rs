@@ -12,6 +12,8 @@ use super::*;
 mod deadline;
 #[path = "tests/delivery.rs"]
 mod delivery;
+#[path = "tests/late_frame.rs"]
+mod late_frame;
 use crate::config::SafetyConfig;
 use crate::safety::SafetyLayer;
 use crate::tools::monty::broker::{BrokerServices, CallerPolicy};

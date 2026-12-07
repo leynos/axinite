@@ -326,3 +326,22 @@ async fn a_foreign_authority_is_refused() {
 
     assert!(matches!(error, ToolError::NotAuthorized(_)), "{error:?}");
 }
+
+/// Withholding a post-dispatch detail keeps its trusted denial code.
+///
+/// A short sensitive value forbids scrubbing the detail, but the code is
+/// structured metadata and must survive so callers can distinguish failures.
+#[test]
+fn a_short_sensitive_value_keeps_the_denial_code() {
+    let error = RunError::PostDispatchFailure("tool_failed: secret detail".to_string());
+
+    let mapped = super::scrub::scrub_run_error(error, &["42".to_string()]);
+    let message = mapped.to_string();
+
+    assert!(message.contains("tool_failed"), "{message}");
+    assert!(
+        message.contains("a tool callback ran but its result could not be returned"),
+        "{message}"
+    );
+    assert!(!message.contains("secret detail"), "{message}");
+}

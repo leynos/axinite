@@ -1,11 +1,15 @@
 //! The supervisor's outer timeout preserves a post-dispatch warning.
 
 use super::*;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use axinite::context::JobContext;
 use axinite::tools::{ApprovalRequirement, NativeTool, Tool, ToolOutput};
 
 /// A tool that outlives the run deadline while it executes.
-struct SlowTool;
+struct SlowTool {
+    started: Arc<AtomicUsize>,
+}
 
 impl NativeTool for SlowTool {
     fn name(&self) -> &str {
@@ -25,6 +29,7 @@ impl NativeTool for SlowTool {
         _params: serde_json::Value,
         _ctx: &JobContext,
     ) -> Result<ToolOutput, ToolError> {
+        self.started.fetch_add(1, Ordering::SeqCst);
         tokio::time::sleep(Duration::from_secs(5)).await;
         Ok(ToolOutput::text("late", Duration::ZERO))
     }
@@ -52,7 +57,10 @@ async fn an_outer_timeout_cancelling_a_callback_keeps_the_warning() {
         &format!("#!/bin/sh\ncat {}\nexec sleep 30\n", frames.display()),
     );
 
-    let tool: Arc<dyn Tool> = Arc::new(SlowTool);
+    let started = Arc::new(AtomicUsize::new(0));
+    let tool: Arc<dyn Tool> = Arc::new(SlowTool {
+        started: Arc::clone(&started),
+    });
     let ctx = context_with(vec![tool], &["slow"]).await;
     let broker = ctx.monty_broker().expect("broker");
     let mut request = request("fixed-run");
@@ -67,5 +75,10 @@ async fn an_outer_timeout_cancelling_a_callback_keeps_the_warning() {
         matches!(&error, RunError::PostDispatchFailure(message)
             if message.contains("timed out after a tool callback")),
         "{error:?}"
+    );
+    assert_eq!(
+        started.load(Ordering::SeqCst),
+        1,
+        "the slow tool must have started before the timeout"
     );
 }
