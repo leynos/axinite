@@ -1,6 +1,13 @@
 //! One run's protocol session: its budget, frames and callback answers.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use super::*;
+
+/// Warning carried when a run times out after a callback may have run.
+pub(super) const TIMEOUT_AFTER_DISPATCH: &str =
+    "the run timed out after a tool callback was dispatched";
 
 /// The pipes one run talks over, and the authority it talks with.
 pub(super) struct Session<'a, W, R> {
@@ -9,6 +16,11 @@ pub(super) struct Session<'a, W, R> {
     pub(super) request: &'a RunRequest,
     pub(super) broker: &'a Arc<BrokerContext>,
     pub(super) job_ctx: &'a JobContext,
+    /// Whether any callback has been dispatched for this run.
+    ///
+    /// Shared with the supervisor so an outer timeout, which cancels this
+    /// future, can still warn that a tool effect may have occurred.
+    pub(super) dispatched: &'a Arc<AtomicBool>,
     /// The absolute deadline the run was admitted with. Checked inside the
     /// broker before dispatch and before a resume is sent, because the outer
     /// timeout polls the run future before the timer.
@@ -174,6 +186,9 @@ impl<W: AsyncWrite + Unpin, R: AsyncRead + Unpin> Session<'_, W, R> {
         if tokio::time::Instant::now() >= self.deadline {
             return Err(RunError::Timeout);
         }
+        // Mark the window before mediation: an outer timeout can cancel this
+        // future mid-call, and the tool may already have run.
+        let was_dispatched = self.dispatched.swap(true, Ordering::SeqCst);
         let mediated = self
             .broker
             .mediate_until(
@@ -185,11 +200,18 @@ impl<W: AsyncWrite + Unpin, R: AsyncRead + Unpin> Session<'_, W, R> {
                 Some(self.deadline),
             )
             .await;
+        // A refusal raised before dispatch means no effect occurred, so the
+        // run is not post-dispatch if nothing ran earlier.
+        if let Err(denial) = &mediated
+            && !denial.after_dispatch
+        {
+            self.dispatched.store(was_dispatched, Ordering::SeqCst);
+        }
         // The broker refuses to dispatch once the deadline has passed. If the
         // clock ran out while it was working, the run times out even when the
         // effect happened just before the boundary: no resume is sent.
         if tokio::time::Instant::now() >= self.deadline {
-            return Err(RunError::Timeout);
+            return Err(self.timeout_error());
         }
         let (outcome, denial) = match mediated {
             Ok(value) => {
@@ -212,7 +234,7 @@ impl<W: AsyncWrite + Unpin, R: AsyncRead + Unpin> Session<'_, W, R> {
             }
         };
         if tokio::time::Instant::now() >= self.deadline {
-            return Err(RunError::Timeout);
+            return Err(self.timeout_error());
         }
         if let Err(error) = write_message(
             self.stdin,
@@ -227,6 +249,15 @@ impl<W: AsyncWrite + Unpin, R: AsyncRead + Unpin> Session<'_, W, R> {
             return Err(undelivered(error, denial.as_ref(), denial.is_none()));
         }
         Ok(denial)
+    }
+
+    /// The timeout error, preserving the warning when an effect may have run.
+    fn timeout_error(&self) -> RunError {
+        if self.dispatched.load(Ordering::SeqCst) {
+            RunError::PostDispatchFailure(TIMEOUT_AFTER_DISPATCH.to_string())
+        } else {
+            RunError::Timeout
+        }
     }
 }
 #[cfg(test)]

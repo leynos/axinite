@@ -145,3 +145,38 @@ async fn a_helper_cut_inside_a_sensitive_value_is_withheld() {
         "the value's prefix leaked: {message}"
     );
 }
+
+/// Overlapping sensitive values in a guest error are redacted as one range.
+///
+/// Sequential replacement would redact `ABCDEF-SECRET`, destroy the match for
+/// `SECRET-TOKEN`, and leave `TOKEN` visible.
+#[tokio::test]
+async fn overlapping_sensitive_values_are_redacted_as_one_range() {
+    let Some(helper) = skip_without_helper() else {
+        return;
+    };
+    let ctx = context_with(vec![], &[]).await;
+
+    let error = run_with_inputs(
+        &helper,
+        &ctx,
+        "raise ValueError('ABCDEF-SECRET-TOKEN')",
+        RunInputs {
+            allowed: &[],
+            params: json!({
+                "first": "ABCDEF-SECRET",
+                "second": "SECRET-TOKEN",
+            }),
+        },
+    )
+    .await
+    .expect_err("the guest raises");
+
+    let message = error.to_string();
+    assert!(
+        !message.contains("TOKEN"),
+        "the overlapping suffix leaked: {message}"
+    );
+    assert!(!message.contains("SECRET"), "{message}");
+    assert!(message.contains("[REDACTED]"), "{message}");
+}

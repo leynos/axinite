@@ -15,6 +15,7 @@ pub mod mcp;
 pub mod monty;
 pub mod rate_limiter;
 pub mod schema_validator;
+pub(crate) mod sensitive;
 pub mod wasm;
 
 mod registry;

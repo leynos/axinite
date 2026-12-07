@@ -128,12 +128,14 @@ async fn drive(inputs: SessionInputs<'_>) -> (Result<RunOutcome, RunError>, Vec<
         write(&mut frame_writer, frame).await;
     }
     drop(frame_writer);
+    let dispatched = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let mut session = Session {
         stdin: &mut control_writer,
         stdout: &mut frame_reader,
         request,
         broker,
         job_ctx,
+        dispatched: &dispatched,
         deadline,
     };
     let result = session.drive().await;

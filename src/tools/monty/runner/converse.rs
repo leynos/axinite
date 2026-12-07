@@ -51,6 +51,8 @@ pub(super) struct Settled<W> {
     pub(super) run: Result<Result<RunOutcome, RunError>, tokio::time::error::Elapsed>,
     pub(super) guarded: ChildGuard,
     pub(super) stdin: W,
+    /// Whether a callback may have run before the outer timeout fired.
+    pub(super) may_have_dispatched: bool,
 }
 
 impl<W: AsyncWrite + Unpin> Settled<W> {
@@ -60,6 +62,7 @@ impl<W: AsyncWrite + Unpin> Settled<W> {
             run,
             guarded,
             mut stdin,
+            may_have_dispatched,
         } = self;
         match run {
             Ok(Ok(outcome)) => finish_completed(guarded, &mut stdin, outcome).await,
@@ -69,9 +72,19 @@ impl<W: AsyncWrite + Unpin> Settled<W> {
             }
             Err(_) => {
                 cleanup_after_failure(guarded, &mut stdin, run_id, "a timeout").await;
-                Err(RunError::Timeout)
+                Err(timeout_error(may_have_dispatched))
             }
         }
+    }
+}
+
+/// The error for an outer timeout, keeping the warning when an effect may
+/// already have run.
+fn timeout_error(may_have_dispatched: bool) -> RunError {
+    if may_have_dispatched {
+        RunError::PostDispatchFailure(super::session::TIMEOUT_AFTER_DISPATCH.to_string())
+    } else {
+        RunError::Timeout
     }
 }
 

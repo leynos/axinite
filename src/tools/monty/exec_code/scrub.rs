@@ -20,14 +20,11 @@ const POST_DISPATCH_WARNING: &str = "a tool callback ran but its result could no
 const WITHHELD_DETAIL: &str = "details are withheld because the request contains a sensitive value too short to redact safely";
 
 /// Replace every textual occurrence of a sensitive input value in `message`.
+///
+/// Overlapping values are redacted as one merged range, so a value contained
+/// in or overlapping another cannot leave a suffix behind.
 fn scrub(message: &str, sensitive: &[String]) -> String {
-    let mut text = message.to_string();
-    for fragment in sensitive {
-        if !fragment.is_empty() {
-            text = text.replace(fragment, "[REDACTED]");
-        }
-    }
-    text
+    crate::tools::sensitive::redact_overlapping(message, sensitive)
 }
 
 /// Whether `sensitive` holds a value too short to replace safely.

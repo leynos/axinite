@@ -189,6 +189,7 @@ impl Supervisor {
             stderr,
         } = guarded.take_pipes()?;
         let stderr_task = tokio::spawn(drain_stderr(stderr));
+        let dispatched = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let run = tokio::time::timeout_at(deadline, async {
             greet(&mut stdout).await?;
             write_encoded(&mut stdin, &start).await?;
@@ -198,18 +199,23 @@ impl Supervisor {
                 request: conversation.request,
                 broker: conversation.broker,
                 job_ctx: conversation.job_ctx,
+                dispatched: &dispatched,
                 deadline,
             }
             .drive()
             .await
         })
         .await;
+        // The outer timeout cancels the session future; the shared flag tells
+        // whether a callback may already have run.
+        let may_have_dispatched = dispatched.load(std::sync::atomic::Ordering::SeqCst);
 
         stderr_task.abort();
         let settled = Settled {
             run,
             guarded,
             stdin,
+            may_have_dispatched,
         };
         settled.finish(&request.run_id).await
     }
