@@ -52,7 +52,7 @@ fn undelivered(error: RunError, reported: Option<&RunError>, dispatched: bool) -
 /// nothing occurred.
 fn denial_error(denial: &BrokerDenial) -> RunError {
     if denial.after_dispatch {
-        RunError::PostDispatchFailure(denial.message.clone())
+        RunError::PostDispatchFailure(format!("{}: {}", denial.code.as_str(), denial.message))
     } else {
         RunError::ToolDenied(denial.clone())
     }

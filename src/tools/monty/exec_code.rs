@@ -348,21 +348,17 @@ fn run_error(error: RunError) -> ToolError {
         RunError::ToolDenied(denial)
             if matches!(denial.code, monty_protocol::DenialCode::ToolFailed) =>
         {
-            ToolError::ExecutionFailed(format!("{}: {}", denial_name(denial.code), denial.message))
+            ToolError::ExecutionFailed(format!("{}: {}", denial.code.as_str(), denial.message))
         }
         // The callback's arguments violated the tool's contract: a
         // caller-side error, not a policy refusal.
         RunError::ToolDenied(denial)
             if matches!(denial.code, monty_protocol::DenialCode::ContractError) =>
         {
-            ToolError::InvalidParameters(format!(
-                "{}: {}",
-                denial_name(denial.code),
-                denial.message
-            ))
+            ToolError::InvalidParameters(format!("{}: {}", denial.code.as_str(), denial.message))
         }
         RunError::ToolDenied(denial) => {
-            ToolError::NotAuthorized(format!("{}: {}", denial_name(denial.code), denial.message))
+            ToolError::NotAuthorized(format!("{}: {}", denial.code.as_str(), denial.message))
         }
         RunError::RequestTooLarge => {
             ToolError::InvalidParameters("the code run request exceeds the frame limit".to_string())
@@ -371,18 +367,6 @@ fn run_error(error: RunError) -> ToolError {
             ToolError::InvalidParameters("the code run deadline is not representable".to_string())
         }
         other => ToolError::ExecutionFailed(other.to_string()),
-    }
-}
-
-fn denial_name(code: monty_protocol::DenialCode) -> &'static str {
-    match code {
-        monty_protocol::DenialCode::NotAllowed => "not_allowed",
-        monty_protocol::DenialCode::ApprovalRequired => "approval_required",
-        monty_protocol::DenialCode::PolicyDenied => "policy_denied",
-        monty_protocol::DenialCode::ToolFailed => "tool_failed",
-        monty_protocol::DenialCode::ContractError => "contract_error",
-        monty_protocol::DenialCode::RecursionDenied => "recursion_denied",
-        monty_protocol::DenialCode::BrokerUnavailable => "broker_unavailable",
     }
 }
 

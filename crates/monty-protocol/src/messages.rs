@@ -159,6 +159,21 @@ pub enum DenialCode {
     BrokerUnavailable,
 }
 
+impl DenialCode {
+    /// The snake_case name this code uses on the wire.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::NotAllowed => "not_allowed",
+            Self::ApprovalRequired => "approval_required",
+            Self::PolicyDenied => "policy_denied",
+            Self::ToolFailed => "tool_failed",
+            Self::ContractError => "contract_error",
+            Self::RecursionDenied => "recursion_denied",
+            Self::BrokerUnavailable => "broker_unavailable",
+        }
+    }
+}
+
 /// The parent's answer to a callback.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
