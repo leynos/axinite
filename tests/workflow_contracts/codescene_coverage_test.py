@@ -159,16 +159,10 @@ def test_setup_and_generator_match_proven_libsql_coverage() -> None:
     # cargo-llvm-cov comes from generate-coverage, which installs its own
     # pinned, checksum-verified release. The dedicated compile-contract job
     # installs the same pinned nextest version through the workflow contract.
-    for tool in ("cargo-binstall",):
-        step = _find_step(job, f"Install {tool}")
-        step_with = step.get("with")
-        assert isinstance(step_with, dict), f"Install {tool} must declare inputs"
-        assert str(step_with.get("tool", "")).startswith(f"{tool}@"), (
-            f"coverage-check must pin the {tool} version"
-        )
-        assert step_with.get("fallback") == "none", (
-            f"the {tool} installer must fail closed rather than build from source"
-        )
+    binstall = _find_step(job, "Install cargo-binstall")
+    assert str(binstall.get("uses", "")).startswith(
+        "leynos/shared-actions/.github/actions/install-binstall@"
+    ), "cargo-binstall must come from the shared checksum-verified action"
     # cargo-component has no install-action manifest, so it comes from
     # cargo-binstall with fail-closed strategies and a pinned version.
     component_step = _find_step(job, "Install cargo-component")
