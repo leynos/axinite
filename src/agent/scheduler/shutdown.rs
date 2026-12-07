@@ -239,8 +239,11 @@ impl Scheduler {
     /// shutdown had its exit observed; a caller must not report a completed
     /// shutdown on [`ReapOutcome::Unobserved`].
     pub async fn stop_all(&self) -> crate::agent::ShutdownOutcome {
+        // Take the baseline before any work is cancelled: a reaper can fail
+        // while jobs are stopping, before subtask shutdown begins.
+        let baseline = crate::tools::child_reaping::unobserved_baseline();
         self.stop_all_jobs().await;
-        match self.stop_all_subtasks().await {
+        match self.stop_all_subtasks(baseline).await {
             ReapOutcome::Observed => crate::agent::ShutdownOutcome::Observed,
             ReapOutcome::Unobserved => crate::agent::ShutdownOutcome::Unobserved,
         }
@@ -286,10 +289,7 @@ impl Scheduler {
     /// is the process-wide reaping barrier awaited: a helper that outlives
     /// shutdown would otherwise be reported as reaped on evidence nobody
     /// obtained.
-    async fn stop_all_subtasks(&self) -> ReapOutcome {
-        // Take the failure baseline before cancelling anything: a reaper can
-        // fail in the abort-and-await window, before the barrier wait starts.
-        let baseline = crate::tools::child_reaping::unobserved_baseline();
+    async fn stop_all_subtasks(&self, baseline: usize) -> ReapOutcome {
         let handles: Vec<_> = self
             .subtasks
             .write()

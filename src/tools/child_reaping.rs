@@ -160,38 +160,26 @@ mod tests {
     //! and costs nothing when idle. Each test uses its own barrier.
 
     use super::*;
+    use rstest::rstest;
     use std::time::Duration;
 
-    /// The barrier waits for a registered reaper that observed its exit.
+    /// The barrier waits for a registered reaper and reports its outcome.
+    #[rstest]
+    #[case::observed(true, ReapOutcome::Observed)]
+    #[case::unobserved(false, ReapOutcome::Unobserved)]
     #[tokio::test]
-    async fn waiting_covers_an_observed_reaper() {
+    async fn waiting_covers_a_registered_reaper(
+        #[case] observed: bool,
+        #[case] expected: ReapOutcome,
+    ) {
         let barrier = ReapBarrier::new();
         let registration = barrier.start();
         tokio::spawn(async move {
             tokio::time::sleep(Duration::from_millis(50)).await;
-            registration.finish(true);
+            registration.finish(observed);
         });
 
-        assert_eq!(
-            barrier.wait_since(barrier.unobserved()).await,
-            ReapOutcome::Observed
-        );
-    }
-
-    /// An unobserved exit during the wait is reported as such.
-    #[tokio::test]
-    async fn an_unobserved_exit_is_reported() {
-        let barrier = ReapBarrier::new();
-        let registration = barrier.start();
-        tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(50)).await;
-            registration.finish(false);
-        });
-
-        assert_eq!(
-            barrier.wait_since(barrier.unobserved()).await,
-            ReapOutcome::Unobserved
-        );
+        assert_eq!(barrier.wait_since(barrier.unobserved()).await, expected);
     }
 
     /// A failure after the baseline but before the wait is reported.
