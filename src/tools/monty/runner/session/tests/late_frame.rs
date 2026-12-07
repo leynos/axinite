@@ -72,18 +72,32 @@ fn instant_call(call_id: u64) -> HelperToParent {
     })
 }
 
+/// Read one length-framed message from the control pipe.
+async fn read_one_frame<R: tokio::io::AsyncRead + Unpin>(reader: &mut R) -> Vec<u8> {
+    let mut length = [0_u8; 4];
+    reader.read_exact(&mut length).await.expect("frame length");
+    let mut payload = vec![0_u8; u32::from_be_bytes(length) as usize];
+    reader.read_exact(&mut payload).await.expect("frame body");
+    payload
+}
+
 /// A terminal after a completed callback is recognized as post-dispatch.
-#[tokio::test]
+///
+/// Time is paused and the late frame is delivered only after the first
+/// resume is observed and the clock is advanced past the deadline, so the
+/// post-mediation timeout cannot satisfy the test first.
+#[tokio::test(start_paused = true)]
 async fn a_terminal_after_a_completed_callback_keeps_the_warning() {
     let calls = Arc::new(AtomicUsize::new(0));
     let broker = instant_broker(&calls).await;
     let request = request();
     let job_ctx = JobContext::default();
     let (mut frame_writer, mut frame_reader) = duplex(1 << 20);
-    let (mut control_writer, control_reader) = duplex(1 << 20);
+    let (mut control_writer, mut control_reader) = duplex(1 << 20);
+    let (late_go, late_rx) = tokio::sync::oneshot::channel::<()>();
     tokio::spawn(async move {
         write(&mut frame_writer, &instant_call(1)).await;
-        tokio::time::sleep(Duration::from_millis(60)).await;
+        let _ = late_rx.await;
         write(
             &mut frame_writer,
             &HelperToParent::Terminal(Terminal {
@@ -96,6 +110,11 @@ async fn a_terminal_after_a_completed_callback_keeps_the_warning() {
         )
         .await;
     });
+    let orchestrator = tokio::spawn(async move {
+        let _resume = read_one_frame(&mut control_reader).await;
+        tokio::time::advance(Duration::from_millis(200)).await;
+        let _ = late_go.send(());
+    });
     let dispatched = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let mut session = Session {
         stdin: &mut control_writer,
@@ -104,11 +123,11 @@ async fn a_terminal_after_a_completed_callback_keeps_the_warning() {
         broker: &broker,
         job_ctx: &job_ctx,
         dispatched: &dispatched,
-        deadline: tokio::time::Instant::now() + Duration::from_millis(20),
+        deadline: tokio::time::Instant::now() + Duration::from_millis(100),
     };
 
     let result = session.drive().await;
-    drop(control_reader);
+    orchestrator.await.expect("orchestrator");
     assert!(
         matches!(&result, Err(RunError::PostDispatchFailure(message))
             if message.contains("timed out after a tool callback")),
@@ -119,18 +138,24 @@ async fn a_terminal_after_a_completed_callback_keeps_the_warning() {
 }
 
 /// A second callback after a completed one is recognized as post-dispatch.
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_second_callback_after_a_completed_one_keeps_the_warning() {
     let calls = Arc::new(AtomicUsize::new(0));
     let broker = instant_broker(&calls).await;
     let request = request();
     let job_ctx = JobContext::default();
     let (mut frame_writer, mut frame_reader) = duplex(1 << 20);
-    let (mut control_writer, control_reader) = duplex(1 << 20);
+    let (mut control_writer, mut control_reader) = duplex(1 << 20);
+    let (late_go, late_rx) = tokio::sync::oneshot::channel::<()>();
     tokio::spawn(async move {
         write(&mut frame_writer, &instant_call(1)).await;
-        tokio::time::sleep(Duration::from_millis(60)).await;
+        let _ = late_rx.await;
         write(&mut frame_writer, &instant_call(2)).await;
+    });
+    let orchestrator = tokio::spawn(async move {
+        let _resume = read_one_frame(&mut control_reader).await;
+        tokio::time::advance(Duration::from_millis(200)).await;
+        let _ = late_go.send(());
     });
     let dispatched = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let mut session = Session {
@@ -140,11 +165,11 @@ async fn a_second_callback_after_a_completed_one_keeps_the_warning() {
         broker: &broker,
         job_ctx: &job_ctx,
         dispatched: &dispatched,
-        deadline: tokio::time::Instant::now() + Duration::from_millis(20),
+        deadline: tokio::time::Instant::now() + Duration::from_millis(100),
     };
 
     let result = session.drive().await;
-    drop(control_reader);
+    orchestrator.await.expect("orchestrator");
     assert!(
         matches!(&result, Err(RunError::PostDispatchFailure(message))
             if message.contains("timed out after a tool callback")),

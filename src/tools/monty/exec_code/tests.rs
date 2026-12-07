@@ -345,3 +345,19 @@ fn a_short_sensitive_value_keeps_the_denial_code() {
     );
     assert!(!message.contains("secret detail"), "{message}");
 }
+
+/// A sensitive value spanning the denial prefix is withheld, not rebuilt.
+///
+/// Reattaching the trusted code to the scrubbed detail would reconstruct a
+/// value such as `tool_failed: S3CR3T`, so the detail is withheld.
+#[test]
+fn a_sensitive_value_spanning_the_denial_prefix_is_withheld() {
+    let error = RunError::PostDispatchFailure("tool_failed: S3CR3T".to_string());
+
+    let mapped = super::scrub::scrub_run_error(error, &["tool_failed: S3CR3T".to_string()]);
+    let message = mapped.to_string();
+
+    assert!(message.contains("tool_failed"), "{message}");
+    assert!(message.contains("withheld"), "{message}");
+    assert!(!message.contains("S3CR3T"), "{message}");
+}

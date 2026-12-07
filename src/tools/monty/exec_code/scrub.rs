@@ -94,15 +94,17 @@ pub(super) fn sensitive_fragments(params: &Value) -> Vec<String> {
 pub(super) fn scrub_run_error(error: RunError, sensitive: &[String]) -> ToolError {
     if let RunError::PostDispatchFailure(detail) = error {
         // The denial code is trusted structured metadata; only the detail
-        // after it may need withholding.
-        let (code, detail) = split_denial_code(&detail);
-        let detail = if has_short_fragment(sensitive) || truncated(detail, sensitive) {
+        // after it may need withholding. A sensitive value that spans the
+        // prefix would be reconstructed by reattaching the code, so the
+        // detail is withheld in that case too.
+        let (code, body) = split_denial_code(&detail);
+        let body = if must_withhold_post_dispatch(&detail, body, sensitive) {
             WITHHELD_DETAIL.to_string()
         } else {
-            scrub(detail, sensitive)
+            scrub(body, sensitive)
         };
         let code = code.map(|code| format!("{code}: ")).unwrap_or_default();
-        return ToolError::ExecutionFailed(format!("{POST_DISPATCH_WARNING}: {code}{detail}"));
+        return ToolError::ExecutionFailed(format!("{POST_DISPATCH_WARNING}: {code}{body}"));
     }
     let truncated = truncated_error(&error, sensitive);
     let mapped = super::run_error(error);
@@ -111,6 +113,24 @@ pub(super) fn scrub_run_error(error: RunError, sensitive: &[String]) -> ToolErro
     } else {
         scrub_error(mapped, sensitive)
     }
+}
+
+/// Whether a post-dispatch detail must be withheld rather than scrubbed.
+fn must_withhold_post_dispatch(detail: &str, body: &str, sensitive: &[String]) -> bool {
+    if has_short_fragment(sensitive) {
+        return true;
+    }
+    if truncated(body, sensitive) {
+        return true;
+    }
+    sensitive
+        .iter()
+        .any(|value| spans_prefix(detail, body, value))
+}
+
+/// Whether one sensitive value spans the denial prefix and the detail.
+fn spans_prefix(detail: &str, body: &str, value: &str) -> bool {
+    !value.is_empty() && detail.contains(value) && !body.contains(value)
 }
 
 /// Whether `message` was cut and must be withheld for a sensitive request.
