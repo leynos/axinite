@@ -72,7 +72,7 @@ fn instant_call(call_id: u64) -> HelperToParent {
     })
 }
 
-/// A terminal after a completed callback is recognised as post-dispatch.
+/// A terminal after a completed callback is recognized as post-dispatch.
 #[tokio::test]
 async fn a_terminal_after_a_completed_callback_keeps_the_warning() {
     let calls = Arc::new(AtomicUsize::new(0));
@@ -118,7 +118,7 @@ async fn a_terminal_after_a_completed_callback_keeps_the_warning() {
     assert!(dispatched.load(Ordering::SeqCst));
 }
 
-/// A second callback after a completed one is recognised as post-dispatch.
+/// A second callback after a completed one is recognized as post-dispatch.
 #[tokio::test]
 async fn a_second_callback_after_a_completed_one_keeps_the_warning() {
     let calls = Arc::new(AtomicUsize::new(0));
