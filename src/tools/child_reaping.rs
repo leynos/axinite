@@ -52,14 +52,25 @@ impl ReapBarrier {
         }
     }
 
+    /// Wait, taking the unobserved baseline now (tests and local callers).
+    #[cfg(test)]
+    async fn wait(&self) -> ReapOutcome {
+        self.wait_since(self.unobserved()).await
+    }
+
+    /// The unobserved-exit count at this instant.
+    fn unobserved(&self) -> usize {
+        self.state.unobserved.load(Ordering::SeqCst)
+    }
+
     /// Wait until no detached reaper remains registered.
     ///
     /// Callers must first drop or await every task that can create a reaper;
     /// otherwise a reaper may register after the count was observed as zero.
-    /// The outcome covers only reapers that finished during this wait, so an
-    /// earlier unobserved exit does not fail a later shutdown.
-    async fn wait(&self) -> ReapOutcome {
-        let unobserved_before = self.state.unobserved.load(Ordering::SeqCst);
+    /// The outcome covers only reapers that finished after `unobserved_before`,
+    /// which a caller takes before it starts cancelling work, so a failure in
+    /// the cancellation window is not mistaken for a clean shutdown.
+    async fn wait_since(&self, unobserved_before: usize) -> ReapOutcome {
         loop {
             let notified = self.state.reaped.notified();
             tokio::pin!(notified);
@@ -70,7 +81,7 @@ impl ReapBarrier {
             }
             notified.await;
         }
-        if self.state.unobserved.load(Ordering::SeqCst) == unobserved_before {
+        if self.unobserved() == unobserved_before {
             ReapOutcome::Observed
         } else {
             ReapOutcome::Unobserved
@@ -133,9 +144,14 @@ pub(crate) enum ReapOutcome {
     Unobserved,
 }
 
-/// Wait until no process-wide detached reaper remains registered.
-pub(crate) async fn wait_for_reaped_children() -> ReapOutcome {
-    child_reaping().wait().await
+/// The process-wide unobserved-exit count before cancellation starts.
+pub(crate) fn unobserved_baseline() -> usize {
+    child_reaping().unobserved()
+}
+
+/// Wait for the process-wide reapers, reporting exits missed since `baseline`.
+pub(crate) async fn wait_for_reaped_children_since(baseline: usize) -> ReapOutcome {
+    child_reaping().wait_since(baseline).await
 }
 
 #[cfg(test)]
@@ -156,7 +172,10 @@ mod tests {
             registration.finish(true);
         });
 
-        assert_eq!(barrier.wait().await, ReapOutcome::Observed);
+        assert_eq!(
+            barrier.wait_since(barrier.unobserved()).await,
+            ReapOutcome::Observed
+        );
     }
 
     /// An unobserved exit during the wait is reported as such.
@@ -169,7 +188,24 @@ mod tests {
             registration.finish(false);
         });
 
-        assert_eq!(barrier.wait().await, ReapOutcome::Unobserved);
+        assert_eq!(
+            barrier.wait_since(barrier.unobserved()).await,
+            ReapOutcome::Unobserved
+        );
+    }
+
+    /// A failure after the baseline but before the wait is reported.
+    ///
+    /// Shutdown captures the baseline before cancelling work, then aborts and
+    /// awaits the tasks; a reaper can fail in that window before the wait
+    /// begins, and must still fail the shutdown.
+    #[tokio::test]
+    async fn a_failure_after_the_baseline_is_reported_before_the_wait_begins() {
+        let barrier = ReapBarrier::new();
+        let baseline = barrier.unobserved();
+        barrier.start().finish(false);
+
+        assert_eq!(barrier.wait_since(baseline).await, ReapOutcome::Unobserved);
     }
 
     /// An earlier unobserved exit does not fail a later wait.
@@ -178,7 +214,10 @@ mod tests {
         let barrier = ReapBarrier::new();
         barrier.start().finish(false);
 
-        assert_eq!(barrier.wait().await, ReapOutcome::Observed);
+        assert_eq!(
+            barrier.wait_since(barrier.unobserved()).await,
+            ReapOutcome::Observed
+        );
     }
 
     /// Dropping a reaper's task clears its registration.
@@ -198,7 +237,10 @@ mod tests {
 
         // The dropped registration counts as an earlier unobserved exit; the
         // wait itself must not hang on a live count the task can never clear.
-        assert_eq!(barrier.wait().await, ReapOutcome::Observed);
+        assert_eq!(
+            barrier.wait_since(barrier.unobserved()).await,
+            ReapOutcome::Observed
+        );
     }
 
     /// A runtime teardown cannot leave a barrier raised.

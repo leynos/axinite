@@ -287,6 +287,9 @@ impl Scheduler {
     /// shutdown would otherwise be reported as reaped on evidence nobody
     /// obtained.
     async fn stop_all_subtasks(&self) -> ReapOutcome {
+        // Take the failure baseline before cancelling anything: a reaper can
+        // fail in the abort-and-await window, before the barrier wait starts.
+        let baseline = crate::tools::child_reaping::unobserved_baseline();
         let handles: Vec<_> = self
             .subtasks
             .write()
@@ -300,6 +303,6 @@ impl Scheduler {
         for handle in handles {
             let _ = handle.await;
         }
-        crate::tools::child_reaping::wait_for_reaped_children().await
+        crate::tools::child_reaping::wait_for_reaped_children_since(baseline).await
     }
 }
