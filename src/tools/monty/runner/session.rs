@@ -152,7 +152,7 @@ impl<W: AsyncWrite + Unpin, R: AsyncRead + Unpin> Session<'_, W, R> {
                     // terminal that is ready on the same poll must still
                     // respect the deadline.
                     if tokio::time::Instant::now() >= self.deadline {
-                        return Err(RunError::Timeout);
+                        return Err(self.timeout_error());
                     }
                     return terminal_outcome(terminal.outcome, output);
                 }
@@ -184,7 +184,7 @@ impl<W: AsyncWrite + Unpin, R: AsyncRead + Unpin> Session<'_, W, R> {
         budget: &mut CallbackBudget,
     ) -> Result<Option<RunError>, RunError> {
         if tokio::time::Instant::now() >= self.deadline {
-            return Err(RunError::Timeout);
+            return Err(self.timeout_error());
         }
         // Mark the window before mediation: an outer timeout can cancel this
         // future mid-call, and the tool may already have run.

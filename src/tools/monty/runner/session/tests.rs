@@ -8,6 +8,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt, duplex};
 
 use super::*;
 
+#[path = "tests/deadline.rs"]
+mod deadline;
 #[path = "tests/delivery.rs"]
 mod delivery;
 use crate::config::SafetyConfig;
@@ -115,6 +117,14 @@ struct SessionInputs<'a> {
 
 /// Drive one session over buffered duplex pipes, returning its resumes.
 async fn drive(inputs: SessionInputs<'_>) -> (Result<RunOutcome, RunError>, Vec<u8>) {
+    drive_with_dispatched(inputs, false).await
+}
+
+/// Drive a session that may already have dispatched a callback.
+async fn drive_with_dispatched(
+    inputs: SessionInputs<'_>,
+    initially_dispatched: bool,
+) -> (Result<RunOutcome, RunError>, Vec<u8>) {
     let SessionInputs {
         frames,
         deadline,
@@ -128,7 +138,7 @@ async fn drive(inputs: SessionInputs<'_>) -> (Result<RunOutcome, RunError>, Vec<
         write(&mut frame_writer, frame).await;
     }
     drop(frame_writer);
-    let dispatched = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let dispatched = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(initially_dispatched));
     let mut session = Session {
         stdin: &mut control_writer,
         stdout: &mut frame_reader,

@@ -347,3 +347,5 @@ async fn a_helper_with_another_protocol_version_is_refused() {
 
 #[path = "monty_supervisor_protocol/lifecycle.rs"]
 mod lifecycle;
+#[path = "monty_supervisor_protocol/timeout.rs"]
+mod timeout;

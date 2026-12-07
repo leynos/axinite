@@ -247,7 +247,9 @@ impl BrokerContext {
                         .safety
                         .sanitize_tool_output(name, &error.to_string())
                         .content;
-                    BrokerDenial::new(DenialCode::ToolFailed, message)
+                    // The tool ran and failed; an error does not prove that
+                    // it had no effect, so the denial is post-dispatch.
+                    BrokerDenial::new(DenialCode::ToolFailed, message).after_dispatch()
                 })?;
 
         let sanitized = self.services.safety.sanitize_tool_output(name, &output);
