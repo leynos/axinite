@@ -361,3 +361,20 @@ fn a_sensitive_value_spanning_the_denial_prefix_is_withheld() {
     assert!(message.contains("withheld"), "{message}");
     assert!(!message.contains("S3CR3T"), "{message}");
 }
+
+/// A value that spans the prefix and repeats in the body is withheld.
+///
+/// Scrubbing the body occurrence and reattaching the code would reconstruct
+/// the first occurrence, so the whole detail is withheld.
+#[test]
+fn a_value_spanning_and_repeating_in_the_body_is_withheld() {
+    let error =
+        RunError::PostDispatchFailure("tool_failed: S3CR3T tool_failed: S3CR3T".to_string());
+
+    let mapped = super::scrub::scrub_run_error(error, &["tool_failed: S3CR3T".to_string()]);
+    let message = mapped.to_string();
+
+    assert!(message.contains("tool_failed"), "{message}");
+    assert!(message.contains("withheld"), "{message}");
+    assert!(!message.contains("S3CR3T"), "{message}");
+}
