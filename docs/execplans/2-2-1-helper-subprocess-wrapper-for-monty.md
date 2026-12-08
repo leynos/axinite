@@ -6,8 +6,9 @@ This ExecPlan is a living document. Its `Constraints`,
 `Conformance basis`, and `Verification plan` sections must be kept current
 during delivery.
 
-Status: IMPLEMENTED — delivered through PR #451; delivery closure in progress
-(2026-12-05)
+Status: COMPLETE — implemented and delivered through PR #451 (2026-12-05);
+delivery closure completed 2026-12-08 with two owner-accepted deferrals tracked
+in #848 and #849.
 
 ## Purpose / big picture
 
@@ -239,7 +240,9 @@ dependency, or proof-design deviation requires renewed approval.
   then reports the helper as unavailable. `make install`, `make release-monty`,
   and both container images ship the pair; a release archive needs
   `AXINITE_MONTY_HELPER` set or an explicit packaging change. ADR 0016 records
-  this under known risks.
+  this under known risks. The plan owner accepted this omission for delivery;
+  [#848](https://github.com/leynos/axinite/issues/848) tracks shipping the
+  helper in the archives.
 
 ## Progress
 
@@ -1231,14 +1234,22 @@ grants, dropped outer futures, repeated timeout/cancel cycles, stale replies,
 hook rewrites, missing authority, and a clean next run. Assert zero lingering
 children, restored permits, and no late effects.
 
-Release acceptance additionally stages the main binary and helper together
-outside the build tree, invokes the same E2E path against that installation,
-and repeats it inside the worker image. Extend the existing Cargo workspace,
-install/dist configuration, Dockerfiles, and gate targets so all new packages
-are built, formatted, linted, tested, and shipped. Record exact release/image
-commands selected in M1; no platform skip may substitute for the Linux
-acceptance run. Feature-sensitive caller changes additionally require
-`make test-matrix`; new public Rustdoc examples require `cargo test --doc`.
+Release acceptance stages the main binary and helper together outside the build
+tree and invokes the same E2E path against that installation. The worker image
+runs the doctor Monty check, including a brokered round trip and an approval
+denial. Extend the existing Cargo workspace, install configuration,
+Dockerfiles, and gate targets so all new packages are built, formatted, linted,
+and tested; no platform skip may substitute for the Linux acceptance run.
+Feature-sensitive caller changes additionally require `make test-matrix`; new
+public Rustdoc examples require `cargo test --doc`.
+
+Two release items are deferred to follow-up issues at delivery closure, with
+the plan owner's explicit acceptance: shipping the helper in `cargo-dist`
+release archives ([#848](https://github.com/leynos/axinite/issues/848)) and
+running the full staged E2E suite inside the worker image
+([#849](https://github.com/leynos/axinite/issues/849)). The accepted
+alternative evidence is the staged release pair, both container images, and the
+worker image's doctor check.
 
 The rebased checkout pins `nightly-2026-10-16` in `rust-toolchain.toml` and
 uses the development build standard documented in `docs/developers-guide.md`.
@@ -1670,3 +1681,26 @@ unchanged. The acceptance record is the only subsequent edit and receives a
 final documentation-only gate pass before the proof commit and stack
 publication. Hosted PR review and babysitting remain the implementing agent's
 next stage.
+
+Delivery closure (2026-12-08): the implementation is delivered and the plan is
+complete. Review reconciliation across the CodeRabbit and CodeScene rounds
+produced and closed the following in the candidate: advertised-implementation
+pinning and revocation on every dispatch and approval path; overlap-safe
+sensitive redaction for previews and guest errors, including values that span
+the trusted denial prefix; post-dispatch warnings on post-mediation deadlines,
+late terminal frames and callbacks, failed effectful callbacks, and the
+supervisor's outer timeout; scheduler shutdown that aborts the real sub-task,
+awaits cancellation, waits on a process-wide reaping barrier whose failure
+baseline predates job cancellation, and fails the run on an unobserved exit;
+and the serde_json 1.0.157 RUSTSEC bump with the channel registry versions its
+lockfile updates require. The proof assessment was satisfied at the kernel
+boundary.
+
+The plan owner accepted two release deferrals, now tracked as
+[#848](https://github.com/leynos/axinite/issues/848) (ship the helper in
+cargo-dist release archives) and
+[#849](https://github.com/leynos/axinite/issues/849) (run the full staged E2E
+suite inside the worker image). The corresponding requirements were removed
+from this plan; the accepted evidence is the staged release pair, both
+container images, and the worker image's doctor check. Roadmap item 2.2.1 is
+complete.

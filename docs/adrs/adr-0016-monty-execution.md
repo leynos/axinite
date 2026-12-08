@@ -227,8 +227,10 @@ continuation manager is deferred until it has its own design review.
 - Binary archives produced by `cargo-dist` build the root package only. The
   helper is installed by `make install`, staged by `make test-monty-release`,
   and copied into the container images; a release archive built by `cargo-dist`
-  alone does not yet contain the pair. This is recorded as a delivery gap
-  rather than claimed as shipped.
+  alone does not yet contain the pair. The plan owner accepted this omission
+  for the 2.2.1 delivery; issue
+  [#848](https://github.com/leynos/axinite/issues/848) tracks shipping the
+  helper in the archives.
 - Monty 1.6.0 exposes no allocation counter, so the provisional one-million
   allocation limit is not implemented. Recursion depth, suspension count,
   feed/turn durations, output size, allocator bytes, and address space are
