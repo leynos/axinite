@@ -850,19 +850,27 @@ jobs:
         run: ./scripts/ci-resource-sampler.sh report
   docker-build:
     name: Docker Build
-    # Stays on its current label. Moving a privileged, daemon-dependent job
-    # needs a Docker daemon and privilege preflight first; see the
-    # decomposition plan in docs/developers-guide.md.
+    # The job builds a local image and exports nothing: no cache, no
+    # artefact, no push. Nothing a pull request reads depends on which pool
+    # built it, so the paid runner is kept for a branch pull request, where
+    # a developer waits, and for a manual dispatch, as on every other
+    # event-dependent lane. The preflight step below is what makes moving
+    # between pools safe; see "Job classification and runner placement" in
+    # docs/developers-guide.md.
     # Scheduled work does not run on paid runners. The daily mutation run
     # calls this workflow for its full-suite coverage, and a scheduled call
-    # must land GitHub-hosted; a developer's pull request still gets Ubicloud,
-    # where the wall time is felt.
-    # The second arm is the fork fallback: a pull request from a
+    # must land GitHub-hosted.
+    # A push to `main` has nobody waiting on it, so it runs GitHub-hosted
+    # too (leynos/axinite#844).
+    # The third arm is the fork fallback: a pull request from a
     # fork cannot obtain an Ubicloud runner, so it runs
     # GitHub-hosted. A branch pull request, which is the one a
     # maintainer waits on, keeps the paid shape.
+    # tests/workflow_contracts/docker_build_placement_test.py holds the
+    # routing table and the preflight's position.
     runs-on: >-
       ${{ github.event_name == 'schedule' && 'ubuntu-latest'
+      || github.event_name == 'push' && 'ubuntu-latest'
       || (github.event.pull_request.head.repo.fork
       || github.event.pull_request.user.login == 'dependabot[bot]')
       && 'ubuntu-latest' || 'ubicloud-standard-4' }}
@@ -876,6 +884,48 @@ jobs:
       # that fails on resources still says so.
       - name: Start resource sampler
         run: ./scripts/ci-resource-sampler.sh start
+
+      # Fail in seconds, with the cause named, on a runner that cannot do
+      # the build, rather than minutes into `docker build`. The build needs
+      # the runner user to reach the daemon's socket without `sudo` (which
+      # `docker info` exercises, and which is the privilege the job holds;
+      # nothing runs `--privileged`), a Linux x86_64 engine to match the
+      # image the Ubicloud lane builds, the memory the build peaked at
+      # (5,527 MiB, see "Runner shape" in docs/developers-guide.md), and
+      # room under the daemon's data root for the base images and a release
+      # build.
+      - name: Docker daemon and privilege preflight
+        env:
+          MIN_MEMORY_MIB: "6144"
+          MIN_FREE_DISK_GIB: "10"
+        run: |
+          set -euo pipefail
+          fail() {
+            printf '::error title=Docker preflight::%s\n' "$1"
+            exit 1
+          }
+          command -v docker >/dev/null || fail "docker is not on PATH"
+          if ! docker info >/dev/null 2>&1; then
+            docker info || true
+            fail "the Docker daemon is unreachable to $(id -un); check the daemon is running and that this user may use its socket"
+          fi
+          docker version
+          os_type="$(docker info --format '{{.OSType}}')"
+          architecture="$(docker info --format '{{.Architecture}}')"
+          memory_bytes="$(docker info --format '{{.MemTotal}}')"
+          data_root="$(docker info --format '{{.DockerRootDir}}')"
+          free_kib="$(df -Pk "$data_root" | awk 'NR == 2 { print $4 }')"
+          memory_mib=$(( memory_bytes / 1024 / 1024 ))
+          free_gib=$(( free_kib / 1024 / 1024 ))
+          printf 'user: %s (groups: %s)\n' "$(id -un)" "$(id -Gn)"
+          printf 'engine: %s/%s\n' "$os_type" "$architecture"
+          printf 'memory: %s MiB (need %s)\n' "$memory_mib" "$MIN_MEMORY_MIB"
+          printf 'data root: %s, %s GiB free (need %s)\n' \
+            "$data_root" "$free_gib" "$MIN_FREE_DISK_GIB"
+          [[ "$os_type" == linux ]] || fail "the engine runs $os_type containers; the image needs linux"
+          [[ "$architecture" == x86_64 ]] || fail "the engine is $architecture; the image is built for x86_64"
+          (( memory_mib >= MIN_MEMORY_MIB )) || fail "the engine has ${memory_mib} MiB; the build needs ${MIN_MEMORY_MIB}"
+          (( free_gib >= MIN_FREE_DISK_GIB )) || fail "${data_root} has ${free_gib} GiB free; the build needs ${MIN_FREE_DISK_GIB}"
 
       - name: Build Docker image
         run: docker build -t axinite-test:ci .
