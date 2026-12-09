@@ -102,7 +102,11 @@ async fn run_calls(order: &[&str]) -> Vec<String> {
 #[tokio::test]
 async fn exec_code_runs_before_a_later_tool_without_overlap() {
     let log = run_calls(&["exec_code", "other_tool"]).await;
-    let position = |entry: &str| log.iter().position(|line| line == entry);
+    let position = |entry: &str| {
+        log.iter()
+            .position(|line| line == entry)
+            .unwrap_or_else(|| panic!("missing {entry} in {log:?}"))
+    };
     assert!(
         position("exec_code:end") < position("other_tool:start"),
         "the later tool must not start before exec_code finishes: {log:?}"
@@ -112,7 +116,11 @@ async fn exec_code_runs_before_a_later_tool_without_overlap() {
 #[tokio::test]
 async fn a_tool_before_exec_code_finishes_before_it_starts() {
     let log = run_calls(&["other_tool", "exec_code"]).await;
-    let position = |entry: &str| log.iter().position(|line| line == entry);
+    let position = |entry: &str| {
+        log.iter()
+            .position(|line| line == entry)
+            .unwrap_or_else(|| panic!("missing {entry} in {log:?}"))
+    };
     assert!(
         position("other_tool:end") < position("exec_code:start"),
         "exec_code must not start beside an earlier tool: {log:?}"
