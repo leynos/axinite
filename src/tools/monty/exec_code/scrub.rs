@@ -128,10 +128,13 @@ fn must_withhold_post_dispatch(prefix: &str, body: &str, sensitive: &[String]) -
     if truncated(body, sensitive) {
         return true;
     }
-    let candidate = format!("{prefix}{}", scrub(body, sensitive));
+    // Check the message that will actually be returned, including the fixed
+    // warning: a value can span the warning, the prefix and the detail.
+    let scrubbed = scrub(body, sensitive);
+    let assembled = format!("{POST_DISPATCH_WARNING}: {prefix}{scrubbed}");
     sensitive
         .iter()
-        .any(|value| !value.is_empty() && candidate.contains(value))
+        .any(|value| !value.is_empty() && assembled.contains(value))
 }
 
 /// Whether `message` was cut and must be withheld for a sensitive request.

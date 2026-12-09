@@ -378,3 +378,27 @@ fn a_value_spanning_and_repeating_in_the_body_is_withheld() {
     assert!(message.contains("withheld"), "{message}");
     assert!(!message.contains("S3CR3T"), "{message}");
 }
+
+/// A value spanning the fixed warning and the detail is withheld.
+///
+/// The assembled message, including the fixed effect warning, can
+/// reconstruct a sensitive value even when the prefix and body alone do not.
+#[test]
+fn a_value_spanning_the_warning_boundary_is_withheld() {
+    let error = RunError::PostDispatchFailure("tool_failed: S3CR3T".to_string());
+    let sensitive = vec!["returned: tool_failed: S3CR3T".to_string()];
+
+    let mapped = super::scrub::scrub_run_error(error, &sensitive);
+    let message = mapped.to_string();
+
+    assert!(
+        message.contains("a tool callback ran but its result could not be returned"),
+        "{message}"
+    );
+    assert!(message.contains("tool_failed"), "{message}");
+    assert!(message.contains("withheld"), "{message}");
+    assert!(
+        !message.contains("returned: tool_failed: S3CR3T"),
+        "{message}"
+    );
+}
