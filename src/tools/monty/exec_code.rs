@@ -376,3 +376,7 @@ fn invalid(message: impl Into<String>) -> ToolError {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+#[path = "exec_code/tests/scrub.rs"]
+mod scrub_tests;
