@@ -138,9 +138,13 @@ def test_every_generated_sccache_fault_is_refused(
         steps[report]["id"] = "other"
     elif fault == "by-hand":
         steps.insert(report, {"run": "sccache --show-stats"})
+    elif fault == "moved":
+        # Move the report away from finish, where the contract requires it to
+        # sit directly before finish; it is the ordering that is broken, not
+        # the presence of another work step.
+        steps.insert(start_at(steps) + 1, steps.pop(report))
     else:
-        steps.insert(report, {"name": "w", "run": "make"})
-        steps.insert(finish_at(steps), steps.pop(report + 1))
+        raise AssertionError(f"unknown sccache fault: {fault}")
     assert sccache_problems(steps) != [], fault
 
 

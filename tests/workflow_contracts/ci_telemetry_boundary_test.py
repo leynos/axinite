@@ -16,6 +16,7 @@ Run via ``make test-workflow-contracts``.
 
 from __future__ import annotations
 
+import importlib
 import json
 import sys
 import typing as typ
@@ -36,6 +37,9 @@ WORKFLOW_PATH: typ.Final[Path] = (
 sys.path.insert(0, str(SCRIPTS))
 
 import telemetry_record_checks as checks  # noqa: E402
+
+assert_script = importlib.import_module("assert_telemetry_boundary")
+marker_script = importlib.import_module("verify_telemetry_marker")
 
 EXPECTED: dict[str, str] = {
     "repository": "leynos/axinite",
@@ -269,3 +273,189 @@ def test_the_wrong_failure_outcome_is_refused() -> None:
         }
     )
     assert problems, "a passed deliberate step must be refused"
+
+
+def _valid_outcomes() -> dict[str, str]:
+    """Return the harness outcomes of a passing boundary run."""
+    return {
+        "failure_outcome": "failure",
+        "finish_outcome": "success",
+        "sccache_outcome": "success",
+        "sccache_reported": "false",
+        "sampler_output": "proc-stat",
+    }
+
+
+@pytest.mark.parametrize("field", sorted(EXPECTED))
+def test_a_wrong_identity_is_refused(field: str) -> None:
+    """A record that does not echo this run is refused, field by field."""
+    record = _record()
+    record[field] = "wrong"
+    assert checks.identity_problems(record, EXPECTED), field
+    assert checks.telemetry_problems(record, EXPECTED), field
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "checker"),
+    [
+        ("nproc", 0, checks.nproc_problems),
+        ("sample_count", 1, checks.sample_problems),
+        ("interval_seconds", 0, checks.sample_problems),
+        ("cpu_busy_cores_avg", "fast", checks.cpu_problems),
+        ("peak_memory_mib", None, checks.cpu_problems),
+        ("min_free_disk_mib", 0, checks.disk_problems),
+    ],
+    ids=[
+        "no-processors",
+        "one-sample",
+        "zero-interval",
+        "non-numeric-cpu",
+        "missing-memory",
+        "empty-disk",
+    ],
+)
+def test_a_wrong_measurement_is_refused(
+    field: str,
+    value: object,
+    checker: typ.Callable[[dict[str, object]], list[str]],
+) -> None:
+    """Each measurement bound refuses a value outside it."""
+    record = _record()
+    record[field] = value
+    assert checker(record), field
+    assert checks.measurement_problems(record), field
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("schema", 2), ("event", "other_event"), ("sampler", "container")],
+    ids=["schema", "event", "sampler"],
+)
+def test_a_wrong_record_kind_is_refused(field: str, value: object) -> None:
+    """A record of the wrong schema, event or sampler is refused."""
+    record = _record()
+    record[field] = value
+    assert checks.telemetry_problems(record, EXPECTED), field
+
+
+def test_a_present_cache_status_is_refused() -> None:
+    """A job with no cache must not claim a started one."""
+    record = _record()
+    record["sccache_status"] = "present"
+    assert checks.absent_sccache_problems(record)
+
+
+def test_a_reported_cache_is_refused_by_the_report_check() -> None:
+    """sccache-report must stand down when no sccache is installed."""
+    outcomes = _valid_outcomes()
+    outcomes["sccache_reported"] = "true"
+    assert checks.sccache_report_problem(outcomes)
+
+
+def test_a_wrong_sampler_output_is_refused_by_the_sampler_check() -> None:
+    """The finish action's sampler output must be the sampled kind."""
+    outcomes = _valid_outcomes()
+    outcomes["sampler_output"] = "busy-cores"
+    assert checks.sampler_problem(outcomes)
+
+
+def test_a_marker_payload_that_is_not_an_object_is_refused() -> None:
+    """A marker carrying a JSON array is not a record."""
+    problems = checks.emitted_problems(f"{checks.MARKER}[1, 2]\n", EXPECTED)
+    assert any("not a JSON object" in problem for problem in problems), problems
+
+
+@pytest.fixture
+def boundary_env(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> Path:
+    """Point the boundary assertion at a valid record and environment."""
+    record_path = tmp_path / "record.json"
+    record_path.write_text(json.dumps(_record()), encoding="utf-8")
+    monkeypatch.setenv("RECORD_PATH", str(record_path))
+    for name, value in (
+        ("SAMPLER", "proc-stat"),
+        ("FINISH_OUTCOME", "success"),
+        ("FAILURE_OUTCOME", "failure"),
+        ("SCCACHE_OUTCOME", "success"),
+        ("SCCACHE_REPORTED", "false"),
+    ):
+        monkeypatch.setenv(name, value)
+    for field, variable in checks.IDENTITY.items():
+        monkeypatch.setenv(variable, EXPECTED[field])
+    return record_path
+
+
+def test_the_assert_script_accepts_a_valid_record(boundary_env: Path) -> None:
+    """The boundary assertion exits zero for the documented record."""
+    assert boundary_env.exists()
+    assert assert_script.main() == 0
+
+
+def test_the_assert_script_refuses_a_wrong_identity(boundary_env: Path) -> None:
+    """The boundary assertion refuses a record that names another run."""
+    record = _record()
+    record["sha"] = "0" * 40
+    boundary_env.write_text(json.dumps(record), encoding="utf-8")
+    with pytest.raises(SystemExit):
+        assert_script.main()
+
+
+def test_the_assert_script_refuses_a_missing_path(
+    boundary_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A job that publishes no record path fails the assertion."""
+    assert boundary_env.exists()
+    monkeypatch.delenv("RECORD_PATH")
+    with pytest.raises(SystemExit):
+        assert_script.main()
+
+
+def test_the_assert_script_refuses_an_unreadable_record(boundary_env: Path) -> None:
+    """A missing record file fails the assertion."""
+    boundary_env.unlink()
+    with pytest.raises(SystemExit):
+        assert_script.main()
+
+
+@pytest.fixture
+def marker_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    """Point the marker verifier at a valid log and environment."""
+    log_path = tmp_path / "job.log"
+    log_path.write_text(_log(_record()), encoding="utf-8")
+    monkeypatch.setenv("LOG_PATH", str(log_path))
+    monkeypatch.setenv("BOUNDARY_JOB", EXPECTED["job"])
+    for field, variable in checks.IDENTITY.items():
+        if field != "job":
+            monkeypatch.setenv(variable, EXPECTED[field])
+    return log_path
+
+
+def test_the_marker_script_accepts_one_marker(marker_env: Path) -> None:
+    """The marker verifier exits zero for exactly one valid record."""
+    assert marker_env.exists()
+    assert marker_script.main() == 0
+
+
+def test_the_marker_script_refuses_a_duplicate_marker(marker_env: Path) -> None:
+    """Two markers give the collector two records for one job."""
+    marker_env.write_text(_log(_record()) + _log(_record()), encoding="utf-8")
+    with pytest.raises(SystemExit):
+        marker_script.main()
+
+
+def test_the_marker_script_refuses_a_missing_path(
+    marker_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A job that publishes no log path fails the verifier."""
+    assert marker_env.exists()
+    monkeypatch.delenv("LOG_PATH")
+    with pytest.raises(SystemExit):
+        marker_script.main()
+
+
+def test_the_marker_script_refuses_an_unreadable_log(marker_env: Path) -> None:
+    """A missing log file fails the verifier."""
+    marker_env.unlink()
+    with pytest.raises(SystemExit):
+        marker_script.main()

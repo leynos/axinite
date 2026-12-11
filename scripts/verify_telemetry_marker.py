@@ -42,7 +42,9 @@ def main() -> int:
     """Assert the boundary job emitted exactly one expected record."""
     log_text = read_log(Path(required("LOG_PATH")))
     expected = {
-        field: required(variable) for field, variable in checks.IDENTITY.items()
+        field: required(variable)
+        for field, variable in checks.IDENTITY.items()
+        if field != "job"
     }
     expected["job"] = required("BOUNDARY_JOB")
     problems = checks.emitted_problems(log_text, expected)
