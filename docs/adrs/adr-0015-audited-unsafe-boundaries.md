@@ -207,6 +207,9 @@ lint. Therefore:
 | `.` (`axinite`)                 | root       | safe     | nowhere                 |
 | `crates/ambient-fs`             | root       | safe     | nowhere                 |
 | `crates/hyper-rustls`           | root       | safe     | nowhere (vendored fork) |
+| `crates/monty-capabilities`     | root       | safe     | nowhere                 |
+| `crates/monty-protocol`         | root       | safe     | nowhere                 |
+| `crates/monty-helper`           | standalone | safe     | nowhere                 |
 | `fuzz`                          | standalone | safe     | nowhere                 |
 | `tests/verification/kani-smoke` | standalone | safe     | nowhere                 |
 | `channels-src/discord`          | standalone | boundary | `src/bindings.rs`       |
@@ -374,3 +377,12 @@ Kani and Verus are possible follow-ups; this ADR does not add them.
 This ADR follows cuprum's ADR 011, "Audited Rust safety boundaries" (commit
 `33bff5dbc68eac170848d5ef317c377a3198342c`), and builds on the environment
 injection work in pull request #364 (issue #333).
+
+## Addendum (2026-12-05): The Monty crates join the allow-list
+
+The `exec_code` work added three crates, and every one forbids unsafe Rust.
+`crates/monty-capabilities` and `crates/monty-protocol` are root-workspace
+members; `crates/monty-helper` is a standalone workspace because Monty needs
+Rust 1.98, above the workspace MSRV. `scripts/unsafe_boundaries/inventory.py`
+records all three as `Role.SAFE`, and Table 3 now lists them. No boundary entry
+was added, so the set of permitted unsafe sites is unchanged.

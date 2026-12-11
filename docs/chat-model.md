@@ -238,8 +238,9 @@ Attachment-derived transcripts and extracted document text are appended later,
 after that specific gate has already run.
 
 The retry-specific message cleanup helpers `compact_messages_for_retry()` and
-`strip_internal_tool_call_text()` now live in
-`src/agent/dispatcher/delegate/llm_hooks.rs`.
+`strip_internal_tool_call_text()` are defined in
+`src/agent/dispatcher/types.rs`; `loops.rs` calls
+`compact_messages_for_retry()` on the context-length retry path.
 
 ### 4.4 Session resolution and thread hydration
 
@@ -348,15 +349,15 @@ trust levels and lifetimes.
 
 Table 6. Inputs injected into `ReasoningContext` before or during the loop.
 
-| Input                        | Source                                                     | Trust level                                                      | How it enters                                                                | Evidence                                                             |
-| ---------------------------- | ---------------------------------------------------------- | ---------------------------------------------------------------- | ---------------------------------------------------------------------------- | -------------------------------------------------------------------- |
-| Workspace system prompt      | workspace identity files such as `AGENTS.md` and `SOUL.md` | Trusted host instruction                                         | Loaded by `system_prompt_for_context_tz()` and inserted as the system prompt | `src/agent/dispatcher/mod.rs`                                        |
-| Skill context                | selected installed or trusted skills                       | Mixed; installed skills are explicitly downgraded to suggestions | Wrapped in `<skill>` blocks and injected into the prompt                     | `src/agent/dispatcher/mod.rs`                                        |
-| Channel conversation context | channel-specific metadata projection                       | Trusted host-side adapter data                                   | Added through `Reasoning::with_conversation_data()`                          | `src/agent/dispatcher/mod.rs`                                        |
-| Prior turns                  | thread state                                               | Mixed user and assistant history                                 | Rebuilt from `Thread::messages()`                                            | `src/agent/session.rs`                                               |
-| Tool schemas                 | tool registry, optionally attenuated by active skills      | Trusted host instruction                                         | Inserted into `ReasoningContext.available_tools`                             | `src/agent/dispatcher/mod.rs`                                        |
-| Thread metadata              | thread ID                                                  | Trusted host metadata                                            | Stored in `ReasoningContext.metadata`                                        | `src/agent/dispatcher/mod.rs`                                        |
-| Tool-result messages         | executed tool outputs after sanitization                   | Untrusted external content after host wrapping                   | Added as `ChatMessage::tool_result`                                          | `src/agent/dispatcher/delegate/tool_exec.rs`, `src/tools/execute.rs` |
+| Input                        | Source                                                     | Trust level                                                      | How it enters                                                                | Evidence                                                                       |
+| ---------------------------- | ---------------------------------------------------------- | ---------------------------------------------------------------- | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| Workspace system prompt      | workspace identity files such as `AGENTS.md` and `SOUL.md` | Trusted host instruction                                         | Loaded by `system_prompt_for_context_tz()` and inserted as the system prompt | `src/agent/dispatcher/mod.rs`                                                  |
+| Skill context                | selected installed or trusted skills                       | Mixed; installed skills are explicitly downgraded to suggestions | Wrapped in `<skill>` blocks and injected into the prompt                     | `src/agent/dispatcher/mod.rs`                                                  |
+| Channel conversation context | channel-specific metadata projection                       | Trusted host-side adapter data                                   | Added through `Reasoning::with_conversation_data()`                          | `src/agent/dispatcher/mod.rs`                                                  |
+| Prior turns                  | thread state                                               | Mixed user and assistant history                                 | Rebuilt from `Thread::messages()`                                            | `src/agent/session.rs`                                                         |
+| Tool schemas                 | tool registry, optionally attenuated by active skills      | Trusted host instruction                                         | Inserted into `ReasoningContext.available_tools`                             | `src/agent/dispatcher/mod.rs`                                                  |
+| Thread metadata              | thread ID                                                  | Trusted host metadata                                            | Stored in `ReasoningContext.metadata`                                        | `src/agent/dispatcher/mod.rs`                                                  |
+| Tool-result messages         | executed tool outputs after sanitization                   | Untrusted external content after host wrapping                   | Added as `ChatMessage::tool_result`                                          | `src/agent/dispatcher/delegate/tool_exec/execution.rs`, `src/tools/execute.rs` |
 
 The dispatcher builds two cached prompt variants:
 
@@ -375,7 +376,7 @@ stop signal, or a need-approval outcome. When a tool-call batch arrives,
 `ChatDelegate::execute_tool_calls()` handles it in three stages. The thin
 `ChatDelegate` wrapper lives in `src/agent/dispatcher/delegate/mod.rs`, while
 the tool-execution implementation lives in
-`src/agent/dispatcher/delegate/tool_exec.rs`.
+`src/agent/dispatcher/delegate/tool_exec/execution.rs`.
 
 1. It appends an `assistant_with_tool_calls` message to the transcript and
    records redacted tool-call parameters in the current turn.
@@ -423,8 +424,10 @@ That becomes `PendingApproval` on the thread, and the agent emits
 `StatusUpdate::ApprovalNeeded`. The turn does not receive a normal assistant
 text response at that point.
 
-The approval gating and auth detection logic live in
-`src/agent/dispatcher/delegate/tool_exec.rs`, while the resume-from-approval
+Approval gating lives in
+`src/agent/dispatcher/delegate/tool_exec/preflight.rs`, pending-approval
+construction in `tool_exec/mod.rs`, and auth detection in
+`tool_exec/postflight.rs` (`handle_auth_barrier()`); the resume-from-approval
 flow lives in `src/agent/thread_ops/approval.rs`.
 
 When the user approves or denies the request, the browser sends a serialized
@@ -506,11 +509,17 @@ rather than single files. The key structural units are:
 
 Dispatcher delegate: `src/agent/dispatcher/delegate/`
 
-| File           | Responsibility                                                                                             |
-| -------------- | ---------------------------------------------------------------------------------------------------------- |
-| `mod.rs`       | `ChatDelegate<'a>` struct; thin `NativeLoopDelegate` impl delegating to submodules                         |
-| `llm_hooks.rs` | Signal checking, pre-LLM call preparation, LLM invocation, text-response handling, message compaction      |
-| `tool_exec.rs` | Tool preflight classification, parallel execution, post-flight result folding, approval and auth detection |
+| File                              | Responsibility                                                                                                      |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `mod.rs`                          | `ChatDelegate<'a>` struct; thin `NativeLoopDelegate` impl delegating to submodules                                  |
+| `loops.rs`                        | Signal checking, pre-LLM call preparation, LLM invocation, text-response handling, and per-iteration tool refreshes |
+| `tool_exec/mod.rs`                | Tool preflight classification, batch execution, approval and auth detection                                         |
+| `tool_exec/preflight.rs`          | Hook dispatch, approval gating, and runnable-batch construction                                                     |
+| `tool_exec/execution.rs`          | Batch dispatch, inline execution, and the resolved-tool pipeline                                                    |
+| `tool_exec/execution/parallel.rs` | Sensitive-parameter capture for parallel tasks                                                                      |
+| `tool_exec/execution/status.rs`   | Tool-start and tool-completion status sinks                                                                         |
+| `tool_exec/postflight.rs`         | Result folding, auth barriers, previews, and image sentinels                                                        |
+| `tool_exec/recording.rs`          | Redacted tool-call recording and thread-history updates                                                             |
 
 Thread operations: `src/agent/thread_ops/`
 
@@ -529,7 +538,6 @@ Parameter objects introduced to reduce function arity:
 | ------------------------ | ------------------------------------- | ------------------------------------------------------------- |
 | `UserTurnRequest`        | `session`, `thread_id`, `content`     | Groups per-turn scope for `process_user_input`                |
 | `TurnPersistContext<'a>` | `thread_id`, `user_id`, `turn_number` | Groups identity data for persistence helpers                  |
-| `ToolCallSpec<'a>`       | `name`, `params`                      | Identifies a tool invocation for standalone execution         |
 | `ApprovalCandidate`      | `idx`, `tool_call`, `tool`            | Captures the first approval-gated call and its registry entry |
 
 ## 5. Sources, sinks, and content-injection boundaries
@@ -603,17 +611,17 @@ Table 8. Thread states and how chat actions move between them.
 
 Table 9. High-value actions in the chat path.
 
-| Action               | Input                                              | Output                                          | Evidence                                                                         |
-| -------------------- | -------------------------------------------------- | ----------------------------------------------- | -------------------------------------------------------------------------------- |
-| Send chat message    | `SendMessageRequest` or `WsClientMessage::Message` | `IncomingMessage`                               | `src/channels/web/handlers/chat.rs`, `src/channels/web/ws.rs`                    |
-| Start turn           | normalized message plus resolved thread            | in-memory turn plus durable user record         | `src/agent/thread_ops/turn_execution.rs`                                         |
-| Run model iteration  | `ReasoningContext`                                 | assistant text or tool-call batch               | `src/agent/dispatcher/mod.rs`                                                    |
-| Execute tool batch   | tool calls                                         | status events plus `tool_result` messages       | `src/agent/dispatcher/delegate/tool_exec.rs`, `src/tools/execute.rs`             |
-| Suspend for approval | approval-required tool call                        | `PendingApproval` plus SSE event                | `src/agent/dispatcher/delegate/tool_exec.rs`, `src/agent/thread_ops/approval.rs` |
-| Submit approval      | approval REST or WebSocket message                 | resumed suspended context                       | `src/channels/web/handlers/chat_auth.rs`, `src/channels/web/ws.rs`               |
-| Enter auth mode      | auth-required tool result                          | `PendingAuth` plus auth event                   | `src/agent/dispatcher/delegate/tool_exec.rs`, `src/agent/session.rs`             |
-| Submit auth token    | auth REST or WebSocket request                     | extension activation attempt and auth broadcast | `src/channels/web/handlers/chat_auth.rs`, `src/channels/web/ws.rs`               |
-| Load history         | thread query                                       | `HistoryResponse`                               | `src/channels/web/handlers/chat_history.rs`                                      |
+| Action               | Input                                              | Output                                          | Evidence                                                                                                       |
+| -------------------- | -------------------------------------------------- | ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| Send chat message    | `SendMessageRequest` or `WsClientMessage::Message` | `IncomingMessage`                               | `src/channels/web/handlers/chat.rs`, `src/channels/web/ws.rs`                                                  |
+| Start turn           | normalized message plus resolved thread            | in-memory turn plus durable user record         | `src/agent/thread_ops/turn_execution.rs`                                                                       |
+| Run model iteration  | `ReasoningContext`                                 | assistant text or tool-call batch               | `src/agent/dispatcher/mod.rs`                                                                                  |
+| Execute tool batch   | tool calls                                         | status events plus `tool_result` messages       | `src/agent/dispatcher/delegate/tool_exec/execution.rs`, `src/tools/execute.rs`                                 |
+| Suspend for approval | approval-required tool call                        | `PendingApproval` plus SSE event                | `src/agent/dispatcher/delegate/tool_exec/preflight.rs`, `tool_exec/mod.rs`, `src/agent/thread_ops/approval.rs` |
+| Submit approval      | approval REST or WebSocket message                 | resumed suspended context                       | `src/channels/web/handlers/chat_auth.rs`, `src/channels/web/ws.rs`                                             |
+| Enter auth mode      | auth-required tool result                          | `PendingAuth` plus auth event                   | `src/agent/dispatcher/delegate/tool_exec/postflight.rs`, `src/agent/session.rs`                                |
+| Submit auth token    | auth REST or WebSocket request                     | extension activation attempt and auth broadcast | `src/channels/web/handlers/chat_auth.rs`, `src/channels/web/ws.rs`                                             |
+| Load history         | thread query                                       | `HistoryResponse`                               | `src/channels/web/handlers/chat_history.rs`                                                                    |
 
 ## 7. Constraints, trade-offs, and risks
 
@@ -663,8 +671,9 @@ chat loop.
 - `src/agent/attachments.rs`
 - `src/agent/dispatcher/mod.rs`
 - `src/agent/dispatcher/delegate/mod.rs`
-- `src/agent/dispatcher/delegate/llm_hooks.rs`
-- `src/agent/dispatcher/delegate/tool_exec.rs`
+- `src/agent/dispatcher/delegate/loops.rs`
+- `src/agent/dispatcher/delegate/tool_exec/` (`mod.rs`, `preflight.rs`,
+  `execution.rs`, `postflight.rs`, `recording.rs`)
 - `src/agent/session.rs`
 - `src/agent/session_manager.rs`
 - `src/agent/thread_ops/`

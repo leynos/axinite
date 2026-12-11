@@ -3,6 +3,7 @@
 //! optional libSQL-backed dependencies.
 
 use super::*;
+use crate::agent::task::TaskOutput;
 use crate::config::SafetyConfig;
 use crate::context::{JobContext, JobState};
 use crate::llm::{
@@ -149,7 +150,15 @@ async fn test_dispatch_job_atomic_metadata_and_tokens() {
     );
 }
 
+/// Serializes tests that read the process-wide reaping barrier.
+///
+/// Those tests run in one process under cargo-test threads; an unobserved
+/// exit from one test must not be seen by another test's shutdown.
+static REAPING_GATE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 #[path = "tests/approval.rs"]
 mod approval;
 #[path = "tests/persistence.rs"]
 mod persistence;
+#[path = "tests/shutdown.rs"]
+mod shutdown;

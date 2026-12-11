@@ -14,12 +14,11 @@ use tokio::sync::{RwLock, mpsc};
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
-use crate::agent::task::TaskOutput;
 use crate::channels::web::types::SseEvent;
 use crate::config::AgentConfig;
 use crate::context::ContextManager;
 use crate::db::Database;
-use crate::error::{Error, JobError};
+use crate::error::JobError;
 use crate::hooks::HookRegistry;
 use crate::llm::LlmProvider;
 use crate::safety::SafetyLayer;
@@ -29,6 +28,19 @@ mod dispatch;
 pub use dispatch::JobRequest;
 mod shutdown;
 mod subtasks;
+
+/// Whether every helper that was exiting during shutdown was observed to exit.
+///
+/// `Unobserved` means a child's wait failed, or its reaper task was dropped
+/// before the wait completed. Shutdown must not report success in that case:
+/// the helper's effect may already have happened.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShutdownOutcome {
+    /// Every helper that was exiting during shutdown was observed to exit.
+    Observed,
+    /// At least one helper exit was never observed.
+    Unobserved,
+}
 
 /// Message to send to a worker.
 #[derive(Debug)]
@@ -53,7 +65,12 @@ pub struct ScheduledJob {
 
 /// Status of a scheduled sub-task.
 struct ScheduledSubtask {
-    handle: JoinHandle<Result<TaskOutput, Error>>,
+    /// The task that actually runs the work.
+    ///
+    /// It must be the real handle, not a wrapper awaiting it: aborting a
+    /// handle only drops that handle, so aborting a wrapper would detach the
+    /// work instead of stopping it.
+    handle: JoinHandle<()>,
 }
 
 /// Schedules and manages parallel job execution.

@@ -40,6 +40,47 @@ pub struct StateTransition {
     pub reason: Option<String>,
 }
 
+/// An opaque, caller-issued capability for one tool invocation.
+///
+/// A tool that mediates privileged work needs authority the ordinary
+/// parameter bag cannot supply. The context layer carries that capability
+/// without naming the tool domain that issued it, so the core model keeps no
+/// dependency on any one tool family. Erasure is required because the shared
+/// `Tool` trait passes only `params` and `&JobContext` to every native, WASM
+/// and MCP implementation; a typed broker parameter cannot reach `exec_code`
+/// without changing that public trait. The tool narrows to its own authority
+/// type and refuses to run when the capability is absent or different.
+#[derive(Clone, Default)]
+pub struct ToolAuthority(Option<Arc<dyn std::any::Any + Send + Sync>>);
+
+impl ToolAuthority {
+    /// Wrap one invocation's authority.
+    pub fn new<T>(authority: Arc<T>) -> Self
+    where
+        T: std::any::Any + Send + Sync,
+    {
+        Self(Some(authority))
+    }
+
+    /// The authority, when it is of the requested type.
+    pub fn downcast<T>(&self) -> Option<Arc<T>>
+    where
+        T: std::any::Any + Send + Sync,
+    {
+        self.0.as_ref()?.clone().downcast::<T>().ok()
+    }
+}
+
+impl std::fmt::Debug for ToolAuthority {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(if self.0.is_some() {
+            "ToolAuthority(present)"
+        } else {
+            "ToolAuthority(absent)"
+        })
+    }
+}
+
 /// Context for a running job.
 #[derive(Debug, Clone, Serialize)]
 pub struct JobContext {
@@ -110,6 +151,14 @@ pub struct JobContext {
     /// previous results by ID via `$tool_call_id` parameter syntax.
     #[serde(skip)]
     pub tool_output_stash: Arc<tokio::sync::RwLock<HashMap<String, String>>>,
+    /// Caller-issued authority a tool may use to mediate its work.
+    ///
+    /// The core model carries the capability without naming any tool domain;
+    /// the tool that requires it narrows to its own type and fails closed on
+    /// anything else. It is never serialized and cannot be constructed by
+    /// guest code.
+    #[serde(skip)]
+    pub authority: ToolAuthority,
     /// User's preferred timezone (IANA name, e.g. "America/New_York"). Defaults to "UTC".
     pub user_timezone: String,
 }
@@ -151,6 +200,7 @@ impl JobContext {
             http_interceptor: None,
             metadata: serde_json::Value::Null,
             tool_output_stash: Arc::new(tokio::sync::RwLock::new(HashMap::new())),
+            authority: ToolAuthority::default(),
             user_timezone: "UTC".to_string(),
         }
     }

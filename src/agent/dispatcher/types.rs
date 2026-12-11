@@ -67,9 +67,13 @@ pub(crate) enum AgenticLoopResult {
     /// Completed with a response.
     Response(String),
     /// A tool requires approval before continuing.
+    ///
+    /// The request is boxed: it carries the conversation context, the deferred
+    /// calls and the caller's authority snapshot, so inlining it would make
+    /// every `Response` pay for a payload it never holds.
     NeedApproval {
         /// The pending approval request to store.
-        pending: crate::agent::session::PendingApproval,
+        pending: Box<crate::agent::session::PendingApproval>,
     },
 }
 
@@ -218,31 +222,4 @@ pub(super) fn strip_internal_tool_call_text(text: &str) -> String {
     } else {
         result.to_string()
     }
-}
-
-/// Describes a single tool invocation passed to `execute_chat_tool_standalone`.
-pub(crate) struct ChatToolRequest<'a> {
-    pub(crate) tool_name: &'a str,
-    pub(crate) params: &'a serde_json::Value,
-}
-
-/// Execute a chat tool without requiring `&Agent`.
-///
-/// This standalone function enables parallel invocation from spawned JoinSet
-/// tasks, which cannot borrow `&self`. Delegates to the shared
-/// `execute_tool_with_safety` pipeline.
-pub(crate) async fn execute_chat_tool_standalone(
-    tools: &crate::tools::ToolRegistry,
-    safety: &crate::safety::SafetyLayer,
-    request: &ChatToolRequest<'_>,
-    job_ctx: &crate::context::JobContext,
-) -> Result<String, crate::error::Error> {
-    crate::tools::execute::execute_tool_with_safety(
-        tools,
-        safety,
-        request.tool_name,
-        request.params,
-        job_ctx,
-    )
-    .await
 }

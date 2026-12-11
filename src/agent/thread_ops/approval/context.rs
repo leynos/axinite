@@ -77,3 +77,7 @@ pub(crate) struct ApprovalParams {
     pub(crate) approved: bool,
     pub(crate) always: bool,
 }
+
+#[cfg(test)]
+#[path = "context_tests.rs"]
+mod tests;

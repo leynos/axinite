@@ -20,7 +20,7 @@ impl ExtensionManager {
 
     /// Remove an MCP server: unregister its tools, drop the client, and
     /// delete the config entry.
-    async fn remove_mcp(&self, name: &str) -> Result<String, ExtensionError> {
+    pub(super) async fn remove_mcp(&self, name: &str) -> Result<String, ExtensionError> {
         // Unregister tools with this server's prefix
         let tool_names: Vec<String> = self
             .tool_registry
@@ -28,6 +28,9 @@ impl ExtensionManager {
             .await
             .into_iter()
             .filter(|t| t.starts_with(&format!("{}_", name)))
+            // A server named `exec` must not take the built-in `exec_code`
+            // with it: built-ins are not the extension's to remove.
+            .filter(|t| !crate::tools::ToolRegistry::is_protected_tool_name(t))
             .collect();
 
         for tool_name in &tool_names {

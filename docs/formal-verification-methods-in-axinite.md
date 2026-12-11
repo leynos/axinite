@@ -12,19 +12,33 @@ the tool's own tests (in rust-prover-tools) cover ordered multi-file runs and
 exit-status preservation. `make all` remains independent of prover installation.
 
 These examples establish that the selected tools and runners work. The Kani
-proof checks an exact four-entry projection over an 8-bit mask; the Verus
-proofs check mathematical set-intersection properties. Neither model is linked
-to Axinite runtime code or proves Monty's helper behaviour. Production proofs
-must establish a mechanically checked relationship between the proof model and
-the compiled implementation, and must reject stale generated artefacts. The
-candidate targets below remain future work unless explicitly marked as
-implemented.
+smoke proof checks an exact four-entry projection over an 8-bit mask and is not
+linked to runtime code. The Verus proofs in `verus/monty_capabilities.rs` are
+different: they prove the capability-projection kernel that `exec_code` ships.
+Production and the Verus entrypoint include the same annotated
+`crates/monty-capabilities/src/kernel.rs`. Cargo uses the official
+`verus_builtin_macros::verus` ghost-erasing macro from the verifier's exact Git
+revision. There is no handwritten executable mirror or custom text erasure. The
+parser-backed contracts in `crates/monty-capabilities/tests/drift.rs` check the
+complete includes, surrounding items, macro pin, and absence of trust escapes
+or conditional substitutions.
 
-The Monty helper plan owns `verus/monty_capabilities.rs`. That file must prove
-the exact numeric capability projection against the production implementation,
-show how the proof-visible source corresponds to what Axinite compiles, and
-reject stale generated files. Importing these tools or passing the standalone
-smoke model does not discharge any of those requirements.
+The proof covers bitmask intersection, non-widening, admission consistency, and
+out-of-table rejection, plus ordered selection for every representable slice
+length without a 64-entry bound. A processed-prefix loop invariant and
+inductive lemmas establish soundness, completeness, strict order, and
+empty-denies-all. The kernel reports 27 verified, 0 errors. The parent still
+rejects tables larger than 64 entries and invalid requests before projection.
+Authority and schema fact construction, pinned-object mapping, approval, hooks,
+redaction, framing, and process lifecycle remain Rust-test and
+real-process-test obligations. `make test-monty-proof-mutations` checks a
+positive baseline and seven executable mutations against the actual verifier;
+formal CI runs it separately from ordinary Cargo tests.
+
+The remaining candidate targets below stay future work unless explicitly marked
+as implemented, and other production proofs still owe a mechanically checked
+relationship between the proof model and the compiled implementation that
+rejects stale artefacts.
 
 ## Executive summary
 
@@ -97,8 +111,9 @@ build-side checks, `coverage.yml` handles coverage-specific instrumentation, and
 
 That means Axinite does **not** need a new testing culture. It already has one.
 It now has initial infrastructure for **proof-oriented** and **model-checking**
-workflows. It still lacks proofs over production Axinite behaviour and the
-production bridge required by Monty's helper plan.
+workflows, and the Monty capability kernel is the first production proof with a
+deterministic bridge to shipped code. Proofs over the wider orchestration
+surface remain future work.
 
 Two existing testing investments matter especially here.
 

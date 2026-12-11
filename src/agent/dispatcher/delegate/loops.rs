@@ -41,11 +41,18 @@ impl<'a> NativeLoopDelegate for ChatDelegate<'a> {
 
         let force_text = iteration >= self.force_text_at;
 
-        // Refresh tool definitions each iteration so newly built tools become visible
-        let tool_defs = self.agent.tools().tool_definitions().await;
+        // Refresh tool definitions each iteration so newly built tools become
+        // visible. The definitions and their implementations come from one
+        // registry read: resolving names separately would let a replacement
+        // land between the two and be advertised under the old definition.
+        let advertised_defs = self.agent.tools().tool_definitions_with_impls().await;
+        let definitions: Vec<crate::llm::ToolDefinition> = advertised_defs
+            .iter()
+            .map(|(definition, _)| definition.clone())
+            .collect();
 
         // Apply trust-based tool attenuation based on active skills.
-        let attenuation = crate::skills::attenuate_tools(&tool_defs, &self.active_skills);
+        let attenuation = crate::skills::attenuate_tools(&definitions, &self.active_skills);
         if !self.active_skills.is_empty() {
             tracing::debug!(
                 min_trust = %attenuation.min_trust,
@@ -56,10 +63,27 @@ impl<'a> NativeLoopDelegate for ChatDelegate<'a> {
                 "Tool attenuation applied"
             );
         }
-        let tool_defs = attenuation.tools;
+        // Snapshot the implementations, not only the names: authority is issued
+        // only for the exact objects the model was offered, so a replacement
+        // under the same name cannot run behind this turn.
+        let offered: std::collections::HashSet<&str> = attenuation
+            .tools
+            .iter()
+            .map(|definition| definition.name.as_str())
+            .collect();
+        let advertised: std::collections::HashMap<String, std::sync::Arc<dyn crate::tools::Tool>> =
+            advertised_defs
+                .into_iter()
+                .filter(|(definition, _)| offered.contains(definition.name.as_str()))
+                .map(|(definition, tool)| (definition.name, tool))
+                .collect();
+        *self
+            .advertised_tools
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = advertised;
 
         // Update context for this iteration
-        reason_ctx.available_tools = tool_defs;
+        reason_ctx.available_tools = attenuation.tools;
         reason_ctx.system_prompt = Some(if force_text {
             self.cached_prompt_no_tools.clone()
         } else {

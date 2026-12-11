@@ -201,7 +201,7 @@ async fn tool_error_feedback() {
 
 #[tokio::test]
 async fn unknown_tool_name() {
-    let (_trace, _responses, rig) = run_worker_spot_case(
+    let (_trace, responses, rig) = run_worker_spot_case(
         concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/tests/fixtures/llm_traces/worker/unknown_tool.json"
@@ -211,19 +211,28 @@ async fn unknown_tool_name() {
     .await
     .expect("failed to run worker spot case");
 
-    // The deploy_to_production tool should have been attempted but failed.
-    let completed = rig.tool_calls_completed();
-    let deploy_results: Vec<_> = completed
-        .iter()
-        .filter(|(name, _)| name == "deploy_to_production")
-        .collect();
+    // A name the registry never offered is refused at admission, before the
+    // registry is asked to resolve it or a hook can rewrite it. Nothing is
+    // started and nothing runs, so there is no completion to report.
     assert!(
-        !deploy_results.is_empty(),
-        "deploy_to_production should have been attempted: {completed:?}"
+        !rig.tool_calls_started()
+            .iter()
+            .any(|name| name == "deploy_to_production"),
+        "an unadvertised tool must not be started: {:?}",
+        rig.tool_calls_started()
     );
     assert!(
-        deploy_results.iter().all(|(_, ok)| !ok),
-        "deploy_to_production should fail: {deploy_results:?}"
+        rig.tool_calls_completed().is_empty(),
+        "an unadvertised tool must not be attempted: {:?}",
+        rig.tool_calls_completed()
+    );
+    // The refusal still reaches the model, which answers from it rather than
+    // retrying the call.
+    assert!(
+        responses
+            .iter()
+            .any(|response| response.content.contains("deploy_to_production")),
+        "the refusal should reach the model: {responses:?}"
     );
 
     rig.shutdown();

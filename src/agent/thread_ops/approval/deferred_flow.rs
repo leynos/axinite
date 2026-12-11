@@ -23,14 +23,14 @@ use super::deferred_exec::DeferredEnv;
 use super::deferred_preflight::DeferredPreflightOutcome;
 
 /// Context for entering deferred approval.
-struct DeferredApprovalContext<'a> {
-    scope: &'a TurnScope,
-    approval_idx: usize,
-    tc: crate::llm::ToolCall,
-    tool: Arc<dyn crate::tools::Tool>,
-    deferred_tool_calls: &'a [crate::llm::ToolCall],
-    context_messages: &'a [ChatMessage],
-    pending: &'a PendingApproval,
+pub(super) struct DeferredApprovalContext<'a> {
+    pub(super) scope: &'a TurnScope,
+    pub(super) approval_idx: usize,
+    pub(super) tc: crate::llm::ToolCall,
+    pub(super) tool: Arc<dyn crate::tools::Tool>,
+    pub(super) deferred_tool_calls: &'a [crate::llm::ToolCall],
+    pub(super) context_messages: &'a [ChatMessage],
+    pub(super) pending: &'a PendingApproval,
 }
 
 /// Deferred flow parameter object for bundling co-travelling arguments.
@@ -46,6 +46,14 @@ pub(super) struct DeferredFlow<'a> {
 struct TurnWriteCtx<'a> {
     session: &'a Arc<Mutex<Session>>,
     thread_id: Uuid,
+}
+
+/// The sanitized content and originating call for a result preview.
+struct ResultPreview<'a> {
+    scope: &'a TurnScope,
+    tc: &'a crate::llm::ToolCall,
+    content: &'a str,
+    pending: &'a PendingApproval,
 }
 
 async fn record_tool_error_and_push(
@@ -118,22 +126,45 @@ fn live_continuation(
         context_messages: context_messages.to_vec(),
         deferred_tool_calls: Vec::new(),
         user_timezone: pending.user_timezone.clone(),
+        ..pending.clone() // the caller's authority carries over
     }
 }
 
 impl Agent {
-    /// Send a `ToolResult` preview of sanitized, non-empty `content`.
-    async fn send_result_preview(&self, scope: &TurnScope, tool_name: &str, content: &str) {
-        let preview = crate::agent::dispatcher::truncate_for_preview(
+    /// Send a `ToolResult` preview of sanitized, non-empty content.
+    async fn send_result_preview(&self, preview: ResultPreview<'_>) {
+        let ResultPreview {
+            scope,
+            tc,
             content,
+            pending,
+        } = preview;
+        let tool = self.advertised().tool_for(pending.request_id, &tc.name);
+        let sensitive: Vec<String> = tool.as_ref().map_or_else(Vec::new, |tool| {
+            tool.sensitive_params()
+                .iter()
+                .map(|parameter| (*parameter).to_string())
+                .collect()
+        });
+        let names: Vec<&str> = sensitive.iter().map(String::as_str).collect();
+        let Some(clean) =
+            crate::tools::execute::preview_without_sensitive_values(content, &tc.arguments, &names)
+        else {
+            return;
+        };
+        let preview = crate::agent::dispatcher::truncate_for_preview(
+            &clean,
             crate::agent::dispatcher::PREVIEW_MAX_CHARS,
         );
+        if preview.is_empty() {
+            return;
+        }
         let _ = self
             .channels
             .send_status(
                 &scope.env.channel,
                 StatusUpdate::ToolResult {
-                    name: tool_name.to_string(),
+                    name: tc.name.clone(),
                     preview,
                 },
                 &scope.env.metadata,
@@ -178,8 +209,13 @@ impl Agent {
 
             // Send ToolResult preview using sanitized content (only on success and non-empty)
             if !is_deferred_error && !deferred_content.is_empty() {
-                self.send_result_preview(scope, &tc.name, &deferred_content)
-                    .await;
+                self.send_result_preview(ResultPreview {
+                    scope,
+                    tc: &tc,
+                    content: &deferred_content,
+                    pending,
+                })
+                .await;
             }
 
             // Record sanitized result in thread
@@ -211,7 +247,7 @@ impl Agent {
     }
 
     /// Enter deferred approval mode and notify.
-    async fn enter_deferred_approval_and_notify(
+    pub(super) async fn enter_deferred_approval_and_notify(
         &self,
         ctx: DeferredApprovalContext<'_>,
     ) -> SubmissionResult {
@@ -233,9 +269,16 @@ impl Agent {
             tool_call_id: tc.id.clone(),
             context_messages: context_messages.to_vec(),
             deferred_tool_calls: deferred_tool_calls[approval_idx + 1..].to_vec(),
-            // Carry forward the resolved timezone from the original pending approval
+            // Carry forward the resolved timezone and the caller's authority
+            // snapshot from the original pending approval.
             user_timezone: pending.user_timezone.clone(),
+            ..pending.clone()
         };
+        // The restaged request inherits the implementations advertised for
+        // the request it supersedes, so its continuation verifies the same
+        // objects.
+        self.advertised()
+            .copy(pending.request_id, new_pending.request_id);
 
         let request_id = new_pending.request_id;
         let tool_name = new_pending.tool_name.clone();
@@ -274,13 +317,14 @@ impl Agent {
     ) -> Result<(Vec<ChatMessage>, Option<SubmissionResult>), Error> {
         // Preflight deferred tools
         let (preflight, runnable, approval_needed) = self
-            .preflight_deferred_tools(flow.scope, &flow.deferred_tool_calls)
+            .preflight_deferred_tools(flow.scope, &flow.deferred_tool_calls, flow.pending)
             .await;
 
         // Execute runnable deferred tools
         let exec = DeferredEnv {
             job_ctx: flow.job_ctx.clone(),
             env: flow.scope.env.clone(),
+            pending: flow.pending,
         };
         let exec_results = self.execute_runnable_deferred(&runnable, &exec).await;
 
@@ -321,3 +365,4 @@ impl Agent {
         Ok((flow.context_messages, None))
     }
 }
+// weave: run 'weave explain src/agent/thread_ops/approval/deferred_flow.rs' for per-hunk detail, 'weave check' to verify your resolution

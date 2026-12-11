@@ -124,24 +124,13 @@ impl Scheduler {
     /// Records the sub-task in the tracking map, wrapping the body handle so
     /// panics surface as errors.
     async fn track_subtask(&self, task_id: Uuid, handle: tokio::task::JoinHandle<()>) {
-        self.subtasks.write().await.insert(
-            task_id,
-            ScheduledSubtask {
-                handle: tokio::spawn(async move {
-                    // Wrap the handle to get its result
-                    match handle.await {
-                        Ok(()) => Err(Error::Job(JobError::ContextError {
-                            id: task_id,
-                            reason: "Subtask completed but result not captured".to_string(),
-                        })),
-                        Err(e) => Err(Error::Job(JobError::ContextError {
-                            id: task_id,
-                            reason: format!("Subtask panicked: {}", e),
-                        })),
-                    }
-                }),
-            },
-        );
+        // Store the work's own handle so `abort` actually cancels it. A
+        // wrapper that awaits this handle would be aborted alone, detaching
+        // the work and leaving it running after shutdown.
+        self.subtasks
+            .write()
+            .await
+            .insert(task_id, ScheduledSubtask { handle });
     }
 
     /// Spawns a background task that removes the sub-task from the tracking
