@@ -9,7 +9,8 @@
 # collector. The failing step carries `continue-on-error: true` so the failure
 # path is exercised without leaving a permanently red job in the estate; the
 # step's own conclusion is still `failure`, and the assertion refuses to pass
-# unless it is.
+# unless it is. A step cannot read another step's log, so a second job
+# downloads the completed log and checks the collector-visible marker itself.
 name: CI Telemetry Boundary
 "on":
   pull_request:
@@ -25,6 +26,9 @@ concurrency:
 
 permissions:
   contents: read
+  # `verify-marker` reads the boundary job's log through the Actions API; the
+  # run's own log is readable with this scope even on a fork pull request.
+  actions: read
 
 jobs:
   telemetry-boundary:
@@ -73,4 +77,47 @@ jobs:
           FAILURE_OUTCOME: ${{ steps.deliberate-failure.outcome }}
           SCCACHE_OUTCOME: ${{ steps.sccache.outcome }}
           SCCACHE_REPORTED: ${{ steps.sccache.outputs.reported }}
-        run: python3 scripts/assert-telemetry-boundary.py
+        run: python3 scripts/assert_telemetry_boundary.py
+  # A step cannot read another step's log, so the collector-visible marker is
+  # checked in a second job against the first job's completed log. This is the
+  # only surface the central collector actually reads.
+  verify-marker:
+    name: Verify the telemetry marker
+    needs: telemetry-boundary
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      JOB_NAME: Telemetry boundary (failing step)
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+      - name: Download the boundary job log
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          job_id="$(gh api \
+            "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/jobs" \
+            --paginate \
+            --jq ".jobs[] | select(.name == \"${JOB_NAME}\") | .id" | head -n1)"
+          if [[ -z "${job_id}" ]]; then
+            echo "::error title=telemetry-boundary::no job named ${JOB_NAME}"
+            exit 1
+          fi
+          # The job has finished, but its log can lag the completion event.
+          for attempt in $(seq 1 12); do
+            if gh api \
+              "repos/${GITHUB_REPOSITORY}/actions/jobs/${job_id}/logs" \
+              > boundary-job.log 2>download.err; then
+              exit 0
+            fi
+            sleep 5
+          done
+          cat download.err >&2
+          exit 1
+      - name: Verify the emitted record
+        env:
+          LOG_PATH: boundary-job.log
+          BOUNDARY_JOB: telemetry-boundary
+        run: python3 scripts/verify_telemetry_marker.py

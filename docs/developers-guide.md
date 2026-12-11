@@ -351,10 +351,12 @@ also passes its `sccache-status` to finish and reports the statistics through
 `sccache-report`, so the record carries the hit ratio and a fallback never
 reads as a healthy cache. `ci_telemetry_test.py` holds all of this, including
 the pin. That suite parses the workflows, so it proves the wiring without
-running it. `ci-telemetry-boundary.yml` is the one job that runs the pinned
-actions end to end: a step fails on purpose, and
-`scripts/assert-telemetry-boundary.py` then checks that finish still published
-one record with the expected sampler and sccache fields. Two rules make the
+running it. `ci-telemetry-boundary.yml` is the workflow that runs the pinned
+actions end to end. Its first job fails a step on purpose and checks the record
+file the finish action publishes, including the presence and nullness of every
+documented sccache field. A step cannot read another step's log, so its second
+job downloads the completed log and checks that exactly one `DF12_CI_TELEMETRY`
+line, carrying the expected record, reached the collector. Two rules make the
 measurement necessary rather than decorative:
 
 - **Peaks belong to the shape, not the workload.** Cargo scales parallelism with
