@@ -205,6 +205,9 @@ jobs:
           playwright install --with-deps chromium
 
       - name: Run E2E tests (${{ matrix.group }})
+        # Serial: 8 to 23 s per group in CI (jobs API, 2026-12-10), and every xdist
+        # worker would start its own axinite server, mock LLM and browser, which
+        # costs more than it saves. The matrix already runs the groups in parallel.
         run: pytest ${{ matrix.files }} -v --timeout=120
 
       - name: Upload screenshots on failure

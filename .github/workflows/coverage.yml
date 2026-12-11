@@ -708,6 +708,9 @@ jobs:
           playwright install --with-deps chromium
 
       - name: Run E2E tests
+        # Serial: 31 s in CI (jobs API, 2026-12-10), and every xdist worker would
+        # start its own axinite server, mock LLM and browser, which costs more
+        # than it saves. `-x` keeps the run fail-fast.
         run: |
           pytest tests/e2e/ -v -x --timeout=120
         env:

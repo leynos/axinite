@@ -435,7 +435,7 @@ test-matrix-cargo: check-build-tools
 # Validate the mutation-testing caller workflow contract.
 test-workflow-contracts:
 	$(CV005_CONTRACTS) check --repository .
-	uv run --python '>=3.12' --with 'pytest>=8' --with 'pyyaml>=6' --with 'hypothesis>=6' pytest tests/workflow_contracts -q
+	uv run --python '>=3.12' --with 'pytest>=8' --with 'pyyaml>=6' --with 'hypothesis>=6' --with 'pytest-xdist==3.8.0' pytest tests/workflow_contracts -q -n auto
 
 test-monty-helper: check-build-tools
 	$(MONTY_HELPER_CARGO) nextest run -p axinite-monty-helper --profile $(NEXTEST_PROFILE)
