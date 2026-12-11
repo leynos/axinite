@@ -106,31 +106,54 @@ def identity_problems(
     ]
 
 
-def measurement_problems(record: abc.Mapping[str, object]) -> list[str]:
-    """Return every problem with the sampled machine's shape and values."""
+def nproc_problems(record: abc.Mapping[str, object]) -> list[str]:
+    """Return every problem with the record's processor count."""
+    count = record.get("nproc")
+    if not (isinstance(count, int) and count >= 1):
+        return [f"nproc is {count!r}"]
+    return []
+
+
+def sample_problems(record: abc.Mapping[str, object]) -> list[str]:
+    """Return every problem with the sampling span."""
     problems: list[str] = []
-    if not (isinstance(record.get("nproc"), int) and record["nproc"] >= 1):
-        problems.append(f"nproc is {record.get('nproc')!r}")
-    if not (
-        isinstance(record.get("sample_count"), int)
-        and record["sample_count"] >= 2
-    ):
+    count = record.get("sample_count")
+    if not (isinstance(count, int) and count >= 2):
         problems.append(
-            f"sample_count is {record.get('sample_count')!r}; the sampler did "
-            "not take the two samples an interval needs"
+            f"sample_count is {count!r}; the sampler did not take the two "
+            "samples an interval needs"
         )
-    if not (
-        isinstance(record.get("interval_seconds"), int)
-        and record["interval_seconds"] >= 1
-    ):
-        problems.append(f"interval_seconds is {record.get('interval_seconds')!r}")
-    for field in ("cpu_busy_cores_avg", "cpu_core_seconds", "peak_memory_mib"):
-        if not is_number(record.get(field)):
-            problems.append(f"{field} is {record.get(field)!r}")
+    interval = record.get("interval_seconds")
+    if not (isinstance(interval, int) and interval >= 1):
+        problems.append(f"interval_seconds is {interval!r}")
+    return problems
+
+
+def cpu_problems(record: abc.Mapping[str, object]) -> list[str]:
+    """Return every problem with the sampled CPU values."""
+    return [
+        f"{field} is {record.get(field)!r}"
+        for field in ("cpu_busy_cores_avg", "cpu_core_seconds", "peak_memory_mib")
+        if not is_number(record.get(field))
+    ]
+
+
+def disk_problems(record: abc.Mapping[str, object]) -> list[str]:
+    """Return every problem with the low-water disk measurement."""
     disk = record.get("min_free_disk_mib")
     if not (is_number(disk) and disk > 0):
-        problems.append(f"min_free_disk_mib is {disk!r}")
-    return problems
+        return [f"min_free_disk_mib is {disk!r}"]
+    return []
+
+
+def measurement_problems(record: abc.Mapping[str, object]) -> list[str]:
+    """Return every problem with the sampled machine's shape and values."""
+    return [
+        *nproc_problems(record),
+        *sample_problems(record),
+        *cpu_problems(record),
+        *disk_problems(record),
+    ]
 
 
 def absent_sccache_problems(record: abc.Mapping[str, object]) -> list[str]:
@@ -224,36 +247,46 @@ def emitted_problems(
     return problems
 
 
-def failure_path_problems(
-    failure_outcome: str,
-    finish_outcome: str,
-    sccache_outcome: str,
-    sccache_reported: str,
-    sampler_output: str,
-) -> list[str]:
-    """Return every problem with the failure path the harness forced."""
-    problems: list[str] = []
-    if failure_outcome != "failure":
-        problems.append(
-            f"the deliberate step's outcome was {failure_outcome!r}; the "
-            "boundary test proved nothing"
-        )
-    if finish_outcome != "success":
-        problems.append(
-            f"the finish step's outcome was {finish_outcome!r}, expected 'success'"
-        )
-    if sccache_outcome != "success":
-        problems.append(
-            f"the sccache report step's outcome was {sccache_outcome!r}, "
-            "expected 'success'"
-        )
-    if sccache_reported != "false":
-        problems.append(
-            f"sccache-report reported {sccache_reported!r}; no sccache is installed"
-        )
-    if sampler_output != SAMPLER:
-        problems.append(
-            f"the finish action's sampler output was {sampler_output!r}, "
+#: The step outcome each harness step must report.
+EXPECTED_OUTCOMES: dict[str, str] = {
+    "failure_outcome": "failure",
+    "finish_outcome": "success",
+    "sccache_outcome": "success",
+}
+
+
+def outcome_problems(outcomes: abc.Mapping[str, str]) -> list[str]:
+    """Return every step outcome that is not the one the harness needs."""
+    return [
+        f"{name} was {outcomes.get(name)!r}, expected {want!r}"
+        for name, want in EXPECTED_OUTCOMES.items()
+        if outcomes.get(name) != want
+    ]
+
+
+def sccache_report_problem(outcomes: abc.Mapping[str, str]) -> list[str]:
+    """Return a problem when sccache-report did not stand down."""
+    reported = outcomes.get("sccache_reported")
+    if reported != "false":
+        return [f"sccache-report reported {reported!r}; no sccache is installed"]
+    return []
+
+
+def sampler_problem(outcomes: abc.Mapping[str, str]) -> list[str]:
+    """Return a problem when finish did not classify the machine as sampled."""
+    sampler = outcomes.get("sampler_output")
+    if sampler != SAMPLER:
+        return [
+            f"the finish action's sampler output was {sampler!r}, "
             f"expected {SAMPLER!r}"
-        )
-    return problems
+        ]
+    return []
+
+
+def failure_path_problems(outcomes: abc.Mapping[str, str]) -> list[str]:
+    """Return every problem with the failure path the harness forced."""
+    return [
+        *outcome_problems(outcomes),
+        *sccache_report_problem(outcomes),
+        *sampler_problem(outcomes),
+    ]

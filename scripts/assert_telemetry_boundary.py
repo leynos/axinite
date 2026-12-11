@@ -60,11 +60,13 @@ def main() -> int:
     record = read_record(Path(required("RECORD_PATH")))
     expected = {field: required(variable) for field, variable in EXPECTED_IDENTITY.items()}
     problems = checks.failure_path_problems(
-        failure_outcome=required("FAILURE_OUTCOME"),
-        finish_outcome=required("FINISH_OUTCOME"),
-        sccache_outcome=required("SCCACHE_OUTCOME"),
-        sccache_reported=required("SCCACHE_REPORTED"),
-        sampler_output=required("SAMPLER"),
+        {
+            "failure_outcome": required("FAILURE_OUTCOME"),
+            "finish_outcome": required("FINISH_OUTCOME"),
+            "sccache_outcome": required("SCCACHE_OUTCOME"),
+            "sccache_reported": required("SCCACHE_REPORTED"),
+            "sampler_output": required("SAMPLER"),
+        }
     )
     problems.extend(checks.telemetry_problems(record, expected))
     if problems:

@@ -260,10 +260,12 @@ def test_an_absent_cache_count_must_be_null(field: str) -> None:
 def test_the_wrong_failure_outcome_is_refused() -> None:
     """A suite that did not force a failure proves nothing."""
     problems = checks.failure_path_problems(
-        failure_outcome="success",
-        finish_outcome="success",
-        sccache_outcome="success",
-        sccache_reported="false",
-        sampler_output="proc-stat",
+        {
+            "failure_outcome": "success",
+            "finish_outcome": "success",
+            "sccache_outcome": "success",
+            "sccache_reported": "false",
+            "sampler_output": "proc-stat",
+        }
     )
     assert problems, "a passed deliberate step must be refused"

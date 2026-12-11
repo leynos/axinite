@@ -107,7 +107,7 @@ jobs:
           fi
           # The job has finished, but its log can lag the completion event.
           for attempt in $(seq 1 12); do
-            if gh api \
+            if gh api --allow-escape-sequences \
               "repos/${GITHUB_REPOSITORY}/actions/jobs/${job_id}/logs" \
               > boundary-job.log 2>download.err; then
               exit 0
