@@ -108,43 +108,59 @@ def has_cache(steps: list[Step]) -> bool:
     return any(s.get("id") == "setup-rust" for s in steps)
 
 
+def report_at(steps: list[Step]) -> int:
+    """Return the index of the sccache report step."""
+    return next(i for i, s in enumerate(steps) if s.get("uses") == REPORT)
+
+
+def _drop_status(steps: list[Step]) -> None:
+    """Remove finish's sccache-status input."""
+    steps[finish_at(steps)].pop("with")
+
+
+def _wrong_status(steps: list[Step]) -> None:
+    """Bind finish's status to the fallback value."""
+    steps[finish_at(steps)]["with"] = {"sccache-status": "fallback"}
+
+
+def _report_not_always(steps: list[Step]) -> None:
+    """Remove the report's `if: always()`."""
+    steps[report_at(steps)].pop("if")
+
+
+def _wrong_id(steps: list[Step]) -> None:
+    """Give the report a different id from the one finish reads."""
+    steps[report_at(steps)]["id"] = "other"
+
+
+def _by_hand(steps: list[Step]) -> None:
+    """Read sccache by hand instead of through the report action."""
+    steps.insert(report_at(steps), {"run": "sccache --show-stats"})
+
+
+def _moved(steps: list[Step]) -> None:
+    """Move the report away from finish, where the contract requires it."""
+    steps.insert(start_at(steps) + 1, steps.pop(report_at(steps)))
+
+
+#: Each way the report or the status wiring can be wrong.
+SCCACHE_FAULTS: dict[str, typ.Callable[[list[Step]], None]] = {
+    "no-status": _drop_status,
+    "wrong-status": _wrong_status,
+    "report-not-always": _report_not_always,
+    "wrong-id": _wrong_id,
+    "by-hand": _by_hand,
+    "moved": _moved,
+}
+
+
 @settings(max_examples=200, deadline=None)
-@given(
-    sound_jobs().filter(has_cache),
-    st.sampled_from(
-        [
-            "no-status",
-            "wrong-status",
-            "report-not-always",
-            "wrong-id",
-            "by-hand",
-            "moved",
-        ]
-    ),
-)
+@given(sound_jobs().filter(has_cache), st.sampled_from(sorted(SCCACHE_FAULTS)))
 def test_every_generated_sccache_fault_is_refused(
     steps: list[Step], fault: str
 ) -> None:
     """Bad wiring of the report or the status is refused in any surrounding job."""
-    report = next(i for i, s in enumerate(steps) if s.get("uses") == REPORT)
-    finish = finish_at(steps)
-    if fault == "no-status":
-        steps[finish].pop("with")
-    elif fault == "wrong-status":
-        steps[finish]["with"] = {"sccache-status": "fallback"}
-    elif fault == "report-not-always":
-        steps[report].pop("if")
-    elif fault == "wrong-id":
-        steps[report]["id"] = "other"
-    elif fault == "by-hand":
-        steps.insert(report, {"run": "sccache --show-stats"})
-    elif fault == "moved":
-        # Move the report away from finish, where the contract requires it to
-        # sit directly before finish; it is the ordering that is broken, not
-        # the presence of another work step.
-        steps.insert(start_at(steps) + 1, steps.pop(report))
-    else:
-        raise AssertionError(f"unknown sccache fault: {fault}")
+    SCCACHE_FAULTS[fault](steps)
     assert sccache_problems(steps) != [], fault
 
 
