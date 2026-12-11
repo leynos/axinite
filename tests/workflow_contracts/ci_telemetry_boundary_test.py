@@ -201,8 +201,9 @@ def test_the_verifier_job_reads_the_completed_log() -> None:
     assert job.get("needs") == "telemetry-boundary", (
         "the verifier must wait for the boundary job to finish its log"
     )
-    assert str(job.get("if", "")).strip() == "always()", (
-        "the verifier must run even when the boundary job fails"
+    assert str(job.get("if", "")).strip() == "${{ !cancelled() }}", (
+        "the verifier must run after a failed boundary job but not for a "
+        "cancelled run, whose log may have stopped before finish"
     )
     download = _named("verify-marker", "Download the boundary job log")
     assert "actions/jobs/" in str(download.get("run", "")), (

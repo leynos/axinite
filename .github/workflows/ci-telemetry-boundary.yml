@@ -21,7 +21,7 @@ name: CI Telemetry Boundary
 # on the event so a dispatch, which has no successor waiting, always runs to
 # completion.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -84,7 +84,10 @@ jobs:
   verify-marker:
     name: Verify the telemetry marker
     needs: telemetry-boundary
-    if: always()
+    # Not `always()`: a cancelled boundary run may stop before finish, and its
+    # log would then report a missing marker for a commit that was superseded
+    # rather than defective. `!cancelled()` still runs after a failed job.
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
