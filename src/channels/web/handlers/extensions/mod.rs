@@ -13,7 +13,8 @@ pub(crate) mod common;
 mod install;
 mod listing;
 mod registry;
-mod setup;
+pub(crate) mod setup;
+mod setup_messages;
 
 pub fn routes() -> Router<Arc<GatewayState>> {
     Router::new()

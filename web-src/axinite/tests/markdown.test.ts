@@ -15,6 +15,7 @@ const ALLOWED_ELEMENTS = new Set([
   "strong",
   "em",
   "code",
+  "pre",
   "h1",
   "h2",
   "h3",
@@ -101,5 +102,31 @@ describe("renderMarkdown", () => {
       }),
       { numRuns: 300, seed: 20_261_011 }
     );
+  });
+
+  it("renders fenced code verbatim without list or heading parsing", () => {
+    const html = renderMarkdown("```\n- delete\n# heading\n```");
+
+    expect(html).toContain("<pre><code>");
+    expect(html).toContain("- delete");
+    expect(html).not.toContain("<li>");
+    expect(html).not.toContain("<h1>");
+  });
+
+  it("closes a fence only with a fence at least as long as the opener", () => {
+    const html = renderMarkdown("````\n```\n- still code\n````\n- list item");
+
+    expect(html).toContain("```");
+    expect(html).toContain("- still code");
+    expect(html).toContain("<li>list item</li>");
+    expect(html).not.toContain("<li>still code</li>");
+  });
+
+  it("keeps a fence line with trailing text inside the code block", () => {
+    const html = renderMarkdown("```\n```Not a close\n- still code\n```");
+
+    expect(html).toContain("```Not a close");
+    expect(html).toContain("- still code");
+    expect(html).not.toContain("<li>");
   });
 });

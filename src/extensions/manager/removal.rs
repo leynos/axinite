@@ -55,6 +55,15 @@ impl ExtensionManager {
     /// Remove a WASM tool: unregister it, revoke credentials and hooks, and
     /// delete its files.
     async fn remove_wasm_tool(&self, name: &str) -> Result<String, ExtensionError> {
+        // Hold the setup lock across cleanup and file deletion so no
+        // submission can write a binding after its scope is cleared.
+        let lock = self.setup_lock(name).await;
+        let _guard = lock.lock().await;
+
+        // Clean bindings before any irreversible step. A failure must leave
+        // the extension installed and identifiable so removal can be retried.
+        self.cleanup_endpoint_bindings(name).await?;
+
         // Unregister from tool registry
         self.tool_registry.unregister(name).await;
 
@@ -65,19 +74,7 @@ impl ExtensionManager {
         self.revoke_credential_mappings(&cap_path, name).await;
 
         // Unregister hooks registered from this plugin source.
-        let removed_hooks = self
-            .unregister_hook_prefix(&format!("plugin.tool:{}::", name))
-            .await
-            + self
-                .unregister_hook_prefix(&format!("plugin.dev_tool:{}::", name))
-                .await;
-        if removed_hooks > 0 {
-            tracing::info!(
-                extension = name,
-                removed_hooks = removed_hooks,
-                "Removed plugin hooks for WASM tool"
-            );
-        }
+        self.unregister_wasm_tool_hooks(name).await;
 
         // Delete files
         let wasm_path = self.wasm_tools_dir.join(format!("{}.wasm", name));
@@ -86,9 +83,56 @@ impl ExtensionManager {
         Ok(format!("Removed WASM tool '{}'", name))
     }
 
+    /// Delete every endpoint binding in this extension's scope.
+    ///
+    /// A cleanup failure is reported rather than hidden: it is retryable by
+    /// removing again, and silence would leave secrets at rest.
+    async fn cleanup_endpoint_bindings(&self, name: &str) -> Result<(), ExtensionError> {
+        let Some(service) = &self.endpoint_bindings else {
+            // This deployment never wrote endpoint rows. An extension that
+            // declares endpoints is the exception: rows may exist from a run
+            // that had the service, so refuse the removal rather than report
+            // success and delete the files that identify it.
+            let kind = self.determine_installed_kind(name).await?;
+            let declarations = self.setup_declarations(name, kind).await?;
+            let declares_endpoints = declarations
+                .iter()
+                .any(|field| matches!(field, crate::extensions::setup::SetupField::Endpoint(_)));
+            if declares_endpoints {
+                return Err(ExtensionError::Other(format!(
+                    "endpoint binding storage is unavailable for '{name}'"
+                )));
+            }
+            return Ok(());
+        };
+        let scope = crate::extensions::setup::BindingScope::new(&self.user_id, name);
+        service
+            .clear_scope(&scope)
+            .await
+            .map(|_removed| ())
+            .map_err(|e| {
+                tracing::warn!(
+                    operation = "cleanup_endpoint_bindings",
+                    extension = name,
+                    error = %e,
+                    "Endpoint binding cleanup failed"
+                );
+                ExtensionError::Other(format!("endpoint binding cleanup failed for '{name}': {e}"))
+            })
+    }
+
     /// Remove a WASM channel: deactivate it, revoke credentials, and delete
     /// its files.
     async fn remove_wasm_channel(&self, name: &str) -> Result<String, ExtensionError> {
+        // Hold the setup lock across cleanup and file deletion so no
+        // submission can write a binding after its scope is cleared.
+        let lock = self.setup_lock(name).await;
+        let _guard = lock.lock().await;
+
+        // Clean bindings before deactivation or file deletion. A failure must
+        // leave the extension installed and identifiable for a retry.
+        self.cleanup_endpoint_bindings(name).await?;
+
         // Remove from active set and persist
         self.active_channel_names.write().await.remove(name);
         self.persist_active_channels().await;
@@ -165,32 +209,6 @@ impl ExtensionManager {
         }
     }
 
-    /// Delete a tool's stored OAuth token, scopes, and refresh token so the
-    /// next `auth()` call starts a fresh flow.
-    ///
-    /// No-op when the tool has no capabilities file or no OAuth configuration.
-    pub(super) async fn purge_tool_oauth_tokens(&self, name: &str) {
-        let Some(cap) = self.load_tool_capabilities(name).await else {
-            return;
-        };
-        let Some(ref auth_cfg) = cap.auth else {
-            return;
-        };
-        if auth_cfg.oauth.is_none() {
-            return;
-        }
-        let secret_name = &auth_cfg.secret_name;
-        let _ = self.secrets.delete(&self.user_id, secret_name).await;
-        let _ = self
-            .secrets
-            .delete(&self.user_id, &format!("{}_scopes", secret_name))
-            .await;
-        let _ = self
-            .secrets
-            .delete(&self.user_id, &format!("{}_refresh_token", secret_name))
-            .await;
-    }
-
     /// Read a capabilities.json file and revoke owner-scoped credential
     /// mappings from the shared credential registry.
     ///
@@ -232,6 +250,23 @@ impl ExtensionManager {
                 owner = name,
                 secrets = ?secret_names,
                 "Revoked credential mappings for removed extension"
+            );
+        }
+    }
+
+    /// Unregister hooks registered from a WASM tool's plugin source.
+    async fn unregister_wasm_tool_hooks(&self, name: &str) {
+        let removed_hooks = self
+            .unregister_hook_prefix(&format!("plugin.tool:{}::", name))
+            .await
+            + self
+                .unregister_hook_prefix(&format!("plugin.dev_tool:{}::", name))
+                .await;
+        if removed_hooks > 0 {
+            tracing::info!(
+                extension = name,
+                removed_hooks = removed_hooks,
+                "Removed plugin hooks for WASM tool"
             );
         }
     }

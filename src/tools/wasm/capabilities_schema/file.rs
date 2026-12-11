@@ -7,7 +7,7 @@ use crate::tools::wasm::{
     Capabilities, SecretsCapability, ToolInvokeCapability, WorkspaceCapability,
 };
 
-use super::auth::{AuthCapabilitySchema, ToolSetupSchema};
+use super::auth::{AuthCapabilitySchema, ToolSetupFieldSchema, ToolSetupSchema};
 use super::http::HttpCapabilitySchema;
 use super::sections::{
     SecretsCapabilitySchema, ToolInvokeCapabilitySchema, WorkspaceCapabilitySchema,
@@ -105,7 +105,14 @@ impl CapabilitiesFile {
     /// Warn when required secrets are declared without an `auth` section,
     /// which prevents the chat-based auth card from displaying.
     fn warn_setup_without_auth(&self, setup: &ToolSetupSchema, name: &str) {
-        if setup.required_secrets.is_empty() || self.auth.is_some() {
+        if self.auth.is_some() {
+            return;
+        }
+        // Typed `fields` are setup declarations too, so a typed-only tool
+        // needs the same auth-card warning.
+        let has_legacy = !setup.required_secrets.is_empty();
+        let has_typed = !setup.fields.is_empty();
+        if !has_legacy && !has_typed {
             return;
         }
         tracing::warn!(
@@ -155,16 +162,24 @@ impl CapabilitiesFile {
 fn warn_short_secret_prompts(setup: &ToolSetupSchema, name: &str) {
     const MIN_PROMPT_LENGTH: usize = 30;
 
-    for secret in &setup.required_secrets {
-        if secret.prompt.len() >= MIN_PROMPT_LENGTH {
+    let legacy = setup
+        .required_secrets
+        .iter()
+        .map(|secret| (&secret.name, &secret.prompt));
+    let typed = setup.fields.iter().filter_map(|field| match field {
+        ToolSetupFieldSchema::Secret { name, prompt, .. } => Some((name, prompt)),
+        ToolSetupFieldSchema::Endpoint { .. } => None,
+    });
+    for (secret, prompt) in legacy.chain(typed) {
+        if prompt.len() >= MIN_PROMPT_LENGTH {
             continue;
         }
         tracing::warn!(
             tool = name,
-            secret = secret.name,
-            prompt = secret.prompt,
-            "setup.required_secrets prompt is shorter than {} chars — \
-             consider a more descriptive prompt that tells the user where to find this value",
+            secret = secret.as_str(),
+            prompt = prompt.as_str(),
+            "setup prompt is shorter than {} chars — consider a more descriptive \
+             prompt that tells the user where to find this value",
             MIN_PROMPT_LENGTH
         );
     }

@@ -20,6 +20,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **BREAKING**: extension setup uses typed fields and confidential endpoint
+  bindings. Setup requests reject unknown members, a malformed body returns
+  HTTP 200 with a stable `category`, the setup response and schema gain
+  endpoint, readiness, and outcome fields, manifests may not declare both
+  `required_secrets` and `fields`, and activation requires every declared
+  field. See the
+  [0.19.0 migration notes](docs/migrations/0.19.0.md#extension-setup-and-confidential-endpoints).
 - Make a dated nightly the default for development builds and use the pinned
   `mold` linker on Linux. Release, coverage, Docker, Whitaker, and MSRV routes
   keep their explicit toolchain and flag boundaries; Cranelift is not enabled.

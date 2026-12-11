@@ -128,3 +128,101 @@ test('installSkillBundleFromForm calls apiFetch and shows success toast on insta
   assert.equal(calls.loadSkills, 1);
   assert.equal(input.value, '');
 });
+
+// The legacy configure panel clears submitted values and reloads the
+// authoritative state whenever a write may have committed, so a retry never
+// resubmits secrets whose stored state is unknown.
+const configureStart = source.indexOf(
+  '/** Categories whose write may have committed despite the failure. */',
+);
+const configureEnd = source.indexOf(
+  '// Validate that a server-supplied OAuth URL is HTTPS before opening a popup.',
+  configureStart,
+);
+
+assert.notEqual(configureStart, -1, 'configure handlers should exist');
+assert.notEqual(configureEnd, -1, 'configure handlers should end before the OAuth URL helper');
+
+const configureSource = source.slice(configureStart, configureEnd);
+
+function configureHarness() {
+  const inputs = [
+    { disabled: false, name: 'token', type: 'text', value: 's3cret' },
+    {
+      disabled: false,
+      name: 'endpoint:calendar',
+      type: 'text',
+      value: 'https://mail.example.com/caldav',
+    },
+  ];
+  const overlay = { dataset: { submitting: 'true' } };
+  const modal = { querySelectorAll: () => inputs };
+  const calls = { fetch: [], toast: [] };
+  const ctx = {
+    CSS: { escape: (value) => value },
+    document: {
+      querySelector: (selector) => {
+        if (selector === '.configure-overlay') return overlay;
+        if (selector === '.configure-modal') return modal;
+        return null;
+      },
+      querySelectorAll: (selector) =>
+        selector === '.configure-modal input' ? inputs : [],
+    },
+    apiFetch: async (url, request) => {
+      calls.fetch.push({ method: request?.method ?? 'GET', url });
+      return { endpoints: [], secrets: [] };
+    },
+    showToast: (message, type) => calls.toast.push({ message, type }),
+    btns: [{ disabled: false }],
+    overlay,
+  };
+  return { calls, ctx, inputs, overlay };
+}
+
+const uncertainCategories = [
+  'state_unknown',
+  'write_indeterminate',
+  'grant_cleanup_failed',
+];
+
+for (const category of uncertainCategories) {
+  test(`handleConfigureFailureResponse clears inputs and reloads for ${category}`, async () => {
+    const { calls, ctx, inputs, overlay } = configureHarness();
+    const script = new vm.Script(`${configureSource}
+handleConfigureFailureResponse(
+  'jmap',
+  { success: false, category: '${category}', message: 'Configuration failed', outcomes: [] },
+  btns,
+  overlay,
+);`);
+    script.runInNewContext(ctx);
+    await new Promise((resolve) => setImmediate(resolve));
+
+    assert.deepEqual(inputs.map((input) => input.value), ['', '']);
+    assert.equal(
+      calls.fetch.filter((call) => call.method === 'GET').length,
+      1,
+      'the stored state is reloaded',
+    );
+    assert.equal(calls.toast.length, 1);
+    assert.equal(calls.toast[0].type, 'error');
+    assert.equal(overlay.dataset.submitting, 'false');
+  });
+}
+
+test('handleConfigureFailure clears inputs and reports an unknown outcome', async () => {
+  const { calls, ctx, inputs, overlay } = configureHarness();
+  ctx.error = new Error('boom');
+  const script = new vm.Script(`${configureSource}
+handleConfigureFailure('jmap', error, btns, overlay);`);
+  script.runInNewContext(ctx);
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.deepEqual(inputs.map((input) => input.value), ['', '']);
+  assert.equal(calls.fetch.filter((call) => call.method === 'GET').length, 1);
+  assert.equal(calls.toast.length, 1);
+  assert.equal(calls.toast[0].type, 'error');
+  assert.match(calls.toast[0].message, /^Outcome unknown: boom\./);
+  assert.equal(overlay.dataset.submitting, 'false');
+});

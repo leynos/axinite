@@ -50,6 +50,7 @@ export function renderMarkdown(source: string): string {
   const lines = escaped.split("\n");
   const html: string[] = [];
   let block: BlockKind = "none";
+  let inCodeBlock = false;
   let paragraphBuffer: string[] = [];
 
   function closeBlock(): void {
@@ -117,8 +118,34 @@ export function renderMarkdown(source: string): string {
     return true;
   }
 
+  let fenceLength = 0;
+
   for (const raw of lines) {
     const line = raw.trimEnd();
+
+    // Fenced code first: its contents are verbatim, so a line such as
+    // `- delete` must not become a list item. A closing fence must be at
+    // least as long as the opener and carry no trailing text.
+    const opening = line.match(/^(`{3,})(.*)$/);
+    if (!inCodeBlock && opening) {
+      flushParagraph();
+      closeBlock();
+      html.push("<pre><code>");
+      inCodeBlock = true;
+      fenceLength = (opening[1] ?? "").length;
+      continue;
+    }
+    if (inCodeBlock) {
+      const closing = line.match(/^(`{3,})[ \t]*$/);
+      if (closing && (closing[1] ?? "").length >= fenceLength) {
+        html.push("</code></pre>");
+        inCodeBlock = false;
+        fenceLength = 0;
+        continue;
+      }
+      html.push(line);
+      continue;
+    }
 
     if (handleTableRow(line)) continue;
 
@@ -162,6 +189,9 @@ export function renderMarkdown(source: string): string {
     paragraphBuffer.push(inlineMarkup(line));
   }
 
+  if (inCodeBlock) {
+    html.push("</code></pre>");
+  }
   flushParagraph();
   closeBlock();
 

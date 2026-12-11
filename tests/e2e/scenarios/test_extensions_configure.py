@@ -26,11 +26,32 @@ async def _route_setup(page, name, secrets, save_posts=None):
         Other request bodies are recorded only when the caller passes ``save_posts``.
         """
         if route.request.method == "GET":
-            await fulfil(route, {"name": name, "kind": "wasm_tool", "secrets": secrets})
+            await fulfil(
+                route,
+                {
+                    "name": name,
+                    "kind": "wasm_tool",
+                    "secrets": secrets,
+                    "endpoints": [],
+                    "ready": False,
+                    "blockers": [],
+                },
+            )
         else:
             if save_posts is not None:
                 save_posts.append(json.loads(route.request.post_data or "{}"))
-            await fulfil(route, {"success": True, "message": "Saved"})
+            await fulfil(
+                route,
+                {
+                    "success": True,
+                    "message": "Saved",
+                    "activated": False,
+                    "ready": False,
+                    "outcomes": [],
+                    "endpoints": [],
+                    "blockers": [],
+                },
+            )
 
     await page.route(f"**/api/extensions/{name}/setup", handle)
 

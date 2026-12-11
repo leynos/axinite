@@ -1,0 +1,35 @@
+---
+source: src/channels/web/types/setup_snapshots.rs
+expression: response
+---
+{
+  "name": "jmap",
+  "kind": "wasm_tool",
+  "secrets": [
+    {
+      "name": "token",
+      "prompt": "API token",
+      "optional": false,
+      "provided": true,
+      "auto_generate": false
+    }
+  ],
+  "endpoints": [
+    {
+      "name": "calendar",
+      "kind": "caldav",
+      "prompt": "calendar URL",
+      "optional": false,
+      "state": "configured"
+    },
+    {
+      "name": "contacts",
+      "kind": "carddav",
+      "prompt": "contacts URL",
+      "optional": true,
+      "state": "missing"
+    }
+  ],
+  "ready": true,
+  "blockers": []
+}

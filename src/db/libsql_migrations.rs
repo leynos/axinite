@@ -8,6 +8,7 @@
 
 #[path = "libsql_migrations/v12_wasm.rs"]
 mod v12_wasm;
+
 #[path = "libsql_migrations/v16_context.rs"]
 mod v16_context;
 
@@ -156,6 +157,33 @@ CREATE TABLE IF NOT EXISTS feature_flag_overrides (
     updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
     PRIMARY KEY (deployment_id, flag_name)
 );
+"#,
+    ),
+    (
+        19,
+        "endpoint_bindings",
+        // Confidential endpoint bindings (ADR 0016). Adds the table to existing
+        // databases; new databases already have it from the base
+        // `libsql_schema.sql`. Values are ciphertext only and are scoped by
+        // (user_id, extension_name, endpoint_name).
+        r#"
+CREATE TABLE IF NOT EXISTS endpoint_bindings (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    extension_name TEXT NOT NULL,
+    endpoint_name TEXT NOT NULL,
+    endpoint_kind TEXT NOT NULL,
+    envelope_version INTEGER NOT NULL,
+    validation_policy_version INTEGER NOT NULL,
+    encrypted_value BLOB NOT NULL,
+    key_salt BLOB NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    UNIQUE (user_id, extension_name, endpoint_name)
+);
+
+CREATE INDEX IF NOT EXISTS idx_endpoint_bindings_scope
+    ON endpoint_bindings(user_id, extension_name);
 "#,
     ),
 ];

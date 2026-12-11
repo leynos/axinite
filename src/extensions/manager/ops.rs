@@ -90,7 +90,26 @@ impl ExtensionManager {
     }
 
     /// Authenticate an installed extension.
+    ///
+    /// Serialized against setup writes and removal for the same extension, so
+    /// a concurrent authorization cannot clear the purge obligation of a
+    /// submission that has not yet written its credential. The lock is
+    /// process-local; multi-instance deployments need database-level
+    /// serialization (ADR 0016).
     pub async fn auth(
+        &self,
+        name: &str,
+        token: Option<&str>,
+    ) -> Result<AuthResult, ExtensionError> {
+        let lock = self.setup_lock(name).await;
+        let _guard = lock.lock().await;
+        self.auth_unlocked(name, token).await
+    }
+
+    /// Authenticate without acquiring the setup lock.
+    ///
+    /// Used by the setup completion path, which already holds the lock.
+    pub(super) async fn auth_unlocked(
         &self,
         name: &str,
         token: Option<&str>,
@@ -110,9 +129,32 @@ impl ExtensionManager {
     }
 
     /// Activate an installed (and optionally authenticated) extension.
+    ///
+    /// Declarations must be satisfied first: activation is refused while a
+    /// required field is missing or a stored record is stale, corrupt, or
+    /// unreadable. Authentication is checked by the caller, because a tool
+    /// with an auth section may need activation before its OAuth flow starts.
     pub async fn activate(&self, name: &str) -> Result<ActivateResult, ExtensionError> {
         Self::validate_extension_name(name)?;
         let kind = self.determine_installed_kind(name).await?;
+        let snapshot = self.setup_snapshot(name).await.map_err(|error| {
+            ExtensionError::ActivationFailed(format!(
+                "setup state for '{name}' is unavailable: {error}"
+            ))
+        })?;
+        if !self
+            .activation_ready_from(name, &snapshot)
+            .await
+            .map_err(|error| {
+                ExtensionError::ActivationFailed(format!(
+                    "setup state for '{name}' is unavailable: {error}"
+                ))
+            })?
+        {
+            return Err(ExtensionError::ActivationFailed(
+                super::setup_activation::incomplete_message(name, &snapshot),
+            ));
+        }
 
         match kind {
             ExtensionKind::McpServer => self.mcp_activation.activate_mcp(name).await,
