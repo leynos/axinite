@@ -22,24 +22,31 @@ import json
 import os
 import sys
 import typing as typ
+from collections import abc
 from pathlib import Path
 
 import telemetry_record_checks as checks
 
-#: Record field to the GitHub variable it must echo.
-EXPECTED_IDENTITY = checks.IDENTITY
-
-
-def required(name: str) -> str:
-    """Return a required environment variable, or fail naming it."""
-    value = os.environ.get(name, "")
-    if not value:
-        raise SystemExit(f"{name} is empty; the boundary job did not publish it")
-    return value
-
 
 def read_record(path: Path) -> dict[str, typ.Any]:
-    """Return the single JSON object stored at *path*."""
+    """Return the single JSON object stored at *path*.
+
+    Parameters
+    ----------
+    path
+        The record file the finish action published.
+
+    Returns
+    -------
+    dict
+        The parsed record.
+
+    Raises
+    ------
+    SystemExit
+        If the file cannot be read, is not one JSON document, or is not an
+        object.
+    """
     try:
         text = path.read_text(encoding="utf-8")
     except OSError as exc:
@@ -55,17 +62,38 @@ def read_record(path: Path) -> dict[str, typ.Any]:
     return record
 
 
-def main() -> int:
-    """Assert the failure path published one expected telemetry record."""
-    record = read_record(Path(required("RECORD_PATH")))
-    expected = {field: required(variable) for field, variable in EXPECTED_IDENTITY.items()}
+def main(environ: abc.Mapping[str, str] | None = None) -> int:
+    """Assert the failure path published one expected telemetry record.
+
+    Parameters
+    ----------
+    environ
+        The environment to read. Defaults to ``os.environ``; tests pass a
+        mapping of their own.
+
+    Returns
+    -------
+    int
+        Zero when every assertion holds.
+
+    Raises
+    ------
+    SystemExit
+        If a required variable or file is missing, or the record check fails.
+    """
+    source = os.environ if environ is None else environ
+    record = read_record(Path(checks.required("RECORD_PATH", source)))
+    expected = {
+        field: checks.required(variable, source)
+        for field, variable in checks.IDENTITY.items()
+    }
     problems = checks.failure_path_problems(
         {
-            "failure_outcome": required("FAILURE_OUTCOME"),
-            "finish_outcome": required("FINISH_OUTCOME"),
-            "sccache_outcome": required("SCCACHE_OUTCOME"),
-            "sccache_reported": required("SCCACHE_REPORTED"),
-            "sampler_output": required("SAMPLER"),
+            "failure_outcome": checks.required("FAILURE_OUTCOME", source),
+            "finish_outcome": checks.required("FINISH_OUTCOME", source),
+            "sccache_outcome": checks.required("SCCACHE_OUTCOME", source),
+            "sccache_reported": checks.required("SCCACHE_REPORTED", source),
+            "sampler_output": checks.required("SAMPLER", source),
         }
     )
     problems.extend(checks.telemetry_problems(record, expected))

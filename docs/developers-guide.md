@@ -358,9 +358,10 @@ actions end to end. Its first job fails a step on purpose and
 publishes, including the presence and nullness of every documented sccache
 field. A step cannot read another step's log, so its second job downloads the
 completed log and `scripts/verify_telemetry_marker.py` checks that exactly one
-`DF12_CI_TELEMETRY` line, carrying the expected record, reached the collector.
-Both scripts share the pure checks in `scripts/telemetry_record_checks.py`. Two
-rules make the measurement necessary rather than decorative:
+`DF12_CI_TELEMETRY` line, carrying the expected record, appeared in the
+completed job log and was available to the collector. Both scripts share the
+pure checks in `scripts/telemetry_record_checks.py`. Two rules make the
+measurement necessary rather than decorative:
 
 - **Peaks belong to the shape, not the workload.** Cargo scales parallelism with
   the processor count, so a peak measured on one shape does not transfer to

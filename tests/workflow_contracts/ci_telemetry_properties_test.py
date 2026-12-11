@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import copy
 import typing as typ
+from collections import abc
 
 from _telemetry import (
     FINISH,
@@ -80,7 +81,7 @@ def test_every_sound_arrangement_is_accepted(steps: list[Step]) -> None:
     assert sccache_problems(steps) == [], "sccache"
 
 
-FAULTS: dict[str, typ.Callable[[list[Step]], None]] = {
+FAULTS: dict[str, abc.Callable[[list[Step]], None]] = {
     "duplicate-start": lambda s: s.insert(start_at(s), {"uses": START}),
     "duplicate-finish": lambda s: s.insert(finish_at(s), {"uses": FINISH}),
     "finish-removed": lambda s: s.pop(finish_at(s)),
@@ -144,7 +145,7 @@ def _moved(steps: list[Step]) -> None:
 
 
 #: Each way the report or the status wiring can be wrong.
-SCCACHE_FAULTS: dict[str, typ.Callable[[list[Step]], None]] = {
+SCCACHE_FAULTS: dict[str, abc.Callable[[list[Step]], None]] = {
     "no-status": _drop_status,
     "wrong-status": _wrong_status,
     "report-not-always": _report_not_always,

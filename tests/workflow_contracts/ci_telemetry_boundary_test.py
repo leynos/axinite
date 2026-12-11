@@ -19,7 +19,7 @@ from __future__ import annotations
 import importlib
 import json
 import sys
-import typing as typ
+from collections import abc
 from pathlib import Path
 
 import pytest
@@ -136,7 +136,10 @@ def _log(record: dict[str, object]) -> str:
 def test_the_boundary_job_runs_the_pinned_actions_around_a_failure() -> None:
     """The harness fails a step, then proves finish still reported."""
     workflow = _workflow()
-    assert workflow.get("on", {}).keys() >= {"pull_request"}, (
+    # PyYAML's YAML 1.1 loader parses an unquoted `on:` key as True, so look
+    # for the quoted key first and fall back to the boolean form.
+    triggers = workflow.get("on", workflow.get(True, {}))
+    assert isinstance(triggers, dict) and triggers.keys() >= {"pull_request"}, (
         "the boundary workflow must run for pull requests"
     )
     permissions = workflow.get("permissions")
@@ -214,15 +217,33 @@ def test_the_verifier_job_reads_the_completed_log() -> None:
         "the verifier must run the marker verification script"
     )
 
+    # The verifier copies the boundary job's display name and key, so hold
+    # the copies to their sources; a rename would otherwise fail at run time.
+    boundary = _job("telemetry-boundary")
+    boundary_name = boundary.get("name")
+    assert isinstance(boundary_name, str) and boundary_name, (
+        "the boundary job must declare a display name"
+    )
+    job_env = job.get("env")
+    assert isinstance(job_env, dict), "the verifier must declare a job env"
+    assert job_env.get("JOB_NAME") == boundary_name, (
+        "the verifier's JOB_NAME must match the boundary job's name"
+    )
+    verify_env = verify.get("env")
+    assert isinstance(verify_env, dict), "the verify step must declare an env"
+    assert verify_env.get("BOUNDARY_JOB") == "telemetry-boundary", (
+        "the verifier's BOUNDARY_JOB must match the boundary job's key"
+    )
+
 
 def test_a_complete_record_passes() -> None:
     """The documented record shape is accepted."""
-    assert checks.telemetry_problems(_record(), EXPECTED) == []
+    assert checks.telemetry_problems(_record(), EXPECTED) == [], "a complete record"
 
 
 def test_one_marker_passes() -> None:
     """One marker carrying the documented record is accepted."""
-    assert checks.emitted_problems(_log(_record()), EXPECTED) == []
+    assert checks.emitted_problems(_log(_record()), EXPECTED) == [], "one marker"
 
 
 def test_a_missing_marker_is_refused() -> None:
@@ -299,17 +320,21 @@ def test_a_wrong_identity_is_refused(field: str) -> None:
 @pytest.mark.parametrize(
     ("field", "value", "checker"),
     [
-        ("nproc", 0, checks.nproc_problems),
+        ("nproc", 0, checks.bounds_problems),
+        ("nproc", True, checks.bounds_problems),
         ("sample_count", 1, checks.sample_problems),
         ("interval_seconds", 0, checks.sample_problems),
+        ("interval_seconds", True, checks.sample_problems),
         ("cpu_busy_cores_avg", "fast", checks.cpu_problems),
         ("peak_memory_mib", None, checks.cpu_problems),
-        ("min_free_disk_mib", 0, checks.disk_problems),
+        ("min_free_disk_mib", 0, checks.bounds_problems),
     ],
     ids=[
         "no-processors",
+        "boolean-processors",
         "one-sample",
         "zero-interval",
+        "boolean-interval",
         "non-numeric-cpu",
         "missing-memory",
         "empty-disk",
@@ -318,7 +343,7 @@ def test_a_wrong_identity_is_refused(field: str) -> None:
 def test_a_wrong_measurement_is_refused(
     field: str,
     value: object,
-    checker: typ.Callable[[dict[str, object]], list[str]],
+    checker: abc.Callable[[dict[str, object]], list[str]],
 ) -> None:
     """Each measurement bound refuses a value outside it."""
     record = _record()
@@ -367,96 +392,119 @@ def test_a_marker_payload_that_is_not_an_object_is_refused() -> None:
 
 
 @pytest.fixture
-def boundary_env(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> Path:
-    """Point the boundary assertion at a valid record and environment."""
+def boundary_env(tmp_path: Path) -> tuple[Path, dict[str, str]]:
+    """Return a record path and the environment the boundary job publishes."""
     record_path = tmp_path / "record.json"
     record_path.write_text(json.dumps(_record()), encoding="utf-8")
-    monkeypatch.setenv("RECORD_PATH", str(record_path))
-    for name, value in (
-        ("SAMPLER", "proc-stat"),
-        ("FINISH_OUTCOME", "success"),
-        ("FAILURE_OUTCOME", "failure"),
-        ("SCCACHE_OUTCOME", "success"),
-        ("SCCACHE_REPORTED", "false"),
-    ):
-        monkeypatch.setenv(name, value)
-    for field, variable in checks.IDENTITY.items():
-        monkeypatch.setenv(variable, EXPECTED[field])
-    return record_path
+    environ = {
+        "RECORD_PATH": str(record_path),
+        "SAMPLER": "proc-stat",
+        "FINISH_OUTCOME": "success",
+        "FAILURE_OUTCOME": "failure",
+        "SCCACHE_OUTCOME": "success",
+        "SCCACHE_REPORTED": "false",
+    }
+    environ.update(
+        {
+            variable: EXPECTED[field]
+            for field, variable in checks.IDENTITY.items()
+        }
+    )
+    return record_path, environ
 
 
-def test_the_assert_script_accepts_a_valid_record(boundary_env: Path) -> None:
+def test_the_assert_script_accepts_a_valid_record(
+    boundary_env: tuple[Path, dict[str, str]],
+) -> None:
     """The boundary assertion exits zero for the documented record."""
-    assert boundary_env.exists()
-    assert assert_script.main() == 0
+    _, environ = boundary_env
+    assert assert_script.main(environ) == 0
 
 
-def test_the_assert_script_refuses_a_wrong_identity(boundary_env: Path) -> None:
+def test_the_assert_script_refuses_a_wrong_identity(
+    boundary_env: tuple[Path, dict[str, str]],
+) -> None:
     """The boundary assertion refuses a record that names another run."""
+    record_path, environ = boundary_env
     record = _record()
     record["sha"] = "0" * 40
-    boundary_env.write_text(json.dumps(record), encoding="utf-8")
+    record_path.write_text(json.dumps(record), encoding="utf-8")
     with pytest.raises(SystemExit):
-        assert_script.main()
+        assert_script.main(environ)
 
 
 def test_the_assert_script_refuses_a_missing_path(
-    boundary_env: Path, monkeypatch: pytest.MonkeyPatch
+    boundary_env: tuple[Path, dict[str, str]],
 ) -> None:
     """A job that publishes no record path fails the assertion."""
-    assert boundary_env.exists()
-    monkeypatch.delenv("RECORD_PATH")
+    _, environ = boundary_env
+    del environ["RECORD_PATH"]
     with pytest.raises(SystemExit):
-        assert_script.main()
+        assert_script.main(environ)
 
 
-def test_the_assert_script_refuses_an_unreadable_record(boundary_env: Path) -> None:
+def test_the_assert_script_refuses_an_unreadable_record(
+    boundary_env: tuple[Path, dict[str, str]],
+) -> None:
     """A missing record file fails the assertion."""
-    boundary_env.unlink()
+    record_path, environ = boundary_env
+    record_path.unlink()
     with pytest.raises(SystemExit):
-        assert_script.main()
+        assert_script.main(environ)
 
 
 @pytest.fixture
-def marker_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
-    """Point the marker verifier at a valid log and environment."""
+def marker_env(tmp_path: Path) -> tuple[Path, dict[str, str]]:
+    """Return a log path and the environment the verifier job publishes."""
     log_path = tmp_path / "job.log"
     log_path.write_text(_log(_record()), encoding="utf-8")
-    monkeypatch.setenv("LOG_PATH", str(log_path))
-    monkeypatch.setenv("BOUNDARY_JOB", EXPECTED["job"])
-    for field, variable in checks.IDENTITY.items():
-        if field != "job":
-            monkeypatch.setenv(variable, EXPECTED[field])
-    return log_path
+    environ = {
+        "LOG_PATH": str(log_path),
+        "BOUNDARY_JOB": EXPECTED["job"],
+    }
+    environ.update(
+        {
+            variable: EXPECTED[field]
+            for field, variable in checks.IDENTITY.items()
+            if field != "job"
+        }
+    )
+    return log_path, environ
 
 
-def test_the_marker_script_accepts_one_marker(marker_env: Path) -> None:
+def test_the_marker_script_accepts_one_marker(
+    marker_env: tuple[Path, dict[str, str]],
+) -> None:
     """The marker verifier exits zero for exactly one valid record."""
-    assert marker_env.exists()
-    assert marker_script.main() == 0
+    _, environ = marker_env
+    assert marker_script.main(environ) == 0
 
 
-def test_the_marker_script_refuses_a_duplicate_marker(marker_env: Path) -> None:
+def test_the_marker_script_refuses_a_duplicate_marker(
+    marker_env: tuple[Path, dict[str, str]],
+) -> None:
     """Two markers give the collector two records for one job."""
-    marker_env.write_text(_log(_record()) + _log(_record()), encoding="utf-8")
+    log_path, environ = marker_env
+    log_path.write_text(_log(_record()) + _log(_record()), encoding="utf-8")
     with pytest.raises(SystemExit):
-        marker_script.main()
+        marker_script.main(environ)
 
 
 def test_the_marker_script_refuses_a_missing_path(
-    marker_env: Path, monkeypatch: pytest.MonkeyPatch
+    marker_env: tuple[Path, dict[str, str]],
 ) -> None:
     """A job that publishes no log path fails the verifier."""
-    assert marker_env.exists()
-    monkeypatch.delenv("LOG_PATH")
+    _, environ = marker_env
+    del environ["LOG_PATH"]
     with pytest.raises(SystemExit):
-        marker_script.main()
+        marker_script.main(environ)
 
 
-def test_the_marker_script_refuses_an_unreadable_log(marker_env: Path) -> None:
+def test_the_marker_script_refuses_an_unreadable_log(
+    marker_env: tuple[Path, dict[str, str]],
+) -> None:
     """A missing log file fails the verifier."""
-    marker_env.unlink()
+    log_path, environ = marker_env
+    log_path.unlink()
     with pytest.raises(SystemExit):
-        marker_script.main()
+        marker_script.main(environ)

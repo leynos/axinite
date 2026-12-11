@@ -17,36 +17,63 @@ from __future__ import annotations
 
 import os
 import sys
+from collections import abc
 from pathlib import Path
 
 import telemetry_record_checks as checks
 
 
-def required(name: str) -> str:
-    """Return a required environment variable, or fail naming it."""
-    value = os.environ.get(name, "")
-    if not value:
-        raise SystemExit(f"{name} is empty; the verifier job did not publish it")
-    return value
-
-
 def read_log(path: Path) -> str:
-    """Return the job log at *path*, replacing undecodable bytes."""
+    """Return the job log at *path*, replacing undecodable bytes.
+
+    Parameters
+    ----------
+    path
+        The downloaded job log.
+
+    Returns
+    -------
+    str
+        The log text.
+
+    Raises
+    ------
+    SystemExit
+        If the file cannot be read.
+    """
     try:
         return path.read_text(encoding="utf-8", errors="replace")
     except OSError as exc:
         raise SystemExit(f"cannot read the job log at {path}: {exc}") from exc
 
 
-def main() -> int:
-    """Assert the boundary job emitted exactly one expected record."""
-    log_text = read_log(Path(required("LOG_PATH")))
+def main(environ: abc.Mapping[str, str] | None = None) -> int:
+    """Assert the boundary job emitted exactly one expected record.
+
+    Parameters
+    ----------
+    environ
+        The environment to read. Defaults to ``os.environ``; tests pass a
+        mapping of their own.
+
+    Returns
+    -------
+    int
+        Zero when the log carries exactly one sound record.
+
+    Raises
+    ------
+    SystemExit
+        If a required variable or file is missing, or the log is wrong.
+    """
+    source = os.environ if environ is None else environ
+    log_text = read_log(Path(checks.required("LOG_PATH", source)))
     expected = {
-        field: required(variable)
+        field: checks.required(variable, source)
         for field, variable in checks.IDENTITY.items()
         if field != "job"
     }
-    expected["job"] = required("BOUNDARY_JOB")
+    expected["job"] = checks.required("BOUNDARY_JOB", source)
     problems = checks.emitted_problems(log_text, expected)
     if problems:
         raise SystemExit("\n".join(problems))

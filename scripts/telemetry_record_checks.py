@@ -83,22 +83,93 @@ SCCACHE_FIELDS: tuple[str, ...] = (
 )
 
 
-def is_number(value: object) -> bool:
-    """Report whether *value* is an int or float, excluding booleans."""
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
+def required(name: str, environ: abc.Mapping[str, str]) -> str:
+    """Return a required variable from *environ*, or fail naming it.
+
+    Parameters
+    ----------
+    name
+        The environment variable to read.
+    environ
+        The mapping to read it from. The scripts pass ``os.environ``; tests
+        pass a mapping of their own.
+
+    Returns
+    -------
+    str
+        The variable's non-empty value.
+
+    Raises
+    ------
+    SystemExit
+        If the variable is absent or empty.
+    """
+    value = environ.get(name, "")
+    if not value:
+        raise SystemExit(f"{name} is empty; the caller did not publish it")
+    return value
+
+
+def is_number(value: object, *, integer: bool = False) -> bool:
+    """Report whether *value* is a real number.
+
+    Parameters
+    ----------
+    value
+        The value to inspect.
+    integer
+        Restrict the answer to integer counters, so a float is refused.
+
+    Returns
+    -------
+    bool
+        True for an accepted number, and False for a bool, which subclasses
+        int.
+    """
+    if isinstance(value, bool):
+        return False
+    if integer:
+        return isinstance(value, int)
+    return isinstance(value, (int, float))
 
 
 def missing_fields(
-    record: abc.Mapping[str, object], fields: typ.Iterable[str]
+    record: abc.Mapping[str, object], fields: abc.Iterable[str]
 ) -> list[str]:
-    """Return the names of *fields* the record does not carry at all."""
+    """Return the names of *fields* the record does not carry at all.
+
+    Parameters
+    ----------
+    record
+        The parsed record to inspect.
+    fields
+        The field names that must be present.
+
+    Returns
+    -------
+    list of str
+        The absent names, in the order given.
+    """
     return [field for field in fields if field not in record]
 
 
 def identity_problems(
     record: abc.Mapping[str, object], expected: abc.Mapping[str, str]
 ) -> list[str]:
-    """Return every identity field that does not echo its expected value."""
+    """Return every identity field that does not echo its expected value.
+
+    Parameters
+    ----------
+    record
+        The parsed record to inspect.
+    expected
+        Record field to the exact value it must echo.
+
+    Returns
+    -------
+    list of str
+        One message per mismatch; empty when every field matches.
+    """
     return [
         f"{field} is {record.get(field)!r}, expected {value!r}"
         for field, value in expected.items()
@@ -106,31 +177,69 @@ def identity_problems(
     ]
 
 
-def nproc_problems(record: abc.Mapping[str, object]) -> list[str]:
-    """Return every problem with the record's processor count."""
+def bounds_problems(record: abc.Mapping[str, object]) -> list[str]:
+    """Return every problem with the processor count and free-disk mark.
+
+    Parameters
+    ----------
+    record
+        The parsed record whose ``nproc`` and ``min_free_disk_mib`` are
+        checked.
+
+    Returns
+    -------
+    list of str
+        One message per bound the record does not meet.
+    """
+    problems: list[str] = []
     count = record.get("nproc")
-    if not (isinstance(count, int) and count >= 1):
-        return [f"nproc is {count!r}"]
-    return []
+    if not (is_number(count, integer=True) and count >= 1):
+        problems.append(f"nproc is {count!r}")
+    disk = record.get("min_free_disk_mib")
+    if not (is_number(disk) and disk > 0):
+        problems.append(f"min_free_disk_mib is {disk!r}")
+    return problems
 
 
 def sample_problems(record: abc.Mapping[str, object]) -> list[str]:
-    """Return every problem with the sampling span."""
+    """Return every problem with the sampling span.
+
+    Parameters
+    ----------
+    record
+        The parsed record to inspect.
+
+    Returns
+    -------
+    list of str
+        One message per invalid ``sample_count`` or ``interval_seconds``.
+    """
     problems: list[str] = []
     count = record.get("sample_count")
-    if not (isinstance(count, int) and count >= 2):
+    if not (is_number(count, integer=True) and count >= 2):
         problems.append(
             f"sample_count is {count!r}; the sampler did not take the two "
             "samples an interval needs"
         )
     interval = record.get("interval_seconds")
-    if not (isinstance(interval, int) and interval >= 1):
+    if not (is_number(interval, integer=True) and interval >= 1):
         problems.append(f"interval_seconds is {interval!r}")
     return problems
 
 
 def cpu_problems(record: abc.Mapping[str, object]) -> list[str]:
-    """Return every problem with the sampled CPU values."""
+    """Return every problem with the sampled CPU values.
+
+    Parameters
+    ----------
+    record
+        The parsed record to inspect.
+
+    Returns
+    -------
+    list of str
+        One message per CPU or memory field that is not a number.
+    """
     return [
         f"{field} is {record.get(field)!r}"
         for field in ("cpu_busy_cores_avg", "cpu_core_seconds", "peak_memory_mib")
@@ -138,21 +247,23 @@ def cpu_problems(record: abc.Mapping[str, object]) -> list[str]:
     ]
 
 
-def disk_problems(record: abc.Mapping[str, object]) -> list[str]:
-    """Return every problem with the low-water disk measurement."""
-    disk = record.get("min_free_disk_mib")
-    if not (is_number(disk) and disk > 0):
-        return [f"min_free_disk_mib is {disk!r}"]
-    return []
-
-
 def measurement_problems(record: abc.Mapping[str, object]) -> list[str]:
-    """Return every problem with the sampled machine's shape and values."""
+    """Return every problem with the sampled machine's shape and values.
+
+    Parameters
+    ----------
+    record
+        The parsed record to inspect.
+
+    Returns
+    -------
+    list of str
+        Every problem the individual measurement checks report.
+    """
     return [
-        *nproc_problems(record),
+        *bounds_problems(record),
         *sample_problems(record),
         *cpu_problems(record),
-        *disk_problems(record),
     ]
 
 
@@ -163,6 +274,16 @@ def absent_sccache_problems(record: abc.Mapping[str, object]) -> list[str]:
     null counts, never zeros, so that it cannot read as a healthy but idle
     cache. Every documented field must be present; ``record.get`` alone would
     let a field the action stopped emitting pass as null.
+
+    Parameters
+    ----------
+    record
+        The parsed record to inspect.
+
+    Returns
+    -------
+    list of str
+        One message per missing field, wrong status or non-null count.
     """
     problems = missing_fields(record, SCCACHE_FIELDS)
     if problems:
@@ -184,7 +305,21 @@ def absent_sccache_problems(record: abc.Mapping[str, object]) -> list[str]:
 def telemetry_problems(
     record: abc.Mapping[str, object], expected: abc.Mapping[str, str]
 ) -> list[str]:
-    """Return every problem with one parsed telemetry record."""
+    """Return every problem with one parsed telemetry record.
+
+    Parameters
+    ----------
+    record
+        The parsed record to inspect.
+    expected
+        Record field to the exact identity value it must echo.
+
+    Returns
+    -------
+    list of str
+        Every schema, event, sampler, identity, measurement or sccache
+        problem; empty when the record is sound.
+    """
     missing = missing_fields(record, RECORD_FIELDS)
     problems = [f"the record lacks fields: {sorted(missing)}"] if missing else []
     if record.get("schema") != SCHEMA:
@@ -202,7 +337,19 @@ def telemetry_problems(
 
 
 def marker_payloads(log_text: str) -> tuple[list[dict[str, typ.Any]], list[str]]:
-    """Return each marker line's JSON object, and every parse problem."""
+    """Return each marker line's JSON object, and every parse problem.
+
+    Parameters
+    ----------
+    log_text
+        The job log to scan.
+
+    Returns
+    -------
+    tuple of (list of dict, list of str)
+        The parsed records in line order, and one message per marker whose
+        payload was not a JSON object.
+    """
     payloads: list[dict[str, typ.Any]] = []
     problems: list[str] = []
     for line_number, line in enumerate(log_text.splitlines(), start=1):
@@ -232,6 +379,19 @@ def emitted_problems(
     The finish action prints exactly one marker line, and a duplicated marker
     would give the collector two records for one job. A file-only check cannot
     see that, so the log the collector follows is parsed here.
+
+    Parameters
+    ----------
+    log_text
+        The completed job's log.
+    expected
+        Record field to the exact identity value it must echo.
+
+    Returns
+    -------
+    list of str
+        Every parse, count or record problem; empty for exactly one sound
+        marker.
     """
     payloads, problems = marker_payloads(log_text)
     if problems:
@@ -256,7 +416,18 @@ EXPECTED_OUTCOMES: dict[str, str] = {
 
 
 def outcome_problems(outcomes: abc.Mapping[str, str]) -> list[str]:
-    """Return every step outcome that is not the one the harness needs."""
+    """Return every step outcome that is not the one the harness needs.
+
+    Parameters
+    ----------
+    outcomes
+        The harness step names to their reported outcomes.
+
+    Returns
+    -------
+    list of str
+        One message per wrong outcome.
+    """
     return [
         f"{name} was {outcomes.get(name)!r}, expected {want!r}"
         for name, want in EXPECTED_OUTCOMES.items()
@@ -265,7 +436,18 @@ def outcome_problems(outcomes: abc.Mapping[str, str]) -> list[str]:
 
 
 def sccache_report_problem(outcomes: abc.Mapping[str, str]) -> list[str]:
-    """Return a problem when sccache-report did not stand down."""
+    """Return a problem when sccache-report did not stand down.
+
+    Parameters
+    ----------
+    outcomes
+        The harness step names to their reported outcomes.
+
+    Returns
+    -------
+    list of str
+        One message unless ``sccache_reported`` is ``"false"``.
+    """
     reported = outcomes.get("sccache_reported")
     if reported != "false":
         return [f"sccache-report reported {reported!r}; no sccache is installed"]
@@ -273,7 +455,18 @@ def sccache_report_problem(outcomes: abc.Mapping[str, str]) -> list[str]:
 
 
 def sampler_problem(outcomes: abc.Mapping[str, str]) -> list[str]:
-    """Return a problem when finish did not classify the machine as sampled."""
+    """Return a problem when finish did not classify the machine as sampled.
+
+    Parameters
+    ----------
+    outcomes
+        The harness step names to their reported outcomes.
+
+    Returns
+    -------
+    list of str
+        One message unless ``sampler_output`` is ``proc-stat``.
+    """
     sampler = outcomes.get("sampler_output")
     if sampler != SAMPLER:
         return [
@@ -284,7 +477,18 @@ def sampler_problem(outcomes: abc.Mapping[str, str]) -> list[str]:
 
 
 def failure_path_problems(outcomes: abc.Mapping[str, str]) -> list[str]:
-    """Return every problem with the failure path the harness forced."""
+    """Return every problem with the failure path the harness forced.
+
+    Parameters
+    ----------
+    outcomes
+        The harness step names to their reported outcomes.
+
+    Returns
+    -------
+    list of str
+        Every outcome, report and sampler problem.
+    """
     return [
         *outcome_problems(outcomes),
         *sccache_report_problem(outcomes),
