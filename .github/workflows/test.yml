@@ -174,7 +174,7 @@ jobs:
       # installs no second cargo-binstall.
       - name: Setup Rust
         id: setup-rust
-        uses: leynos/shared-actions/.github/actions/setup-rust@6cec89bac47a21cf756d68d638a9a510998e57f8
+        uses: leynos/shared-actions/.github/actions/setup-rust@fe57299d77b1d02ebc0f7fff1bed76919c1b9a9f
         with:
           rustflags: ''
           cache-provider: external
@@ -206,7 +206,7 @@ jobs:
           tool: cargo-nextest@${{ env.CARGO_NEXTEST_VERSION }}
           fallback: none
       - name: Install cargo-binstall
-        uses: leynos/shared-actions/.github/actions/install-binstall@0724d40faefa28df83bb1228408b744d910ffe0a
+        uses: leynos/shared-actions/.github/actions/install-binstall@fe57299d77b1d02ebc0f7fff1bed76919c1b9a9f
 
       - name: Install cargo-component
         env:
@@ -306,7 +306,7 @@ jobs:
       # installs no second cargo-binstall.
       - name: Setup Rust
         id: setup-rust
-        uses: leynos/shared-actions/.github/actions/setup-rust@6cec89bac47a21cf756d68d638a9a510998e57f8
+        uses: leynos/shared-actions/.github/actions/setup-rust@fe57299d77b1d02ebc0f7fff1bed76919c1b9a9f
         with:
           rustflags: ''
           cache-provider: external
@@ -416,7 +416,7 @@ jobs:
       # installs no second cargo-binstall.
       - name: Setup Rust
         id: setup-rust
-        uses: leynos/shared-actions/.github/actions/setup-rust@6cec89bac47a21cf756d68d638a9a510998e57f8
+        uses: leynos/shared-actions/.github/actions/setup-rust@fe57299d77b1d02ebc0f7fff1bed76919c1b9a9f
         with:
           rustflags: ''
           cache-provider: external
@@ -511,7 +511,7 @@ jobs:
       # installs no second cargo-binstall.
       - name: Setup Rust
         id: setup-rust
-        uses: leynos/shared-actions/.github/actions/setup-rust@6cec89bac47a21cf756d68d638a9a510998e57f8
+        uses: leynos/shared-actions/.github/actions/setup-rust@fe57299d77b1d02ebc0f7fff1bed76919c1b9a9f
         with:
           rustflags: ''
           cache-provider: external
@@ -597,7 +597,7 @@ jobs:
         run: ./scripts/ci-resource-sampler.sh start
       - name: Setup Rust
         id: setup-rust
-        uses: leynos/shared-actions/.github/actions/setup-rust@6cec89bac47a21cf756d68d638a9a510998e57f8
+        uses: leynos/shared-actions/.github/actions/setup-rust@fe57299d77b1d02ebc0f7fff1bed76919c1b9a9f
         with:
           rustflags: ''
           cache-provider: external
@@ -759,7 +759,7 @@ jobs:
       # installs no second cargo-binstall.
       - name: Setup Rust
         id: setup-rust
-        uses: leynos/shared-actions/.github/actions/setup-rust@6cec89bac47a21cf756d68d638a9a510998e57f8
+        uses: leynos/shared-actions/.github/actions/setup-rust@fe57299d77b1d02ebc0f7fff1bed76919c1b9a9f
         with:
           rustflags: ''
           cache-provider: external
@@ -786,7 +786,7 @@ jobs:
           restore-keys: |
             cargo-v1-${{ runner.os }}-${{ runner.arch }}-${{ runner.environment }}-
       - name: Install cargo-binstall
-        uses: leynos/shared-actions/.github/actions/install-binstall@0724d40faefa28df83bb1228408b744d910ffe0a
+        uses: leynos/shared-actions/.github/actions/install-binstall@fe57299d77b1d02ebc0f7fff1bed76919c1b9a9f
 
       - name: Install cargo-component
         env:
@@ -886,7 +886,7 @@ jobs:
       # registry to its own cache step, and installs no second cargo-binstall.
       - name: Setup Rust
         id: setup-rust
-        uses: leynos/shared-actions/.github/actions/setup-rust@6cec89bac47a21cf756d68d638a9a510998e57f8
+        uses: leynos/shared-actions/.github/actions/setup-rust@fe57299d77b1d02ebc0f7fff1bed76919c1b9a9f
         with:
           toolchain: '1.95'
           rustflags: ''
