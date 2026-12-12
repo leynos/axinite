@@ -66,4 +66,21 @@ impl NativeDatabase for PgBackend {
     async fn run_migrations(&self) -> Result<(), DatabaseError> {
         self.store.run_migrations().await
     }
+
+    fn secrets_store(
+        &self,
+        crypto: std::sync::Arc<crate::secrets::SecretsCrypto>,
+    ) -> Option<std::sync::Arc<dyn crate::secrets::SecretsStore + Send + Sync>> {
+        Some(std::sync::Arc::new(
+            crate::secrets::PostgresSecretsStore::new(self.pool(), crypto),
+        ))
+    }
+
+    fn endpoint_binding_repository(
+        &self,
+    ) -> Option<std::sync::Arc<dyn crate::extensions::setup::EndpointBindingRepository>> {
+        Some(std::sync::Arc::new(
+            crate::db::endpoint_bindings::PostgresEndpointBindingRepository::new(self.pool()),
+        ))
+    }
 }

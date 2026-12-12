@@ -126,6 +126,8 @@
     work to reduce build times and related tooling overhead.
 - [ExecPlans directory](execplans/) collects approval-gated execution plans
   written in the Codex ExecPlan format for roadmap-scoped work.
+  - [Typed setup fields and endpoint binding persistence](execplans/2-1-1-typed-setup-fields-and-endpoint-binding-persistence.md)
+    implements roadmap 2.1.1; the plan was approved on 2026-11-18.
   - [Import Kani and Verus support from Netsuke](execplans/import-prover-tools.md)
     records the completed import of pinned Kani and Verus Make targets,
     integration tests, the read-only formal-verification workflow, and their
@@ -286,3 +288,6 @@
   records the helper process boundary, the bounded frame protocol, the verified
   capability projection, the caller-issued broker, and why interactive approval
   fails closed inside `exec_code`.
+- [ADR 0017: Confidential endpoint setup](adrs/adr-0017-confidential-endpoint-setup.md)
+  records the accepted scope, encryption, and failure semantics for roadmap
+  2.1.1.

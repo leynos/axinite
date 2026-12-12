@@ -20,13 +20,12 @@ pub(super) struct OAuthCredentialSources<'a> {
 }
 
 /// Value of the tool's configured env var, when one is declared and set.
-fn env_var_token(auth: &crate::tools::wasm::AuthCapabilitySchema) -> Option<String> {
+fn env_var_token(
+    env_context: &crate::config::EnvContext,
+    auth: &crate::tools::wasm::AuthCapabilitySchema,
+) -> Option<String> {
     let env_var = auth.env_var.as_ref()?;
-    {
-        #[expect(clippy::disallowed_methods, reason = "FIXME: migrate to EnvContext, see https://github.com/leynos/axinite/issues/333")]
-        std::env::var(env_var)
-    }
-    .ok()
+    env_context.get(env_var).map(str::to_string)
 }
 
 /// Instructions for manual token entry when a tool has no OAuth config.
@@ -87,24 +86,41 @@ impl ExtensionManager {
         &self,
         name: &str,
         auth: &crate::tools::wasm::AuthCapabilitySchema,
-    ) -> bool {
-        let token_exists = self
-            .secrets
-            .exists(&self.user_id, &auth.secret_name)
-            .await
-            .unwrap_or(false);
+    ) -> Result<bool, ExtensionError> {
+        // A store read failure is not "no token": authentication must not
+        // start a fresh flow from an unreadable backend.
+        let token_exists = match self.secrets.exists(&self.user_id, &auth.secret_name).await {
+            Ok(exists) => exists,
+            Err(error) => {
+                tracing::warn!(
+                    tool = name,
+                    error = %error,
+                    "Failed to read the stored credential"
+                );
+                return Err(ExtensionError::Other(
+                    "credential storage is unavailable".to_string(),
+                ));
+            }
+        };
         if !token_exists {
-            return false;
+            return Ok(false);
         }
 
         // If this tool has OAuth config, check whether new scopes are needed
         let Some(ref oauth) = auth.oauth else {
-            return true;
+            return Ok(true);
         };
+        // A pending purge makes the stored token stale even before the purge
+        // runs, so authentication must start a fresh flow.
+        if self.oauth_purge_pending(name).await? {
+            return Ok(false);
+        }
         let merged = self
             .collect_shared_scopes(&auth.secret_name, &oauth.scopes)
             .await;
-        let needs = self.needs_scope_expansion(&auth.secret_name, &merged).await;
+        let needs = self
+            .needs_scope_expansion(&auth.secret_name, &merged)
+            .await?;
         tracing::debug!(
             tool = name,
             secret_name = %auth.secret_name,
@@ -112,7 +128,7 @@ impl ExtensionManager {
             needs_reauth = needs,
             "Scope expansion check"
         );
-        !needs
+        Ok(!needs)
     }
 
     /// Start the browser-based OAuth flow, or report that client credentials
@@ -150,8 +166,16 @@ impl ExtensionManager {
             return Ok(AuthResult::no_auth_required(name, ExtensionKind::WasmTool));
         };
 
+        // A pending purge belongs to the previous credential. Remove that
+        // grant and its marker before storing or authorizing a new one.
+        if auth.oauth.is_some() {
+            self.reconcile_grant_before_authorization(name)
+                .await
+                .map_err(|error| ExtensionError::AuthFailed(error.to_string()))?;
+        }
+
         // Check env var first: store its value as a secret
-        if let Some(value) = env_var_token(&auth) {
+        if let Some(value) = env_var_token(&self.env_context, &auth) {
             self.store_tool_secret(name, &auth.secret_name, &value)
                 .await?;
             return Ok(AuthResult::authenticated(name, ExtensionKind::WasmTool));
@@ -159,7 +183,7 @@ impl ExtensionManager {
 
         // Check if already authenticated (with scope expansion detection);
         // an expired scope set falls through to the OAuth branch below.
-        if self.tool_token_valid(name, &auth).await {
+        if self.tool_token_valid(name, &auth).await? {
             return Ok(AuthResult::authenticated(name, ExtensionKind::WasmTool));
         }
 
@@ -188,11 +212,31 @@ impl ExtensionManager {
         &self,
         name: &str,
     ) -> Option<crate::tools::wasm::CapabilitiesFile> {
+        self.read_tool_capabilities(name).await.ok().flatten()
+    }
+
+    /// Read a WASM tool's capabilities file, distinguishing absence from
+    /// unreadable or invalid content.
+    pub(super) async fn read_tool_capabilities(
+        &self,
+        name: &str,
+    ) -> Result<Option<crate::tools::wasm::CapabilitiesFile>, ExtensionError> {
         let cap_path = self
             .wasm_tools_dir
             .join(format!("{}.capabilities.json", name));
-        let cap_bytes = tokio::fs::read(&cap_path).await.ok()?;
-        crate::tools::wasm::CapabilitiesFile::from_bytes(&cap_bytes).ok()
+        match tokio::fs::read(&cap_path).await {
+            Ok(bytes) => crate::tools::wasm::CapabilitiesFile::from_bytes(&bytes)
+                .map(Some)
+                .map_err(|error| {
+                    ExtensionError::Other(format!(
+                        "invalid capabilities file for '{name}': {error}"
+                    ))
+                }),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(ExtensionError::Other(format!(
+                "failed to read capabilities file for '{name}': {error}"
+            ))),
+        }
     }
 
     /// Collect merged OAuth scopes from all installed tools sharing the same secret_name.
@@ -238,13 +282,17 @@ impl ExtensionManager {
     }
 
     /// Check whether the stored scopes are insufficient for the merged scopes.
+    ///
+    /// A missing or expired scope record means a legacy token, so re-auth is
+    /// required. Any other store failure is an error: an unreadable backend
+    /// must not be reported as a scope expansion.
     pub(super) async fn needs_scope_expansion(
         &self,
         secret_name: &str,
         merged_scopes: &[String],
-    ) -> bool {
+    ) -> Result<bool, ExtensionError> {
         if merged_scopes.is_empty() {
-            return false;
+            return Ok(false);
         }
 
         let scopes_key = format!("{}_scopes", secret_name);
@@ -263,98 +311,33 @@ impl ExtensionManager {
                     );
                     scopes
                 }
-                Err(_) => {
+                Err(
+                    crate::secrets::SecretError::NotFound(_) | crate::secrets::SecretError::Expired,
+                ) => {
                     // No stored scopes record — this is a legacy token created before
                     // scope tracking. Force re-auth to ensure all required scopes are granted.
                     tracing::debug!(
                         secret_name,
                         "No stored scopes record, forcing re-auth for legacy token"
                     );
-                    return true;
+                    return Ok(true);
+                }
+                Err(error) => {
+                    tracing::warn!(
+                        secret_name,
+                        error = %error,
+                        "Failed to read stored scopes for expansion check"
+                    );
+                    return Err(ExtensionError::Other(
+                        "credential storage is unavailable".to_string(),
+                    ));
                 }
             };
 
         // Check if any merged scope is missing from stored scopes
-        merged_scopes
+        Ok(merged_scopes
             .iter()
-            .any(|scope| !stored_scopes.contains(scope))
-    }
-
-    /// Find the setup secret names for OAuth client_id and client_secret.
-    ///
-    /// Scans `setup.required_secrets` for names containing "client_id" and "client_secret".
-    /// Returns `(Option<(name, optional)>, Option<(name, optional)>)`.
-    pub(super) async fn find_setup_credential_names(
-        &self,
-        tool_name: &str,
-    ) -> (Option<(String, bool)>, Option<(String, bool)>) {
-        let Some(cap) = self.load_tool_capabilities(tool_name).await else {
-            return (None, None);
-        };
-        let Some(setup) = &cap.setup else {
-            return (None, None);
-        };
-
-        let mut client_id_entry = None;
-        let mut client_secret_entry = None;
-        for secret in &setup.required_secrets {
-            let lower = secret.name.to_lowercase();
-            if lower.ends_with("client_id") || lower == "client_id" {
-                client_id_entry = Some((secret.name.clone(), secret.optional));
-            } else if lower.ends_with("client_secret") || lower == "client_secret" {
-                client_secret_entry = Some((secret.name.clone(), secret.optional));
-            }
-        }
-        (client_id_entry, client_secret_entry)
-    }
-
-    /// Check if OAuth client credentials (client_id / client_secret) require
-    /// user input via the Setup tab. Returns `true` when at least one required
-    /// credential cannot be resolved through the full chain:
-    /// secrets store → inline → env var → builtin.
-    pub(super) async fn needs_setup_credentials(
-        &self,
-        name: &str,
-        auth: &crate::tools::wasm::AuthCapabilitySchema,
-        oauth: &crate::tools::wasm::OAuthConfigSchema,
-    ) -> bool {
-        let builtin = crate::cli::oauth_defaults::builtin_credentials(&auth.secret_name);
-        let (id_entry, secret_entry) = self.find_setup_credential_names(name).await;
-
-        for (entry, inline, env, fallback) in [
-            (
-                &id_entry,
-                &oauth.client_id,
-                &oauth.client_id_env,
-                builtin.as_ref().map(|c| c.client_id),
-            ),
-            (
-                &secret_entry,
-                &oauth.client_secret,
-                &oauth.client_secret_env,
-                builtin.as_ref().map(|c| c.client_secret),
-            ),
-        ] {
-            let Some((ref setup_name, optional)) = *entry else {
-                continue;
-            };
-            if optional {
-                continue;
-            }
-            let resolved = self
-                .resolve_oauth_credential(OAuthCredentialSources {
-                    setup_secret_name: Some(setup_name),
-                    inline_value: inline,
-                    env_var_name: env,
-                    builtin_value: fallback,
-                })
-                .await
-                .is_some();
-            if !resolved {
-                return true;
-            }
-        }
-        false
+            .any(|scope| !stored_scopes.contains(scope)))
     }
 
     /// Resolve an OAuth credential value via: secrets store → inline → env var → builtin.
@@ -380,17 +363,11 @@ impl ExtensionManager {
             return Some(val.clone());
         }
 
-        // 3. Runtime environment variable
+        // 3. Runtime environment variable from the startup snapshot
         if let Some(env) = sources.env_var_name
-            && let Ok(val) = {
-                #[expect(
-                    clippy::disallowed_methods,
-                    reason = "FIXME: migrate to EnvContext, see https://github.com/leynos/axinite/issues/333"
-                )]
-                std::env::var(env)
-            }
+            && let Some(val) = self.env_context.get(env)
         {
-            return Some(val);
+            return Some(val.to_string());
         }
 
         // 4. Built-in defaults
