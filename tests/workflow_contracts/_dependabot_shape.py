@@ -108,6 +108,24 @@ THURSDAY_SCHEDULE = {
 }
 
 
+def _toolchain_cadence_faults(entry: Mapping[str, object]) -> list[str]:
+    """Return why a `rust-toolchain` entry is not on the Thursday schedule.
+
+    The estate moves nightly pins only to Thursday-dated nightlies. The
+    Thursday nightly is published by about 01:15 UTC, so 09:00 UTC leaves
+    hours of margin, and a cooldown would filter out the same-day nightly.
+    """
+    faults = []
+    if entry.get("schedule") != THURSDAY_SCHEDULE:
+        faults.append(
+            f"{_label(entry)} schedule is {entry.get('schedule')!r}, "
+            f"not {THURSDAY_SCHEDULE!r}"
+        )
+    if "cooldown" in entry:
+        faults.append(f"{_label(entry)} declares a cooldown")
+    return faults
+
+
 def cadence_faults(entry: Mapping[str, object]) -> list[str]:
     """Return why an entry does not run daily (the toolchain entry: Thursday).
 
@@ -120,21 +138,12 @@ def cadence_faults(entry: Mapping[str, object]) -> list[str]:
     -------
     list of str
         One message when `schedule.interval` is anything but `daily`,
-        including when it is missing. Empty otherwise.
+        including when it is missing. Empty otherwise. The `rust-toolchain`
+        entry is held to the Thursday schedule instead.
     """
-    schedule = entry.get("schedule")
     if entry.get("package-ecosystem") == "rust-toolchain":
-        # The estate moves nightly pins only to Thursday-dated nightlies. The
-        # Thursday nightly is published by about 01:15 UTC, so 09:00 UTC leaves
-        # hours of margin. A cooldown would filter out the same-day nightly.
-        faults = []
-        if schedule != THURSDAY_SCHEDULE:
-            faults.append(
-                f"{_label(entry)} schedule is {schedule!r}, not {THURSDAY_SCHEDULE!r}"
-            )
-        if "cooldown" in entry:
-            faults.append(f"{_label(entry)} declares a cooldown")
-        return faults
+        return _toolchain_cadence_faults(entry)
+    schedule = entry.get("schedule")
     interval = schedule.get("interval") if isinstance(schedule, dict) else None
     if interval == "daily":
         return []
