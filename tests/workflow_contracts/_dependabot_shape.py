@@ -100,8 +100,16 @@ def group_faults(entry: Mapping[str, object]) -> list[str]:
     return faults
 
 
+THURSDAY_SCHEDULE = {
+    "interval": "weekly",
+    "day": "thursday",
+    "time": "09:00",
+    "timezone": "Etc/UTC",
+}
+
+
 def cadence_faults(entry: Mapping[str, object]) -> list[str]:
-    """Return why an entry does not run daily.
+    """Return why an entry does not run daily (the toolchain entry: Thursday).
 
     Parameters
     ----------
@@ -115,6 +123,18 @@ def cadence_faults(entry: Mapping[str, object]) -> list[str]:
         including when it is missing. Empty otherwise.
     """
     schedule = entry.get("schedule")
+    if entry.get("package-ecosystem") == "rust-toolchain":
+        # The estate moves nightly pins only to Thursday-dated nightlies. The
+        # Thursday nightly is published by about 01:15 UTC, so 09:00 UTC leaves
+        # hours of margin. A cooldown would filter out the same-day nightly.
+        faults = []
+        if schedule != THURSDAY_SCHEDULE:
+            faults.append(
+                f"{_label(entry)} schedule is {schedule!r}, not {THURSDAY_SCHEDULE!r}"
+            )
+        if "cooldown" in entry:
+            faults.append(f"{_label(entry)} declares a cooldown")
+        return faults
     interval = schedule.get("interval") if isinstance(schedule, dict) else None
     if interval == "daily":
         return []
