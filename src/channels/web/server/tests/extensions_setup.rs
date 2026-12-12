@@ -222,8 +222,8 @@ async fn a_mixed_submission_reports_per_field_outcomes() {
 async fn a_malformed_endpoint_is_rejected_without_writing() {
     let fixture = setup_fixture();
     let body = serde_json::json!({
-        "secrets": {"token": "s3cret"},
-        "endpoints": {"set": {"calendar": "http://plain.example.com/"}}
+        "secrets": {"token": "sentinel-secret-value"},
+        "endpoints": {"set": {"calendar": "http://plain.example.com/sentinel-path"}}
     })
     .to_string();
     let (status, response) = send(setup_router(fixture.state), "POST", Some(&body)).await;
@@ -234,8 +234,12 @@ async fn a_malformed_endpoint_is_rejected_without_writing() {
     assert_eq!(json["category"], "endpoint_insecure_scheme");
     assert_eq!(json["ready"], false);
     assert!(
-        !response.contains("plain.example.com"),
-        "rejections must not echo the value"
+        !response.contains("plain.example.com") && !response.contains("sentinel-path"),
+        "rejections must not echo the endpoint value"
+    );
+    assert!(
+        !response.contains("sentinel-secret-value"),
+        "rejections must not echo the submitted credential"
     );
     assert!(
         !fixture

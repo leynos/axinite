@@ -30,6 +30,14 @@ fn provider_rejection(error: ProviderValidationError) -> ExtensionError {
     }
 }
 
+/// Bounded telemetry outcome for a submission that failed before effects.
+fn submission_failure_outcome(error: &ExtensionError) -> &'static str {
+    match error {
+        ExtensionError::SetupRejected { .. } => "rejected",
+        _ => "unavailable",
+    }
+}
+
 /// What happened to one declared field during a submission.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FieldOutcome {
@@ -141,17 +149,25 @@ impl ExtensionManager {
         operations: Vec<SetupOperation>,
     ) -> Result<SetupApplication, ExtensionError> {
         // One canonical identity for the lock key, snapshot, planned writes,
-        // and binding scope.
-        let canonical = self.canonical_extension_name(name).await?;
-        let name = canonical.as_str();
+        // and binding scope. An exact installation wins over a cased alias.
         let started = std::time::Instant::now();
+        let canonical = match self.resolve_installed(name).await {
+            Ok((canonical, _kind)) => canonical,
+            Err(error) => {
+                super::setup_telemetry::record("submission", "rejected");
+                super::setup_telemetry::record_duration("rejected", started.elapsed());
+                return Err(error);
+            }
+        };
+        let name = canonical.as_str();
         let result = self
             .apply_setup_inner(name, operations)
             .instrument(tracing::info_span!("endpoint_setup.apply", extension = %name))
             .await;
         let outcome = match &result {
             Ok(application) => application.category().unwrap_or("completed"),
-            Err(_) => "rejected",
+            Err(ExtensionError::SetupRejected { .. }) => "rejected",
+            Err(_) => "unavailable",
         };
         super::setup_telemetry::record_duration(outcome, started.elapsed());
         result
@@ -175,7 +191,7 @@ impl ExtensionManager {
         let plan = match self.prepare_setup(name, operations).await {
             Ok(plan) => plan,
             Err(error) => {
-                super::setup_telemetry::record("submission", "rejected");
+                super::setup_telemetry::record("submission", submission_failure_outcome(&error));
                 return Err(error);
             }
         };

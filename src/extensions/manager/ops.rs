@@ -101,6 +101,9 @@ impl ExtensionManager {
         name: &str,
         token: Option<&str>,
     ) -> Result<AuthResult, ExtensionError> {
+        // Differently cased names share one lock and one identity.
+        let (canonical, _kind) = self.resolve_installed(name).await?;
+        let name = canonical.as_str();
         let lock = self.setup_lock(name).await;
         let _guard = lock.lock().await;
         self.auth_unlocked(name, token).await

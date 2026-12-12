@@ -31,7 +31,7 @@
       "model": [
         "ready",
         "public_summary",
-        "field_ok"
+        "field_status_ok"
       ],
       "production": [
         "ExtensionManager::setup_readiness (src/extensions/manager/setup_readiness.rs)",
@@ -48,7 +48,7 @@
     "src/extensions/manager/setup_schema.rs": "0f03ed3f2ce5bf6073a07acd3ba0e48010bcae289b2d856d299c238565e7beb1",
     "src/extensions/manager/setup_readiness.rs": "5067b2378c06b65c4f081b33ed61ade6472966c98a09742eb4c8b169bba79195",
     "verus/endpoint_setup.rs": "0ef049a8b41d9c65072aefda7d11ac02aa20be45e9c12f2dd6db81f53d429095",
-    "src/extensions/manager/setup_state.rs": "16e74190a5349c9e869f9774394c95b6a69a0810e1a985d5bdf9f100858d33d8"
+    "src/extensions/manager/setup_state.rs": "59557a341a9ea7e468b084fe13fca9bd5b64ab8738186cfd11895bc0470e2579"
   },
   "review": "Every digest above must match the mapped file. Changing a mapped file requires reviewing verus/README.md, updating this record, and re-running make verus VERUS_PROOF_FILE=verus/endpoint_setup.rs. A refreshed digest alone is not refinement evidence."
 }

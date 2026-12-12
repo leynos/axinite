@@ -183,24 +183,22 @@ mod tests {
     fn the_token_rejection_message_is_value_free() {
         let error = ExtensionError::SetupRejected {
             category: TOKEN_REJECTED_CATEGORY,
-            field: Some("sentinel-secret".to_string()),
+            field: Some("token".to_string()),
         };
         let message = rejection_message("jmap", &error);
         assert_eq!(
             message,
             "Setup rejected: the provider rejected the submitted credential"
         );
-        assert!(!message.contains("sentinel"));
     }
 
     #[test]
     fn a_generic_rejection_names_only_the_category() {
         let error = ExtensionError::SetupRejected {
             category: "undeclared_field",
-            field: Some("sentinel-secret".to_string()),
+            field: Some("bogus".to_string()),
         };
         let message = rejection_message("jmap", &error);
         assert_eq!(message, "Setup rejected: undeclared_field");
-        assert!(!message.contains("sentinel"));
     }
 }

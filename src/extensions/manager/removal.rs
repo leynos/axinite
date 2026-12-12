@@ -8,16 +8,28 @@ impl ExtensionManager {
     /// Remove an installed extension.
     pub async fn remove(&self, name: &str) -> Result<String, ExtensionError> {
         // One canonical identity for file lookup, lock key, and binding scope.
-        let canonical = self.canonical_extension_name(name).await?;
+        // An exact installation wins over a cased alias.
+        let (canonical, kind) = match self.resolve_installed(name).await {
+            Ok(resolved) => resolved,
+            Err(error) => {
+                let outcome = match &error {
+                    ExtensionError::InstallFailed(_) => "refused",
+                    _ => "failed",
+                };
+                super::setup_telemetry::record("remove", outcome);
+                return Err(error);
+            }
+        };
         let name = canonical.as_str();
-        let kind = self.determine_installed_kind(name).await?;
 
-        match kind {
+        let result = match kind {
             ExtensionKind::McpServer => self.remove_mcp(name).await,
             ExtensionKind::WasmTool => self.remove_wasm_tool(name).await,
             ExtensionKind::WasmChannel => self.remove_wasm_channel(name).await,
             ExtensionKind::ChannelRelay => self.remove_channel_relay(name).await,
-        }
+        };
+        super::setup_telemetry::record("remove", removal_outcome(&result));
+        result
     }
 
     /// Remove an MCP server: unregister its tools, drop the client, and
@@ -282,5 +294,19 @@ impl ExtensionManager {
             }
         }
         removed
+    }
+}
+
+/// Bounded removal outcome for telemetry.
+fn removal_outcome(result: &Result<String, ExtensionError>) -> &'static str {
+    match result {
+        Ok(_) => "completed",
+        Err(ExtensionError::InstallFailed(_) | ExtensionError::SetupRejected { .. }) => "refused",
+        Err(ExtensionError::Other(message))
+            if message.contains("endpoint binding storage is unavailable") =>
+        {
+            "refused"
+        }
+        Err(_) => "failed",
     }
 }

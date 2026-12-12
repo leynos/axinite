@@ -388,13 +388,16 @@ executed by `ExtensionManager`, which seals endpoint values through
 one contract, so a policy fix cannot land in one backend and be missed in the
 other.
 
-The second driven port is `SetupProviderValidator`. It runs after planning and
-before any effect, normalizes only fields owned by the named extension, and is
-the only setup path that makes an outbound provider request; the Telegram
-adapter lives under `src/extensions/adapters/`. Endpoint operations are planned
-effects but are never sent to a provider. A definitive refusal carries the
-value-free `TOKEN_REJECTED_CATEGORY`, while an unavailable validation stops the
-submission before the first write.
+The second driven port is `SetupProviderValidator`. Its `normalize` hook runs
+before planning over the submitted operations, and its `validate` hook runs
+after planning and before any effect over the complete ordered effect list;
+both include endpoint-bearing operations, so an adapter may see a validated
+endpoint URL. Adapters must not log, return, or persist endpoint values, and
+must rewrite only fields owned by the named extension. The Telegram adapter
+lives under `src/extensions/adapters/` and is the only setup path that makes an
+outbound provider request. A definitive refusal carries the value-free
+`TOKEN_REJECTED_CATEGORY`, while an unavailable validation stops the submission
+before the first write.
 
 Three ownership rules follow from that shape:
 

@@ -129,6 +129,21 @@ describe("renderMarkdown", () => {
     expect(html).toContain("<li>list item</li>");
   });
 
+  it("recognises a fence indented up to three spaces", () => {
+    const html = renderMarkdown("  ```\n- code\n  ```");
+
+    expect(html).toContain("<pre><code>");
+    expect(html).not.toContain("<li>");
+  });
+
+  it("parses tilde fences as code", () => {
+    const html = renderMarkdown("~~~\n- code\n~~~\n- list item");
+
+    expect(html).toContain("- code");
+    expect(html).not.toContain("<li>code</li>");
+    expect(html).toContain("<li>list item</li>");
+  });
+
   it("keeps a fence line with trailing text inside the code block", () => {
     const html = renderMarkdown("```\n```Not a close\n- still code\n```");
 

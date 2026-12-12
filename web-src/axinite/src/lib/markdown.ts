@@ -119,29 +119,43 @@ export function renderMarkdown(source: string): string {
   }
 
   let fenceLength = 0;
+  let fenceChar = "";
 
   for (const raw of lines) {
     const line = raw.trimEnd();
 
     // Fenced code first: its contents are verbatim, so a line such as
-    // `- delete` must not become a list item. A closing fence must be at
-    // least as long as the opener and carry no trailing text.
-    const opening = line.match(/^(`{3,})(.*)$/);
-    // CommonMark forbids a backtick in the info string of a backtick fence.
-    if (!inCodeBlock && opening && !(opening[2] ?? "").includes("`")) {
-      flushParagraph();
-      closeBlock();
-      html.push("<pre><code>");
-      inCodeBlock = true;
-      fenceLength = (opening[1] ?? "").length;
-      continue;
+    // `- delete` must not become a list item. CommonMark allows up to three
+    // leading spaces and both backtick and tilde fences; the info string may
+    // not repeat the fence character.
+    const opening = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+    if (!inCodeBlock && opening) {
+      const marker = opening[1] ?? "";
+      const info = opening[2] ?? "";
+      const markerChar = marker[0] ?? "";
+      const infoInvalid =
+        markerChar === "`" ? info.includes("`") : info.includes("~");
+      if (!infoInvalid) {
+        flushParagraph();
+        closeBlock();
+        html.push("<pre><code>");
+        inCodeBlock = true;
+        fenceLength = marker.length;
+        fenceChar = markerChar;
+        continue;
+      }
     }
     if (inCodeBlock) {
-      const closing = line.match(/^(`{3,})[ \t]*$/);
-      if (closing && (closing[1] ?? "").length >= fenceLength) {
+      const closing = line.match(/^ {0,3}(`{3,}|~{3,})[ \t]*$/);
+      const closingMarker = closing?.[1] ?? "";
+      if (
+        closingMarker[0] === fenceChar &&
+        closingMarker.length >= fenceLength
+      ) {
         html.push("</code></pre>");
         inCodeBlock = false;
         fenceLength = 0;
+        fenceChar = "";
         continue;
       }
       html.push(line);

@@ -287,11 +287,25 @@ test('submitConfigureModal does nothing while a submission is pending', () => {
 });
 
 test('an overlay click does not dismiss a pending configure panel', () => {
-  const overlay = { dataset: { submitting: 'true' } };
-  const run = new vm.Script(
-    `${dismissSource}\nshouldDismissConfigureOverlay(overlay, { target: overlay });`,
-  );
-  assert.equal(run.runInNewContext({ overlay }), false);
+  const listeners = [];
+  const overlay = {
+    dataset: { submitting: 'true' },
+    addEventListener: (type, listener) => listeners.push({ type, listener }),
+  };
+  let closed = 0;
+  const close = () => {
+    closed += 1;
+  };
+  new vm.Script(
+    `${dismissSource}\nregisterConfigureOverlayDismissal(overlay, close);`,
+  ).runInNewContext({ overlay, close });
+  assert.equal(listeners.length, 1);
+  assert.equal(listeners[0].type, 'click');
+
+  listeners[0].listener({ target: overlay });
+  assert.equal(closed, 0, 'a pending panel must not be dismissed');
+
   overlay.dataset.submitting = 'false';
-  assert.equal(run.runInNewContext({ overlay }), true);
+  listeners[0].listener({ target: overlay });
+  assert.equal(closed, 1, 'an idle panel closes on an overlay click');
 });

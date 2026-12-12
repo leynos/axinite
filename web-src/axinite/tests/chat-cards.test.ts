@@ -6,8 +6,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
-  isHttpUrl,
   isHttpsUrl,
+  isHttpUrl,
   openExternalUrl,
 } from "@/components/chat-cards";
 

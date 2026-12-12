@@ -1,4 +1,13 @@
 //! The result of executing one setup submission.
+//!
+//! [`SetupApplication`] is produced by
+//! `setup_apply` and classifies the post-write
+//! state as completed, partial, state-unknown, or grant-cleanup-failed.
+//! [`SetupApplication::category`] applies a fixed priority: an unknown read-back
+//! first, then an indeterminate write, a definite write failure, and finally a
+//! grant-cleanup failure, so clients receive one stable category per
+//! submission. [`CompletedOutcome`] keeps completed results value-free for the
+//! transport to render.
 
 use super::setup_apply::{FieldOutcome, FieldOutcomeReport};
 use super::setup_schema::SetupSnapshot;

@@ -97,3 +97,86 @@ async fn a_failed_grant_purge_is_counted() {
         "a failed grant purge must be counted"
     );
 }
+
+/// A provider validator that cannot reach the provider.
+struct UnavailableProvider;
+
+impl crate::extensions::setup::SetupProviderValidator for UnavailableProvider {
+    fn validate<'a>(
+        &'a self,
+        _extension: &'a str,
+        _effects: &'a [crate::extensions::setup::PlannedEffect],
+    ) -> crate::extensions::setup::ProviderValidationFuture<'a> {
+        Box::pin(async {
+            Err(
+                crate::extensions::setup::ProviderValidationError::Unavailable(
+                    "outage".to_string(),
+                ),
+            )
+        })
+    }
+}
+
+/// A provider outage is counted as unavailable, not as a rejection.
+#[tokio::test]
+async fn a_provider_outage_is_counted_as_unavailable() {
+    let _guard = metrics::record();
+    let fixture = super::setup_fixture::build_fixture_with_ports(
+        "jmap",
+        SECRET_MANIFEST,
+        None,
+        super::setup_fixture::ActivationPorts {
+            tool: Arc::new(crate::extensions::NoOpWasmToolActivation),
+            channel: Arc::new(crate::extensions::NoOpWasmChannelActivation),
+            provider: Arc::new(UnavailableProvider),
+        },
+    );
+
+    fixture
+        .manager
+        .apply_setup("jmap", vec![secret_op("api_key", "value")])
+        .await
+        .expect_err("a provider outage fails the submission");
+
+    assert_eq!(
+        metrics::counter_with(
+            "axinite.endpoint_setup.events",
+            ("operation", "submission"),
+            ("outcome", "unavailable")
+        ),
+        1,
+        "a provider outage is counted as unavailable"
+    );
+    assert_eq!(
+        metrics::counter_with(
+            "axinite.endpoint_setup.events",
+            ("operation", "submission"),
+            ("outcome", "rejected")
+        ),
+        0,
+        "a provider outage is not a planner rejection"
+    );
+}
+
+/// An invalid extension name still records a bounded submission outcome.
+#[tokio::test]
+async fn an_invalid_extension_name_is_counted() {
+    let _guard = metrics::record();
+    let fixture = build_fixture_with("jmap", SECRET_MANIFEST, None);
+
+    fixture
+        .manager
+        .apply_setup("../bad", vec![secret_op("api_key", "value")])
+        .await
+        .expect_err("an invalid name is rejected");
+
+    assert_eq!(
+        metrics::counter_with(
+            "axinite.endpoint_setup.events",
+            ("operation", "submission"),
+            ("outcome", "rejected")
+        ),
+        1,
+        "the rejected submission is still counted"
+    );
+}

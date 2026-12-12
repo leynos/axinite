@@ -156,6 +156,29 @@ async fn authentication_waits_for_the_setup_lock() {
         .expect("authentication completes after the lock");
 }
 
+/// A differently cased name resolves to the same lock and identity.
+#[tokio::test]
+async fn differently_cased_authentication_shares_the_setup_lock() {
+    let fixture = build_fixture("jmap", TOOL_MANIFEST);
+    let manager = Arc::new(fixture.manager);
+    let lock = manager.setup_lock("jmap").await;
+    let guard = lock.lock().await;
+
+    let auth_manager = Arc::clone(&manager);
+    let auth = tokio::spawn(async move { auth_manager.auth("JMAP", None).await });
+
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(
+        !auth.is_finished(),
+        "a cased alias must wait on the canonical extension's lock"
+    );
+
+    drop(guard);
+    auth.await
+        .expect("auth task")
+        .expect("authentication completes after the lock");
+}
+
 /// Both entry points wait on the same lock when it is already held.
 #[tokio::test]
 async fn submission_and_removal_share_the_lock() {

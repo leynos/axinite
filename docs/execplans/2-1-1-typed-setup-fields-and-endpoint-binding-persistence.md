@@ -1300,6 +1300,19 @@ explicit operations; never imply that an error proves no commit occurred.
   (bounded counters for read-back/secret-status/submission outcomes, an
   apply-duration histogram, and an `endpoint_setup.apply` span). Added the
   legacy modal, capability-warning tracing, and setup-message unit tests.
+- [x] 2026-12-12 (later): Addressed the eighth review's five inline findings
+  and five pre-merge checks. Exact installed names now win over cased WASM
+  aliases in setup, removal, and authentication (with a cased-alias lock test);
+  the P3 bridge symbol maps `field_status_ok`; Markdown fences accept up to
+  three spaces of indentation and tilde fences while rejecting a repeated fence
+  character in the info string; the reserved purge-marker suffix moved from the
+  domain key validator into manifest normalization; provider-boundary
+  documentation now states that both hooks may receive endpoint-bearing values
+  and that adapters must not log, return, or persist them; module-level docs
+  name each helper's role and callers; setup telemetry distinguishes provider
+  outages (`unavailable`) from planner rejections and records removal outcomes;
+  and the legacy overlay listener, telemetry, and real-response value-free
+  tests were added.
 
 ## Surprises & discoveries
 

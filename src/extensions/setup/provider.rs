@@ -1,4 +1,14 @@
 //! Provider credential validation port for setup writes.
+//!
+//! [`SetupProviderValidator`] exposes two hooks: `normalize` runs before
+//! planning over submitted operations, and `validate` runs after planning and
+//! before the first effect over the complete ordered effect list. Neither hook
+//! may write. [`ProviderValidationError::Unavailable`] stops the submission
+//! before any write, while [`ProviderValidationError::Rejected`] carries a
+//! value-free category and field. [`NoopProviderValidator`] is the default used
+//! by tests. The manager calls the port from `setup_apply`; the shipped
+//! implementation is
+//! `crate::extensions::adapters::TelegramProviderValidator`.
 
 use core::future::Future;
 use core::pin::Pin;

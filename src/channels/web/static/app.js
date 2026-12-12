@@ -2606,17 +2606,22 @@ function shouldDismissConfigureOverlay(overlay, event) {
   return event.target === overlay && overlay.dataset.submitting !== 'true';
 }
 
+/** Register the overlay's dismiss handler, guarded during a submission. */
+function registerConfigureOverlayDismissal(overlay, close) {
+  overlay.addEventListener('click', function(e) {
+    if (shouldDismissConfigureOverlay(overlay, e)) {
+      close();
+    }
+  });
+}
+
 function renderConfigureModal(name, setup) {
   const secrets = setup.secrets || [];
   const endpoints = setup.endpoints || [];
   closeConfigureModal();
   const overlay = document.createElement('div');
   overlay.className = 'configure-overlay';
-  overlay.addEventListener('click', (e) => {
-    if (shouldDismissConfigureOverlay(overlay, e)) {
-      closeConfigureModal();
-    }
-  });
+  registerConfigureOverlayDismissal(overlay, closeConfigureModal);
 
   const modal = document.createElement('div');
   modal.className = 'configure-modal';

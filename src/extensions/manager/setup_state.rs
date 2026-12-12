@@ -1,4 +1,12 @@
 //! Declarations and stored state for one installed extension.
+//!
+//! [`SetupSnapshot`] pairs typed declarations with credential and endpoint
+//! status read by
+//! `setup_schema`, which builds the snapshot.
+//! Readiness and blockers are derived from that same snapshot: required fields
+//! and declared endpoints must be satisfied, stale or corrupt optional fields
+//! still block, and an absent optional field does not. A store failure is
+//! surfaced as an error, never as an empty snapshot.
 
 use crate::extensions::setup::{
     CredentialName, EndpointName, EndpointState, EndpointStatus, FieldKey, SetupField,

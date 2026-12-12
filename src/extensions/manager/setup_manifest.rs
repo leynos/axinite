@@ -7,8 +7,8 @@
 use crate::channels::wasm::SecretSetupSchema;
 use crate::channels::wasm::SetupSchema as ChannelSetupSchema;
 use crate::extensions::setup::{
-    CredentialName, EndpointField, EndpointKind, EndpointName, SecretField, SetupError, SetupField,
-    validate_declarations,
+    CredentialName, EndpointField, EndpointKind, EndpointName, FieldKeyKind, SecretField,
+    SetupError, SetupField, validate_declarations,
 };
 use crate::tools::wasm::{ToolSecretSetupSchema, ToolSetupFieldSchema};
 
@@ -28,7 +28,32 @@ pub fn normalize_tool_setup(
         normalize_typed_fields(typed)?
     };
     validate_declarations(&declarations)?;
+    reject_reserved_secret_names(&declarations)?;
     Ok(declarations)
+}
+
+/// Reject declarations that would collide with the OAuth purge marker.
+///
+/// The grant boundary writes `{extension}_oauth_purge_pending` into the
+/// secrets store, and stored names fold case. The rule lives here, at the
+/// manifest boundary, so no storage-marker literal enters the domain module.
+fn reject_reserved_secret_names(declarations: &[SetupField]) -> Result<(), SetupError> {
+    for field in declarations {
+        let SetupField::Secret(secret) = field else {
+            continue;
+        };
+        if secret
+            .name
+            .as_str()
+            .to_lowercase()
+            .ends_with("_oauth_purge_pending")
+        {
+            return Err(SetupError::ReservedFieldKey {
+                kind: FieldKeyKind::Secret,
+            });
+        }
+    }
+    Ok(())
 }
 
 /// Normalize a channel's setup schema into typed declarations.
@@ -42,6 +67,7 @@ pub fn normalize_channel_setup(setup: &ChannelSetupSchema) -> Result<Vec<SetupFi
         .map(channel_secret)
         .collect::<Result<Vec<_>, _>>()?;
     validate_declarations(&declarations)?;
+    reject_reserved_secret_names(&declarations)?;
     Ok(declarations)
 }
 
