@@ -11,22 +11,23 @@ from __future__ import annotations
 import typing as typ
 
 from _workflow_files import load
-from _workflow_policy import WORKFLOW_DIR
+from _workflow_policy import SHA_RE, WORKFLOW_DIR
 
 WORKFLOW: typ.Final[str] = "coverage.yml"
 ARTEFACT_NAME: typ.Final[str] = "libsql-only-lcov"
 PUBLISHER_JOB: typ.Final[str] = "coverage-libsql"
 CODECOV_JOB: typ.Final[str] = "codecov-libsql"
 GATE_JOB: typ.Final[str] = "coverage-gate"
-CHECKOUT_ACTION: typ.Final[str] = (
-    "actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803"
-)
-DOWNLOAD_ARTEFACT_ACTION: typ.Final[str] = (
-    "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333"
-)
-CODECOV_ACTION: typ.Final[str] = (
-    "codecov/codecov-action@0fb7174895f61a3b6b78fc075e0cd60383518dac"
-)
+
+#: Action repositories, without their refs. Dependabot owns the version, so
+#: these contracts assert which action runs and how it is invoked rather than
+#: the release a bump selected (see the developers' guide, "Workflow pins and
+#: Dependabot"). Pinning is asserted as a shape, and agreement between the two
+#: halves of the hand-off is asserted across the invocations.
+CHECKOUT_ACTION: typ.Final[str] = "actions/checkout@"
+UPLOAD_ARTEFACT_ACTION: typ.Final[str] = "actions/upload-artifact@"
+DOWNLOAD_ARTEFACT_ACTION: typ.Final[str] = "actions/download-artifact@"
+CODECOV_ACTION: typ.Final[str] = "codecov/codecov-action@"
 GATED_JOBS: typ.Final[frozenset[str]] = frozenset(
     {"coverage", PUBLISHER_JOB, CODECOV_JOB, "e2e-coverage", "compile-contracts"}
 )
@@ -95,15 +96,56 @@ def _needs(job: dict[str, object]) -> set[str]:
     return {str(job_name) for job_name in needs}
 
 
+def _uses(step: dict[str, object]) -> str:
+    """Return the action a step invokes."""
+    uses = step.get("uses")
+    assert isinstance(uses, str), f"{step.get('name')!r} must use an action"
+    return uses
+
+
+def _action_ref(step: dict[str, object]) -> str:
+    """Return the ref of the action a step invokes."""
+    return _uses(step).split("@", 1)[1]
+
+
+def _checkout(job: dict[str, object]) -> dict[str, object]:
+    """Return a job's checkout step."""
+    for step in _steps(job):
+        if str(step.get("uses", "")).startswith(CHECKOUT_ACTION):
+            return step
+    message = "the job must declare a checkout step"
+    raise AssertionError(message)
+
+
+def _assert_action(
+    step: dict[str, object], action: str, *, pinned: bool, purpose: str
+) -> None:
+    """Assert a step invokes `action`, keeping any SHA pin intact.
+
+    The release behind the ref is Dependabot's to change. The action's identity
+    and, where the workflow pins it, a full-commit ref are the invocation's
+    contract: a bump moves the SHA without failing the test, while a switch to
+    another action or a mutable branch still does.
+    """
+    uses = _uses(step)
+    assert uses.startswith(action), f"{purpose} must use {action}, got {uses!r}"
+    if pinned:
+        ref = _action_ref(step)
+        assert SHA_RE.fullmatch(ref), (
+            f"{purpose} must pin {action.rstrip('@')} to a full commit SHA, "
+            f"got {ref!r}"
+        )
+
+
 def test_libsql_publisher_saves_a_short_lived_lcov_artefact() -> None:
     """Fail the publisher if it cannot hand off its report to Codecov."""
     publisher = _job(PUBLISHER_JOB)
-    checkout = next(
-        step for step in _steps(publisher)
-        if str(step.get("uses", "")).startswith("actions/checkout@")
-    )
-    assert checkout.get("uses") == CHECKOUT_ACTION, (
-        "the publisher must use the pinned checkout action"
+    checkout = _checkout(publisher)
+    _assert_action(
+        checkout,
+        CHECKOUT_ACTION,
+        pinned=True,
+        purpose="the publisher's checkout",
     )
     assert _with(checkout).get("persist-credentials") is False, (
         "the publisher checkout must not persist Git credentials"
@@ -114,8 +156,11 @@ def test_libsql_publisher_saves_a_short_lived_lcov_artefact() -> None:
         "saved first, the artefact would carry a report that does not exist yet"
     )
 
-    assert upload.get("uses") == "actions/upload-artifact@v7", (
-        "the publisher must save its report with actions/upload-artifact"
+    _assert_action(
+        upload,
+        UPLOAD_ARTEFACT_ACTION,
+        pinned=False,
+        purpose="the publisher's artefact upload",
     )
     inputs = _with(upload)
     assert inputs.get("name") == ARTEFACT_NAME, (
@@ -150,16 +195,22 @@ def test_codecov_job_downloads_and_uploads_the_publisher_artefact() -> None:
         "the Codecov job must download the report before uploading it; uploaded "
         "first, there is no downloaded report to send"
     )
-    assert download.get("uses") == DOWNLOAD_ARTEFACT_ACTION, (
-        "the Codecov job must use the pinned artefact downloader"
+    _assert_action(
+        download,
+        DOWNLOAD_ARTEFACT_ACTION,
+        pinned=True,
+        purpose="the Codecov job's artefact download",
     )
     assert _with(download).get("name") == ARTEFACT_NAME, (
         "the Codecov job must download the publisher's LCOV artefact"
     )
 
     upload = _step(job, UPLOAD_STEP)
-    assert upload.get("uses") == CODECOV_ACTION, (
-        "the Codecov job must use the pinned Codecov action"
+    _assert_action(
+        upload,
+        CODECOV_ACTION,
+        pinned=True,
+        purpose="the Codecov job's upload",
     )
     inputs = _with(upload)
     assert inputs.get("files") == "lcov.info", (
@@ -177,8 +228,26 @@ def test_codecov_job_downloads_and_uploads_the_publisher_artefact() -> None:
     )
 
     checkout = _steps(job)[0]
-    assert checkout.get("uses") == CHECKOUT_ACTION, (
-        "the Codecov job must use the pinned checkout action"
+    _assert_action(
+        checkout,
+        CHECKOUT_ACTION,
+        pinned=True,
+        purpose="the Codecov job's checkout",
+    )
+
+
+def test_the_hand_off_jobs_check_out_the_same_revision() -> None:
+    """Both ends of the report hand-off must agree on their checkout ref.
+
+    The value is Dependabot's. Comparing the invocations keeps the suite green
+    across a bump while still failing a partial one, which would run the
+    publisher and the uploader on different revisions of the same workflow.
+    """
+    publisher_ref = _action_ref(_checkout(_job(PUBLISHER_JOB)))
+    codecov_ref = _action_ref(_checkout(_job(CODECOV_JOB)))
+    assert publisher_ref == codecov_ref, (
+        "the publisher and Codecov jobs must check out the same revision; "
+        f"found {publisher_ref!r} and {codecov_ref!r}"
     )
 
 
