@@ -579,7 +579,7 @@ the fields are empty.
 Removing an extension clears its stored endpoint bindings before the extension
 is deleted.
 
-- If the extension declares endpoint fields and binding storage is
+- If the extension is a WASM tool or channel and binding storage is
   unavailable, removal is refused with "endpoint binding storage is
   unavailable". Restore `SECRETS_MASTER_KEY`, the OS keychain access, or the
   database, and retry.

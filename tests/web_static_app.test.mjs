@@ -226,3 +226,72 @@ handleConfigureFailure('jmap', error, btns, overlay);`);
   assert.match(calls.toast[0].message, /^Outcome unknown: boom\./);
   assert.equal(overlay.dataset.submitting, 'false');
 });
+
+// The submit path and the overlay dismissal predicate are sliced separately so
+// each test drives the real function without staging the whole modal DOM.
+const submitStart = source.indexOf('function submitConfigureModal');
+const submitEnd = source.indexOf(
+  '/** Categories whose write may have committed despite the failure. */',
+  submitStart,
+);
+assert.notEqual(submitStart, -1, 'submitConfigureModal should exist');
+assert.notEqual(submitEnd, -1, 'configure handlers should follow the submit path');
+const submitSource = source.slice(submitStart, submitEnd);
+
+const dismissStart = source.indexOf(
+  '/** Whether an overlay click should dismiss the configure panel. */',
+);
+const dismissEnd = source.indexOf('function renderConfigureModal', dismissStart);
+assert.notEqual(dismissStart, -1, 'the overlay dismissal helper should exist');
+assert.notEqual(dismissEnd, -1, 'the helper should end before the modal renderer');
+const dismissSource = source.slice(dismissStart, dismissEnd);
+
+test('collectConfigurePayload prefers a checked clear over a URL', () => {
+  const fields = [
+    {
+      kind: 'endpoint',
+      name: 'calendar',
+      input: { value: 'https://mail.example.com/caldav' },
+      clear: { checked: true },
+    },
+  ];
+  const payload = new vm.Script(
+    `${submitSource}\ncollectConfigurePayload(fields);`,
+  ).runInNewContext({ fields, CSS: { escape: (value) => value } });
+
+  assert.deepEqual(Array.from(payload.endpoints.clear), ['calendar']);
+  assert.deepEqual(Object.entries(payload.endpoints.set), []);
+});
+
+test('submitConfigureModal does nothing while a submission is pending', () => {
+  const calls = [];
+  const overlay = { dataset: { submitting: 'true' } };
+  const ctx = {
+    document: {
+      querySelector: (selector) =>
+        selector === '.configure-overlay' ? overlay : null,
+      querySelectorAll: () => [],
+    },
+    apiFetch: async (...args) => {
+      calls.push(args);
+      return {};
+    },
+    showToast: () => {},
+  };
+  new vm.Script(
+    `${submitSource}\nsubmitConfigureModal('jmap', []);`,
+  ).runInNewContext(ctx);
+
+  assert.equal(calls.length, 0, 'a pending submission must not dispatch again');
+  assert.equal(overlay.dataset.submitting, 'true');
+});
+
+test('an overlay click does not dismiss a pending configure panel', () => {
+  const overlay = { dataset: { submitting: 'true' } };
+  const run = new vm.Script(
+    `${dismissSource}\nshouldDismissConfigureOverlay(overlay, { target: overlay });`,
+  );
+  assert.equal(run.runInNewContext({ overlay }), false);
+  overlay.dataset.submitting = 'false';
+  assert.equal(run.runInNewContext({ overlay }), true);
+});

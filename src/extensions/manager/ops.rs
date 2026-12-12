@@ -95,7 +95,7 @@ impl ExtensionManager {
     /// a concurrent authorization cannot clear the purge obligation of a
     /// submission that has not yet written its credential. The lock is
     /// process-local; multi-instance deployments need database-level
-    /// serialization (ADR 0016).
+    /// serialization (ADR 0017).
     pub async fn auth(
         &self,
         name: &str,

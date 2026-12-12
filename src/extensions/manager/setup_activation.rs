@@ -125,17 +125,8 @@ impl ExtensionManager {
                         auth_url: None,
                     };
                 }
-                let auth_url = match self.auth_unlocked(name, None).await {
-                    Ok(auth_result) => auth_result.auth_url().map(String::from),
-                    Err(_) => None,
-                };
-                let outcome = if auth_url.is_some() {
-                    CompletedOutcome::ToolAwaitingOAuth
-                } else {
-                    CompletedOutcome::ToolActivated {
-                        detail: result.message,
-                    }
-                };
+                let (outcome, auth_url) =
+                    self.finish_tool_authentication(name, result.message).await;
                 FinishedSetup {
                     outcome,
                     activated: true,
@@ -155,6 +146,33 @@ impl ExtensionManager {
                     auth_url: None,
                 }
             }
+        }
+    }
+
+    /// Start or check authentication after a successful tool activation.
+    ///
+    /// A failed authentication keeps the activation result and reports the
+    /// failure as its own completion outcome.
+    async fn finish_tool_authentication(
+        &self,
+        name: &str,
+        detail: String,
+    ) -> (CompletedOutcome, Option<String>) {
+        match self.auth_unlocked(name, None).await {
+            Ok(auth_result) => {
+                let auth_url = auth_result.auth_url().map(String::from);
+                if auth_url.is_some() {
+                    (CompletedOutcome::ToolAwaitingOAuth, auth_url)
+                } else {
+                    (CompletedOutcome::ToolActivated { detail }, None)
+                }
+            }
+            Err(error) => (
+                CompletedOutcome::ToolActivatedAuthFailed {
+                    error: error.to_string(),
+                },
+                None,
+            ),
         }
     }
 }

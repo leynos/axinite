@@ -5331,17 +5331,37 @@ MSRV check: the macro must erase annotations on that compiler too.
 Setup is split into a pure planner, a sealing service, and a store port, so
 policy stays testable without I/O and both database backends share one contract.
 
-| Layer            | Location                                                                                  | Responsibility                                                                                                 |
-| ---------------- | ----------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| Domain values    | `src/extensions/setup/model.rs`                                                           | Declarations, operations, validated URLs. No `Debug` or `Serialize` path prints a value.                       |
-| Validation       | `src/extensions/setup/endpoint.rs`                                                        | Offline HTTPS URL policy; no DNS and no provider call.                                                         |
-| Planner          | `src/extensions/setup/policy.rs`                                                          | `plan_setup(declarations, operations)` → ordered effects; rejects an invalid batch before any write.           |
-| Manifests        | `src/extensions/manager/setup_manifest.rs`                                                | `normalize_tool_setup`/`normalize_channel_setup` translate legacy and typed declarations; rejects mixing both. |
-| Records and port | `src/extensions/setup/binding.rs`                                                         | Scoped ciphertext records plus the dyn/native repository pair.                                                 |
-| Sealing port     | `src/extensions/setup/service_crypto.rs`                                                  | `BindingCrypto` trait: seal and authenticate bytes without owning record policy.                               |
-| Service          | `src/extensions/setup/service.rs`                                                         | Seals with associated data, deletes, and derives `Configured`/`Missing`/`Stale`/`Corrupt`.                     |
-| Adapters         | `src/db/endpoint_bindings/`                                                               | PostgreSQL and libSQL implementations selected by the `Database::endpoint_binding_repository` methods.         |
-| Manager          | `src/extensions/manager/setup_{schema,apply,effects,grant,result,activation,generate}.rs` | Reads declarations, executes effects, reports per-field outcomes, and gates activation.                        |
+| Layer            | Location                                                                                                     | Responsibility                                                                                                 |
+| ---------------- | ------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------- |
+| Domain values    | `src/extensions/setup/model.rs`                                                                              | Declarations, operations, validated URLs. No `Debug` or `Serialize` path prints a value.                       |
+| Validation       | `src/extensions/setup/endpoint.rs`                                                                           | Offline HTTPS URL policy; no DNS and no provider call.                                                         |
+| Planner          | `src/extensions/setup/policy.rs`                                                                             | `plan_setup(declarations, operations)` → ordered effects; rejects an invalid batch before any write.           |
+| Manifests        | `src/extensions/manager/setup_manifest.rs`                                                                   | `normalize_tool_setup`/`normalize_channel_setup` translate legacy and typed declarations; rejects mixing both. |
+| Records and port | `src/extensions/setup/binding.rs`                                                                            | Scoped ciphertext records plus the dyn/native repository pair.                                                 |
+| Provider port    | `src/extensions/setup/provider.rs`                                                                           | `SetupProviderValidator`: validates planned effects after planning and before any write; never writes.         |
+| Provider adapter | `src/extensions/adapters/telegram_provider.rs`                                                               | Telegram token normalization and validation; the only setup path that makes an outbound provider request.      |
+| Sealing port     | `src/extensions/setup/service_crypto.rs`                                                                     | `BindingCrypto` trait: seal and authenticate bytes without owning record policy.                               |
+| Service          | `src/extensions/setup/service.rs`                                                                            | Seals with associated data, deletes, and derives `Configured`/`Missing`/`Stale`/`Corrupt`.                     |
+| Adapters         | `src/db/endpoint_bindings/`                                                                                  | PostgreSQL and libSQL implementations selected by the `Database::endpoint_binding_repository` methods.         |
+| Manager          | `src/extensions/manager/setup_{schema,readiness,planning,apply,effects,grant,result,activation,generate}.rs` | Reads declarations, executes effects, reports per-field outcomes, and gates activation.                        |
+
+### Provider validation boundary
+
+`SetupProviderValidator` runs after `plan_setup` and before the first effect.
+It must not write; an `Unavailable` error stops the submission before any
+write, and a definitive refusal is reported with the value-free
+`TOKEN_REJECTED_CATEGORY`. `normalize` may rewrite only fields owned by the
+named extension, so an adapter for one provider cannot alter another
+extension's value that happens to share a field name. Adapters live under
+`src/extensions/adapters/` (the Telegram validator is the shipped one); they
+are the only setup path that makes an outbound provider request, and endpoint
+values never reach them.
+
+To add a provider validator, implement the port in a new adapter module, keep
+its field names, constants, HTTP client and status mapping inside that module,
+and inject it through `ExtensionManagerConfig::provider_validator`.
+Configuration also requires `env_context`; test fixtures use
+`NoopProviderValidator` and an isolated `EnvContext`.
 
 `ExtensionManager::apply_setup` returns `SetupApplication`, whose outcomes are
 `Stored`, `Kept`, `Cleared`, `Failed`, `Indeterminate`, or `Skipped`, alongside

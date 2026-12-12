@@ -21,6 +21,19 @@ impl ExtensionManager {
     ///
     /// A repository or manifest failure is returned as an error: readiness is
     /// never inferred from an unreadable store.
+    ///
+    /// # Parameters
+    ///
+    /// - `name` is the installed extension whose state is read.
+    ///
+    /// # Returns
+    ///
+    /// The declarations paired with the current credential and endpoint state.
+    ///
+    /// # Errors
+    ///
+    /// Manifest loading, credential storage, or endpoint-binding storage
+    /// failures are returned rather than reported as an empty snapshot.
     pub async fn setup_snapshot(&self, name: &str) -> Result<SetupSnapshot, ExtensionError> {
         let kind = self.determine_installed_kind(name).await?;
         let (declarations, auth) = match kind {
@@ -28,7 +41,7 @@ impl ExtensionManager {
             ExtensionKind::WasmTool => self.tool_declarations_and_auth(name).await?,
             _ => (Vec::new(), None),
         };
-        let secrets = self.secret_statuses(&declarations).await?;
+        let secrets = self.secret_statuses(name, &declarations).await?;
         let endpoints = self.endpoint_state_list(name, &declarations).await?;
         Ok(SetupSnapshot {
             kind,
@@ -37,18 +50,6 @@ impl ExtensionManager {
             endpoints,
             auth,
         })
-    }
-
-    pub(super) async fn setup_declarations(
-        &self,
-        name: &str,
-        kind: ExtensionKind,
-    ) -> Result<Vec<SetupField>, ExtensionError> {
-        match kind {
-            ExtensionKind::WasmChannel => self.channel_declarations(name).await,
-            ExtensionKind::WasmTool => Ok(self.tool_declarations_and_auth(name).await?.0),
-            _ => Ok(Vec::new()),
-        }
     }
 
     async fn channel_declarations(&self, name: &str) -> Result<Vec<SetupField>, ExtensionError> {
@@ -94,6 +95,7 @@ impl ExtensionManager {
 
     async fn secret_statuses(
         &self,
+        name: &str,
         declarations: &[SetupField],
     ) -> Result<Vec<SecretStatus>, ExtensionError> {
         let mut statuses = Vec::new();
@@ -113,6 +115,14 @@ impl ExtensionManager {
                     crate::secrets::SecretError::NotFound(_) | crate::secrets::SecretError::Expired,
                 ) => false,
                 Err(_) => {
+                    // The value and raw error are not logged.
+                    tracing::warn!(
+                        operation = "secret_status",
+                        extension = %name,
+                        category = "unavailable",
+                        "Failed to read a stored credential"
+                    );
+                    super::setup_telemetry::record("secret_status", "unavailable");
                     return Err(ExtensionError::Other(
                         "Credential storage is unavailable".to_string(),
                     ));

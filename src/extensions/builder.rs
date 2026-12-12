@@ -189,7 +189,7 @@ pub async fn build_extension_manager(
         store: params.db.clone(),
         catalog_entries: params.catalog_entries.clone(),
         endpoint_bindings: params.endpoint_bindings.clone(),
-        provider_validator: Arc::new(crate::extensions::setup::TelegramProviderValidator),
+        provider_validator: Arc::new(crate::extensions::adapters::TelegramProviderValidator),
         env_context: (*params.env_context).clone(),
     }));
 

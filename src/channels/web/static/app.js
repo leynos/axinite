@@ -2599,6 +2599,13 @@ function renderEndpointClear(field, input, endpoint) {
   return clearCheckbox;
 }
 
+/** Whether an overlay click should dismiss the configure panel. */
+function shouldDismissConfigureOverlay(overlay, event) {
+  // Do not dismiss the panel while a submission is awaiting its outcome;
+  // the completion would be discarded and the user would never see it.
+  return event.target === overlay && overlay.dataset.submitting !== 'true';
+}
+
 function renderConfigureModal(name, setup) {
   const secrets = setup.secrets || [];
   const endpoints = setup.endpoints || [];
@@ -2606,9 +2613,7 @@ function renderConfigureModal(name, setup) {
   const overlay = document.createElement('div');
   overlay.className = 'configure-overlay';
   overlay.addEventListener('click', (e) => {
-    // Do not dismiss the panel while a submission is awaiting its outcome;
-    // the completion would be discarded and the user would never see it.
-    if (e.target === overlay && overlay.dataset.submitting !== 'true') {
+    if (shouldDismissConfigureOverlay(overlay, e)) {
       closeConfigureModal();
     }
   });

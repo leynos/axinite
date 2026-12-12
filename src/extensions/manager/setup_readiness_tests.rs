@@ -306,14 +306,20 @@ async fn removal_without_binding_storage_refuses_endpoint_declarations() {
 }
 
 #[tokio::test]
-async fn removal_without_binding_storage_succeeds_without_endpoints() {
+async fn removal_without_binding_storage_is_refused_for_a_channel() {
     let fixture = fixture_without_bindings("demo-channel", CHANNEL_MANIFEST);
 
-    fixture
+    let error = fixture
         .manager
         .remove("demo-channel")
         .await
-        .expect("an extension without endpoint declarations has no rows to leave");
+        .expect_err("binding storage may hold rows from an earlier install");
+    assert!(
+        error
+            .to_string()
+            .contains("endpoint binding storage is unavailable"),
+        "the refusal names the unavailable storage: {error}"
+    );
 }
 
 /// A channel manifest whose generated-secret length is far out of range.

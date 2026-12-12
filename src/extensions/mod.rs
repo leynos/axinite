@@ -17,6 +17,7 @@
 //! ```
 
 pub mod activation;
+pub mod adapters;
 mod auth;
 pub mod builder;
 mod descriptor;

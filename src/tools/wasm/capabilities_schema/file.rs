@@ -117,7 +117,7 @@ impl CapabilitiesFile {
         }
         tracing::warn!(
             tool = name,
-            "setup.required_secrets defined but no 'auth' section — \
+            "setup fields defined but no 'auth' section — \
              chat-based auth card will not display for this tool"
         );
     }

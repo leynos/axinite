@@ -6,6 +6,8 @@
 //! Mutations whose acknowledgement was lost are reported as indeterminate
 //! rather than as failures, because the store may already have committed.
 
+use tracing::Instrument;
+
 use crate::extensions::ExtensionError;
 use crate::extensions::setup::{
     FieldKey, ProviderValidationError, SetupOperation, SetupPlan, plan_setup,
@@ -114,8 +116,48 @@ impl ExtensionManager {
     ///
     /// Setup submission and removal cleanup are serialized by a process-local
     /// lock. Multi-instance deployments need database-level serialization
-    /// (ADR 0016).
+    /// (ADR 0017).
+    ///
+    /// # Parameters
+    ///
+    /// - `name` is the installed extension receiving the submission.
+    /// - `operations` is the submitted secret and endpoint operations.
+    ///
+    /// # Returns
+    ///
+    /// `Ok(SetupApplication)` even when the submission failed, was
+    /// indeterminate, or could not be read back. Callers must inspect
+    /// [`SetupApplication::succeeded`], [`SetupApplication::category`],
+    /// [`SetupApplication::outcomes`], and
+    /// [`SetupApplication::readiness_known`] before reporting success.
+    ///
+    /// # Errors
+    ///
+    /// A rejected plan, provider rejection, or pre-write obligation failure is
+    /// returned before any effect executes.
     pub async fn apply_setup(
+        &self,
+        name: &str,
+        operations: Vec<SetupOperation>,
+    ) -> Result<SetupApplication, ExtensionError> {
+        // One canonical identity for the lock key, snapshot, planned writes,
+        // and binding scope.
+        let canonical = self.canonical_extension_name(name).await?;
+        let name = canonical.as_str();
+        let started = std::time::Instant::now();
+        let result = self
+            .apply_setup_inner(name, operations)
+            .instrument(tracing::info_span!("endpoint_setup.apply", extension = %name))
+            .await;
+        let outcome = match &result {
+            Ok(application) => application.category().unwrap_or("completed"),
+            Err(_) => "rejected",
+        };
+        super::setup_telemetry::record_duration(outcome, started.elapsed());
+        result
+    }
+
+    async fn apply_setup_inner(
         &self,
         name: &str,
         mut operations: Vec<SetupOperation>,
@@ -123,14 +165,20 @@ impl ExtensionManager {
         // Serialize with removal's scope cleanup: a submission must not write
         // a binding after the extension's scope has been cleared. This lock is
         // process-local; multi-instance deployments need database-level
-        // serialization (ADR 0016).
+        // serialization (ADR 0017).
         let lock = self.setup_lock(name).await;
         let _guard = lock.lock().await;
 
         // Normalize provider-owned fields once, before validation and
         // planning, so the value that is validated is exactly the stored one.
         self.provider_validator.normalize(name, &mut operations);
-        let plan = self.prepare_setup(name, operations).await?;
+        let plan = match self.prepare_setup(name, operations).await {
+            Ok(plan) => plan,
+            Err(error) => {
+                super::setup_telemetry::record("submission", "rejected");
+                return Err(error);
+            }
+        };
 
         let mut execution = Execution::new();
         self.run_effects(name, &plan, &mut execution).await;
@@ -181,6 +229,15 @@ impl ExtensionManager {
         let snapshot = match self.setup_snapshot(name).await {
             Ok(snapshot) => snapshot,
             Err(error) => {
+                // The raw store error is not logged: it can carry values.
+                tracing::warn!(
+                    operation = "settle_setup",
+                    extension = %name,
+                    category = "state_unknown",
+                    "Failed to read the setup state back"
+                );
+                super::setup_telemetry::record("read_back", "state_unknown");
+                super::setup_telemetry::record("submission", "state_unknown");
                 return Ok(SetupApplication::state_unknown(
                     execution.outcomes,
                     execution.wrote_secret,
@@ -196,6 +253,7 @@ impl ExtensionManager {
             .iter()
             .any(|r| r.outcome().is_ambiguous())
         {
+            super::setup_telemetry::record("submission", "partial");
             return Ok(SetupApplication::partial(
                 execution.outcomes,
                 snapshot,
@@ -206,6 +264,7 @@ impl ExtensionManager {
         // A failed grant purge must stop authentication from starting with a
         // token issued for the old credential.
         if let Some(error) = grant_cleanup_error {
+            super::setup_telemetry::record("submission", "grant_cleanup_failed");
             return Ok(SetupApplication::grant_cleanup_failed(
                 GrantCleanupFailure {
                     outcomes: execution.outcomes,
@@ -220,6 +279,7 @@ impl ExtensionManager {
             .finish_setup(name, &snapshot, execution.wrote_secret)
             .await;
 
+        super::setup_telemetry::record("submission", "completed");
         Ok(SetupApplication::completed(CompletedSetup {
             outcomes: execution.outcomes,
             snapshot,

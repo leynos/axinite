@@ -12,8 +12,9 @@
 //!   port.
 //! - [`service`] validates, seals, and reports status for endpoint bindings.
 //!
-//! Database adapters live under `src/db/`; this module has no SQL or HTTP
-//! dependency, and no transport exposes an endpoint value.
+//! Database adapters live under `src/db/`; provider adapters, such as the
+//! Telegram validator, live under `src/extensions/adapters/`. This module has
+//! no SQL or HTTP dependency, and no transport exposes an endpoint value.
 
 pub mod binding;
 pub mod endpoint;
@@ -23,8 +24,6 @@ pub mod policy;
 pub mod provider;
 pub mod service;
 mod service_crypto;
-mod telegram;
-pub use telegram::TelegramProviderValidator;
 
 #[cfg(test)]
 pub(crate) mod binding_contract;

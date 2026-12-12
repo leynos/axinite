@@ -224,3 +224,63 @@ fn test_resolve_nested_empty_capabilities_noop() {
         "Empty inner capabilities should not clobber outer http"
     );
 }
+
+#[test]
+#[tracing_test::traced_test]
+fn test_typed_setup_without_auth_warns() {
+    let json = r#"{
+        "setup": {
+            "fields": [
+                { "type": "secret", "name": "api_key", "prompt": "Enter your API key from the provider dashboard settings" }
+            ]
+        }
+    }"#;
+
+    let caps = CapabilitiesFile::from_json(json).unwrap();
+    caps.validate("typed-tool");
+
+    assert!(
+        logs_contain("chat-based auth card will not display"),
+        "typed fields without auth must warn about the missing auth card"
+    );
+}
+
+#[test]
+#[tracing_test::traced_test]
+fn test_a_short_endpoint_prompt_does_not_warn() {
+    let json = r#"{
+        "setup": {
+            "fields": [
+                { "type": "endpoint", "name": "calendar", "kind": "caldav", "prompt": "URL" }
+            ]
+        }
+    }"#;
+
+    let caps = CapabilitiesFile::from_json(json).unwrap();
+    caps.validate("endpoint-tool");
+
+    assert!(
+        !logs_contain("setup prompt is shorter"),
+        "an endpoint prompt is not a secret prompt"
+    );
+}
+
+#[test]
+#[tracing_test::traced_test]
+fn test_a_short_secret_prompt_warns() {
+    let json = r#"{
+        "setup": {
+            "fields": [
+                { "type": "secret", "name": "api_key", "prompt": "Key" }
+            ]
+        }
+    }"#;
+
+    let caps = CapabilitiesFile::from_json(json).unwrap();
+    caps.validate("short-prompt-tool");
+
+    assert!(
+        logs_contain("setup prompt is shorter"),
+        "a short secret prompt must be reported"
+    );
+}

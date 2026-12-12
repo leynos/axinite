@@ -1270,8 +1270,6 @@ explicit operations; never imply that an error proves no commit occurred.
   636 + 2. The local `make lint` Whitaker step was contaminated by a co-tenant
   checkout of the Whitaker suite on an unreleased feature branch, so the gate
   was rerun against the installed stable suite with the same driver.
-- [x] 2026-12-11: Renumbered this proposal to ADR 0017 after upstream ADR
-  0016 (Monty execution) landed on main.
 - [x] 2026-12-11: Addressed the sixth hosted review's eight inline findings
   and two pre-merge checks. The readiness environment dependency now uses the
   startup `EnvContext` snapshot (removing the extra `EnvironmentLookup` port),
@@ -1286,6 +1284,22 @@ explicit operations; never imply that an error proves no commit occurred.
   templates and document their parameters. The mock backend reports known
   readiness for planner rejections, and the bridge record maps the moved
   readiness symbols.
+
+- [x] 2026-12-12: Replayed the feature onto main `e5e477b8` as one commit
+  after the Monty merge made the per-commit replay conflict across the docs and
+  the proof workflow. The confidential endpoint ADR is now 0017 (main's 0016
+  records Monty execution); the developer guide keeps Monty as section 42 and
+  setup as section 43. Addressed the seventh review's inline findings and four
+  pre-merge checks: canonical extension names at setup and removal, fallible
+  scope-record reads, conservative removal when binding storage is absent for a
+  tool or channel, a distinct activation-succeeded-but-auth-failed outcome,
+  provider-port documentation and the adapter moved to
+  `src/extensions/adapters/`, mapping `setup_readiness.rs` in the bridge and
+  `.gitattributes`, mock duplicate-clear rejection and submitted-only secret
+  outcomes, CommonMark backtick info-string handling, and setup observability
+  (bounded counters for read-back/secret-status/submission outcomes, an
+  apply-duration histogram, and an `endpoint_setup.apply` span). Added the
+  legacy modal, capability-warning tracing, and setup-message unit tests.
 
 ## Surprises & discoveries
 

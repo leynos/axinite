@@ -70,6 +70,14 @@ fn completed_message(name: &str, application: &SetupApplication) -> String {
         Some(CompletedOutcome::ToolActivated { detail }) => {
             format!("Configuration saved and tool '{name}' activated. {detail}")
         }
+        Some(CompletedOutcome::ToolActivatedAuthFailed { error }) => format!(
+            concat!(
+                "Configuration saved and tool '{name}' activated, but authentication ",
+                "failed: {error}. Retry authentication."
+            ),
+            name = name,
+            error = error
+        ),
         Some(CompletedOutcome::ToolAwaitingOAuth) => format!(
             "Configuration saved and tool '{name}' activated. Complete OAuth in your browser."
         ),
@@ -140,5 +148,59 @@ pub(super) fn rejection_message(name: &str, error: &ExtensionError) -> String {
             );
             format!("Failed to save setup for '{name}'")
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! Value-free message tests for the setup transport.
+
+    use super::{rejection_message, setup_message};
+    use crate::extensions::setup::TOKEN_REJECTED_CATEGORY;
+    use crate::extensions::{ExtensionError, SetupApplication, SetupSnapshot};
+
+    #[test]
+    fn a_partial_submission_names_the_extension() {
+        let application = SetupApplication::partial(Vec::new(), SetupSnapshot::unknown(), false);
+        assert_eq!(
+            setup_message("jmap", &application),
+            "Configuration partially saved for 'jmap'. Some fields were not \
+             acknowledged; check them before retrying."
+        );
+    }
+
+    #[test]
+    fn a_state_unknown_submission_names_the_extension() {
+        let application = SetupApplication::state_unknown(Vec::new(), false, "store".to_string());
+        assert_eq!(
+            setup_message("jmap", &application),
+            "Configuration partially saved for 'jmap', but the stored state \
+             could not be read back; reload to check it."
+        );
+    }
+
+    #[test]
+    fn the_token_rejection_message_is_value_free() {
+        let error = ExtensionError::SetupRejected {
+            category: TOKEN_REJECTED_CATEGORY,
+            field: Some("sentinel-secret".to_string()),
+        };
+        let message = rejection_message("jmap", &error);
+        assert_eq!(
+            message,
+            "Setup rejected: the provider rejected the submitted credential"
+        );
+        assert!(!message.contains("sentinel"));
+    }
+
+    #[test]
+    fn a_generic_rejection_names_only_the_category() {
+        let error = ExtensionError::SetupRejected {
+            category: "undeclared_field",
+            field: Some("sentinel-secret".to_string()),
+        };
+        let message = rejection_message("jmap", &error);
+        assert_eq!(message, "Setup rejected: undeclared_field");
+        assert!(!message.contains("sentinel"));
     }
 }

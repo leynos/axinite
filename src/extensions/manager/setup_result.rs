@@ -49,6 +49,11 @@ pub enum CompletedOutcome {
     },
     /// The tool activated and an OAuth flow should continue in the browser.
     ToolAwaitingOAuth,
+    /// The tool activated, but starting or checking authentication failed.
+    ToolActivatedAuthFailed {
+        /// Safe error text from the authentication attempt.
+        error: String,
+    },
     /// Tool activation failed.
     ToolActivationFailed,
     /// The extension kind has no activation path.
@@ -91,7 +96,7 @@ pub struct SetupApplication {
 
 impl SetupApplication {
     /// The post-write state could not be read back.
-    pub(super) fn state_unknown(
+    pub(crate) fn state_unknown(
         outcomes: Vec<FieldOutcomeReport>,
         credentials_changed: bool,
         error: String,
@@ -110,7 +115,7 @@ impl SetupApplication {
     }
 
     /// At least one write outcome is ambiguous.
-    pub(super) fn partial(
+    pub(crate) fn partial(
         outcomes: Vec<FieldOutcomeReport>,
         snapshot: SetupSnapshot,
         credentials_changed: bool,
@@ -176,6 +181,11 @@ impl SetupApplication {
     }
 
     /// Whether the post-write state could be read back.
+    ///
+    /// # Returns
+    ///
+    /// `false` when the completion snapshot could not be read; `ready` is then
+    /// not a trustworthy answer.
     pub fn readiness_known(&self) -> bool {
         self.readiness_known
     }
@@ -201,17 +211,31 @@ impl SetupApplication {
     }
 
     /// The value-free outcome kind.
+    ///
+    /// # Returns
+    ///
+    /// The completion classification the transport renders into a message.
     pub fn kind(&self) -> &SetupOutcomeKind {
         &self.kind
     }
 
     /// The value-free completion summary, when the submission completed.
+    ///
+    /// # Returns
+    ///
+    /// `Some` only for a completed submission; `None` for partial, unknown, or
+    /// failed outcomes.
     pub fn completed_outcome(&self) -> Option<&CompletedOutcome> {
         self.completed.as_ref()
     }
 
     /// The stable, value-free category for a submission that did not fully
     /// succeed, or `None` when it did.
+    ///
+    /// # Returns
+    ///
+    /// `state_unknown`, `write_indeterminate`, `write_failed`, or
+    /// `grant_cleanup_failed` for an unsuccessful submission.
     pub fn category(&self) -> Option<&'static str> {
         if self.succeeded() {
             return None;

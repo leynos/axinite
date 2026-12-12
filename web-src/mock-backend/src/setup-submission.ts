@@ -24,6 +24,11 @@ export function applySecretSubmission(
   outcomes: SetupOutcomeInfo[]
 ): SecretFieldInfo[] {
   return fields.map((field) => {
+    // Only a submitted key produces an outcome, matching the planner, which
+    // emits no effect for an absent secret.
+    if (!Object.hasOwn(secrets, field.name)) {
+      return field;
+    }
     const written = isNonBlankString(secrets[field.name]);
     outcomes.push({
       field: field.name,

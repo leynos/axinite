@@ -118,7 +118,9 @@ impl ExtensionManager {
         let merged = self
             .collect_shared_scopes(&auth.secret_name, &oauth.scopes)
             .await;
-        let needs = self.needs_scope_expansion(&auth.secret_name, &merged).await;
+        let needs = self
+            .needs_scope_expansion(&auth.secret_name, &merged)
+            .await?;
         tracing::debug!(
             tool = name,
             secret_name = %auth.secret_name,
@@ -280,13 +282,17 @@ impl ExtensionManager {
     }
 
     /// Check whether the stored scopes are insufficient for the merged scopes.
+    ///
+    /// A missing or expired scope record means a legacy token, so re-auth is
+    /// required. Any other store failure is an error: an unreadable backend
+    /// must not be reported as a scope expansion.
     pub(super) async fn needs_scope_expansion(
         &self,
         secret_name: &str,
         merged_scopes: &[String],
-    ) -> bool {
+    ) -> Result<bool, ExtensionError> {
         if merged_scopes.is_empty() {
-            return false;
+            return Ok(false);
         }
 
         let scopes_key = format!("{}_scopes", secret_name);
@@ -305,21 +311,33 @@ impl ExtensionManager {
                     );
                     scopes
                 }
-                Err(_) => {
+                Err(
+                    crate::secrets::SecretError::NotFound(_) | crate::secrets::SecretError::Expired,
+                ) => {
                     // No stored scopes record — this is a legacy token created before
                     // scope tracking. Force re-auth to ensure all required scopes are granted.
                     tracing::debug!(
                         secret_name,
                         "No stored scopes record, forcing re-auth for legacy token"
                     );
-                    return true;
+                    return Ok(true);
+                }
+                Err(error) => {
+                    tracing::warn!(
+                        secret_name,
+                        error = %error,
+                        "Failed to read stored scopes for expansion check"
+                    );
+                    return Err(ExtensionError::Other(
+                        "credential storage is unavailable".to_string(),
+                    ));
                 }
             };
 
         // Check if any merged scope is missing from stored scopes
-        merged_scopes
+        Ok(merged_scopes
             .iter()
-            .any(|scope| !stored_scopes.contains(scope))
+            .any(|scope| !stored_scopes.contains(scope)))
     }
 
     /// Resolve an OAuth credential value via: secrets store → inline → env var → builtin.

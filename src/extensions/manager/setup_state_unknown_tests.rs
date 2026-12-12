@@ -73,3 +73,45 @@ async fn an_oauth_marker_read_failure_after_a_write_keeps_outcomes() {
         "the recorded field outcome survives the marker-read failure"
     );
 }
+
+/// A failed read-back is logged and counted with bounded labels.
+#[cfg(feature = "metrics")]
+#[tokio::test]
+#[tracing_test::traced_test]
+async fn a_failed_read_back_is_logged_and_counted() {
+    let _guard = crate::testing::metrics::record();
+    let fixture = build_fixture_with(
+        "jmap",
+        TOOL_MANIFEST,
+        Some(Arc::new(FailingSecretsStore::failing_reads_after_write())),
+    );
+
+    fixture
+        .manager
+        .apply_setup("jmap", vec![secret_op("token", "s3cret")])
+        .await
+        .expect("the submission returns a reported result");
+
+    assert_eq!(
+        crate::testing::metrics::counter_with(
+            "axinite.endpoint_setup.events",
+            ("operation", "read_back"),
+            ("outcome", "state_unknown")
+        ),
+        1,
+        "the read-back failure is counted"
+    );
+    assert_eq!(
+        crate::testing::metrics::counter_with(
+            "axinite.endpoint_setup.events",
+            ("operation", "submission"),
+            ("outcome", "state_unknown")
+        ),
+        1,
+        "the submission outcome is counted"
+    );
+    assert!(
+        logs_contain("settle_setup"),
+        "the read-back failure is logged"
+    );
+}

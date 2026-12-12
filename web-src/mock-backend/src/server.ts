@@ -657,7 +657,7 @@ function setupRequestRejection(
   set: Record<string, string>,
   clear: string[]
 ): string | undefined {
-  if (clear.some((key) => key in set)) {
+  if (clear.some((key) => key in set) || new Set(clear).size !== clear.length) {
     return "duplicate_operation";
   }
   const schema = state.getExtensionSetup(name);

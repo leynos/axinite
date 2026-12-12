@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use super::{
+use crate::extensions::setup::{
     PlannedEffect, ProviderValidationError, ProviderValidationFuture, SetupOperation,
     SetupProviderValidator, TOKEN_REJECTED_CATEGORY,
 };

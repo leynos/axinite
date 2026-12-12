@@ -7,7 +7,9 @@ use super::ExtensionManager;
 impl ExtensionManager {
     /// Remove an installed extension.
     pub async fn remove(&self, name: &str) -> Result<String, ExtensionError> {
-        Self::validate_extension_name(name)?;
+        // One canonical identity for file lookup, lock key, and binding scope.
+        let canonical = self.canonical_extension_name(name).await?;
+        let name = canonical.as_str();
         let kind = self.determine_installed_kind(name).await?;
 
         match kind {
@@ -89,21 +91,17 @@ impl ExtensionManager {
     /// removing again, and silence would leave secrets at rest.
     async fn cleanup_endpoint_bindings(&self, name: &str) -> Result<(), ExtensionError> {
         let Some(service) = &self.endpoint_bindings else {
-            // This deployment never wrote endpoint rows. An extension that
-            // declares endpoints is the exception: rows may exist from a run
-            // that had the service, so refuse the removal rather than report
-            // success and delete the files that identify it.
+            // A WASM tool or channel may have endpoint rows written by a run
+            // that had the service, even if its current manifest no longer
+            // declares them. Refuse rather than report success while rows may
+            // remain; MCP servers and relay channels never write them.
             let kind = self.determine_installed_kind(name).await?;
-            let declarations = self.setup_declarations(name, kind).await?;
-            let declares_endpoints = declarations
-                .iter()
-                .any(|field| matches!(field, crate::extensions::setup::SetupField::Endpoint(_)));
-            if declares_endpoints {
-                return Err(ExtensionError::Other(format!(
-                    "endpoint binding storage is unavailable for '{name}'"
-                )));
-            }
-            return Ok(());
+            return match kind {
+                ExtensionKind::WasmTool | ExtensionKind::WasmChannel => Err(ExtensionError::Other(
+                    format!("endpoint binding storage is unavailable for '{name}'"),
+                )),
+                _ => Ok(()),
+            };
         };
         let scope = crate::extensions::setup::BindingScope::new(&self.user_id, name);
         service

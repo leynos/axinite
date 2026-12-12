@@ -162,7 +162,7 @@ CREATE TABLE IF NOT EXISTS feature_flag_overrides (
     (
         19,
         "endpoint_bindings",
-        // Confidential endpoint bindings (ADR 0016). Adds the table to existing
+        // Confidential endpoint bindings (ADR 0017). Adds the table to existing
         // databases; new databases already have it from the base
         // `libsql_schema.sql`. Values are ciphertext only and are scoped by
         // (user_id, extension_name, endpoint_name).

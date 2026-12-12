@@ -127,7 +127,8 @@ export function renderMarkdown(source: string): string {
     // `- delete` must not become a list item. A closing fence must be at
     // least as long as the opener and carry no trailing text.
     const opening = line.match(/^(`{3,})(.*)$/);
-    if (!inCodeBlock && opening) {
+    // CommonMark forbids a backtick in the info string of a backtick fence.
+    if (!inCodeBlock && opening && !(opening[2] ?? "").includes("`")) {
       flushParagraph();
       closeBlock();
       html.push("<pre><code>");

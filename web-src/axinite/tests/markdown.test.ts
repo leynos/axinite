@@ -122,6 +122,13 @@ describe("renderMarkdown", () => {
     expect(html).not.toContain("<li>still code</li>");
   });
 
+  it("does not open a fence whose info string contains a backtick", () => {
+    const html = renderMarkdown("```lang`x\n- list item");
+
+    expect(html).not.toContain("<pre>");
+    expect(html).toContain("<li>list item</li>");
+  });
+
   it("keeps a fence line with trailing text inside the code block", () => {
     const html = renderMarkdown("```\n```Not a close\n- still code\n```");
 

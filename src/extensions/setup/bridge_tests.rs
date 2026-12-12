@@ -31,6 +31,7 @@ const MAPPED_FILES: &[&str] = &[
     "src/extensions/setup/model.rs",
     "src/extensions/setup/service.rs",
     "src/extensions/manager/setup_schema.rs",
+    "src/extensions/manager/setup_readiness.rs",
     "src/extensions/manager/setup_state.rs",
     "verus/endpoint_setup.rs",
 ];
