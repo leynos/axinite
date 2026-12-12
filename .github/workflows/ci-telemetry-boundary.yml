@@ -1,0 +1,126 @@
+---
+# A boundary test for the shared-actions telemetry trio.
+#
+# The workflow-contract suite parses the instrumented workflows, so it proves
+# the steps are wired in the right order but never runs them. This workflow
+# runs the pinned `ci-telemetry-start`, `sccache-report` and
+# `ci-telemetry-finish` actions in a real job whose middle step fails on
+# purpose, then asserts that the finish step still produced one record for the
+# collector. The failing step carries `continue-on-error: true` so the failure
+# path is exercised without leaving a permanently red job in the estate; the
+# step's own conclusion is still `failure`, and the assertion refuses to pass
+# unless it is. A step cannot read another step's log, so a second job
+# downloads the completed log and checks the collector-visible marker itself.
+name: CI Telemetry Boundary
+"on":
+  pull_request:
+  workflow_dispatch:
+
+# A push to a pull request supersedes the run already in flight, and there is
+# nothing left to learn from the superseded one. Cancellation is conditioned
+# on the event so a dispatch, which has no successor waiting, always runs to
+# completion.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+  # `verify-marker` reads the boundary job's log through the Actions API; the
+  # run's own log is readable with this scope even on a fork pull request.
+  actions: read
+
+jobs:
+  telemetry-boundary:
+    name: Telemetry boundary (failing step)
+    # The job installs nothing and compiles nothing: it is the actions under
+    # test that do the work, so the hosted pool is enough.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+      # A one-second interval guarantees several samples before finish runs.
+      - name: Start CI telemetry
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-start@81374b6f183e59f0570ad36217ded90d3240fda6
+        with:
+          interval-seconds: '1'
+      - name: Let the sampler take samples
+        run: sleep 3
+      # The failure path is the one the collector most needs: a job that fails
+      # must still report. `continue-on-error` keeps the boundary job itself
+      # able to pass while leaving this step's conclusion as `failure`, which
+      # the assertion below checks.
+      - name: Fail on purpose
+        id: deliberate-failure
+        continue-on-error: true
+        run: |
+          echo "This step fails so the finish step must still report."
+          exit 1
+      # No sccache is installed, so this action records that it stood down and
+      # finish records the degraded `absent` shape rather than a table of
+      # zeros. That is the documented contract for a job without a cache.
+      - name: Report sccache statistics
+        id: sccache
+        if: always()
+        uses: leynos/shared-actions/.github/actions/sccache-report@81374b6f183e59f0570ad36217ded90d3240fda6
+      - name: Report CI telemetry
+        id: finish
+        if: always()
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-finish@81374b6f183e59f0570ad36217ded90d3240fda6
+      - name: Assert the telemetry record
+        if: always()
+        env:
+          RECORD_PATH: ${{ steps.finish.outputs.record-path }}
+          SAMPLER: ${{ steps.finish.outputs.sampler }}
+          FINISH_OUTCOME: ${{ steps.finish.outcome }}
+          FAILURE_OUTCOME: ${{ steps.deliberate-failure.outcome }}
+          SCCACHE_OUTCOME: ${{ steps.sccache.outcome }}
+          SCCACHE_REPORTED: ${{ steps.sccache.outputs.reported }}
+        run: python3 scripts/assert_telemetry_boundary.py
+  # A step cannot read another step's log, so the collector-visible marker is
+  # checked in a second job against the first job's completed log. This is the
+  # only surface the central collector actually reads.
+  verify-marker:
+    name: Verify the telemetry marker
+    needs: telemetry-boundary
+    # Not `always()`: a cancelled boundary run may stop before finish, and its
+    # log would then report a missing marker for a commit that was superseded
+    # rather than defective. `!cancelled()` still runs after a failed job.
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      JOB_NAME: Telemetry boundary (failing step)
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+      - name: Download the boundary job log
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          job_id="$(gh api \
+            "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/jobs" \
+            --paginate \
+            --jq ".jobs[] | select(.name == \"${JOB_NAME}\") | .id" | head -n1)"
+          if [[ -z "${job_id}" ]]; then
+            echo "::error title=telemetry-boundary::no job named ${JOB_NAME}"
+            exit 1
+          fi
+          # The job has finished, but its log can lag the completion event.
+          for attempt in $(seq 1 12); do
+            if gh api --allow-escape-sequences \
+              "repos/${GITHUB_REPOSITORY}/actions/jobs/${job_id}/logs" \
+              > boundary-job.log 2>download.err; then
+              exit 0
+            fi
+            sleep 5
+          done
+          cat download.err >&2
+          exit 1
+      - name: Verify the emitted record
+        env:
+          LOG_PATH: boundary-job.log
+          BOUNDARY_JOB: telemetry-boundary
+        run: python3 scripts/verify_telemetry_marker.py
