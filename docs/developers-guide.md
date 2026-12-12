@@ -1700,12 +1700,14 @@ build without a commit and leave Dependabot nothing to move.
   nightly-only. Issue #396 asked whether stable is the right toolchain for
   development; the answer is that it is not, and the earlier proposal to pin
   stable `1.99.0` (#427) could not carry either flag.
-- **Who moves it.** Dependabot's `rust-toolchain` ecosystem raises a daily
-  minor-and-patch pull request for `/`. The estate's audit requires a dated
-  nightly to be at most 56 days old, so a stale pin is a finding rather than a
-  preference. A bump is an ordinary pull request: the suite must pass on the
-  new date, and `make install-build-tools` installs it. Update the date-stamped
-  `baseline-rust-file` value in both `.github/workflows/coverage.yml` and
+- **Who moves it.** Dependabot's `rust-toolchain` ecosystem raises a weekly
+  (Thursday, 09:00 UTC) minor-and-patch pull request for `/`; merge it only
+  when its date is a Thursday and CI is green. The estate's audit requires a
+  dated nightly to be at most 56 days old, so a stale pin is a finding rather
+  than a preference. A bump is an ordinary pull request: the suite must pass on
+  the new date, and `make install-build-tools` installs it. Update the
+  date-stamped `baseline-rust-file` value in both
+  `.github/workflows/coverage.yml` and
   `.github/workflows/codescene-coverage.yml`, plus the expected values in
   `tests/workflow_contracts/coverage_parity_test.py` and
   `tests/workflow_contracts/codescene_coverage_test.py`, in the same pull
