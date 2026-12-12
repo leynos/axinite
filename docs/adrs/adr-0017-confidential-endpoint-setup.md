@@ -126,27 +126,28 @@ serialization for the same guarantee.
 The extension manager receives the startup `EnvContext` snapshot. Readiness,
 OAuth credential resolution, and token discovery read declared variables from
 that snapshot with `EnvContext::get`; production captures it at the composition
-boundary and tests inject isolated snapshots. The manager never reads the
-process environment directly. Any remaining `std::env` reads in adjacent
-extension code are tracked for migration by issue #333.
+boundary and tests inject isolated snapshots. Remaining process-environment
+reads are confined to `auth_channel.rs` (`GATEWAY_HOST`, `GATEWAY_PORT`) and
+`oauth_flow.rs` (`std::env::var`) and are tracked for migration by issue #333.
 
 ## Implementation record
 
 The module layout the implementation settled on:
 
-| Concern                     | Location                                   |
-| --------------------------- | ------------------------------------------ |
-| Domain values               | `src/extensions/setup/model.rs`            |
-| Offline URL policy          | `src/extensions/setup/endpoint.rs`         |
-| Pure planner                | `src/extensions/setup/policy.rs`           |
-| Manifest normalization      | `src/extensions/manager/setup_manifest.rs` |
-| Records and repository port | `src/extensions/setup/binding.rs`          |
-| Sealing and status          | `src/extensions/setup/service.rs`          |
-| Backend adapters            | `src/db/endpoint_bindings/`                |
-| Manager execution           | `src/extensions/manager/setup_*.rs`        |
-| Telegram provider adapter   | `src/extensions/setup/telegram.rs`         |
-| Shared backend contract     | `src/extensions/setup/binding_contract.rs` |
-| Proof                       | `verus/endpoint_setup.rs`                  |
+| Concern                     | Location                                       |
+| --------------------------- | ---------------------------------------------- |
+| Domain values               | `src/extensions/setup/model.rs`                |
+| Offline URL policy          | `src/extensions/setup/endpoint.rs`             |
+| Pure planner                | `src/extensions/setup/policy.rs`               |
+| Manifest normalization      | `src/extensions/manager/setup_manifest.rs`     |
+| Records and repository port | `src/extensions/setup/binding.rs`              |
+| Sealing and status          | `src/extensions/setup/service.rs`              |
+| Backend adapters            | `src/db/endpoint_bindings/`                    |
+| Manager execution           | `src/extensions/manager/setup_*.rs`            |
+| Provider port               | `src/extensions/setup/provider.rs`             |
+| Telegram provider adapter   | `src/extensions/adapters/telegram_provider.rs` |
+| Shared backend contract     | `src/extensions/setup/binding_contract.rs`     |
+| Proof                       | `verus/endpoint_setup.rs`                      |
 
 Migration numbers: PostgreSQL `V19__endpoint_bindings.sql`, libSQL schema
 version 19. Envelope version and validation-policy version both start at 1;

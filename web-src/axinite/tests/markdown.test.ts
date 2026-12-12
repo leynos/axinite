@@ -136,6 +136,22 @@ describe("renderMarkdown", () => {
     expect(html).not.toContain("<li>");
   });
 
+  it("allows a tilde in a tilde-fence info string", () => {
+    const html = renderMarkdown("~~~lang~x\n- code\n~~~\n- list item");
+
+    expect(html).toContain("- code");
+    expect(html).not.toContain("<li>code</li>");
+    expect(html).toContain("<li>list item</li>");
+  });
+
+  it("strips the opener indentation from fence content", () => {
+    const html = renderMarkdown("  ```\n    indented\n  plain\n  ```");
+
+    expect(html).toContain("  indented");
+    expect(html).toContain("plain");
+    expect(html).not.toContain("    indented");
+  });
+
   it("parses tilde fences as code", () => {
     const html = renderMarkdown("~~~\n- code\n~~~\n- list item");
 

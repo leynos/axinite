@@ -5347,15 +5347,19 @@ policy stays testable without I/O and both database backends share one contract.
 
 ### Provider validation boundary
 
-`SetupProviderValidator` runs after `plan_setup` and before the first effect.
-It must not write; an `Unavailable` error stops the submission before any
-write, and a definitive refusal is reported with the value-free
-`TOKEN_REJECTED_CATEGORY`. `normalize` may rewrite only fields owned by the
-named extension, so an adapter for one provider cannot alter another
-extension's value that happens to share a field name. Adapters live under
-`src/extensions/adapters/` (the Telegram validator is the shipped one); they
-are the only setup path that makes an outbound provider request, and endpoint
-values never reach them.
+`SetupProviderValidator` has two phases. `normalize` runs before planning and
+receives the submitted operations, including endpoint `set` operations that
+carry a URL; it may rewrite only fields owned by the named extension, so an
+adapter for one provider cannot alter another extension's value that happens to
+share a field name. `validate` runs after `plan_setup` and before the first
+effect, and receives the complete ordered effect list, including
+`ReplaceEndpoint` effects that carry the validated URL. The shipped Telegram
+validator inspects only the `telegram_bot_token` `WriteSecret` effect and does
+not use endpoint values. Adapters live under `src/extensions/adapters/` and are
+the only setup path that makes an outbound provider request; they must not log,
+return, or persist endpoint values. An `Unavailable` error stops the submission
+before any write, and a definitive refusal is reported with the value-free
+`TOKEN_REJECTED_CATEGORY`.
 
 To add a provider validator, implement the port in a new adapter module, keep
 its field names, constants, HTTP client and status mapping inside that module,

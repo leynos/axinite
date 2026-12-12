@@ -120,6 +120,7 @@ export function renderMarkdown(source: string): string {
 
   let fenceLength = 0;
   let fenceChar = "";
+  let fenceIndent = 0;
 
   for (const raw of lines) {
     const line = raw.trimEnd();
@@ -128,13 +129,13 @@ export function renderMarkdown(source: string): string {
     // `- delete` must not become a list item. CommonMark allows up to three
     // leading spaces and both backtick and tilde fences; the info string may
     // not repeat the fence character.
-    const opening = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+    const opening = line.match(/^( {0,3})(`{3,}|~{3,})(.*)$/);
     if (!inCodeBlock && opening) {
-      const marker = opening[1] ?? "";
-      const info = opening[2] ?? "";
+      const marker = opening[2] ?? "";
+      const info = opening[3] ?? "";
       const markerChar = marker[0] ?? "";
-      const infoInvalid =
-        markerChar === "`" ? info.includes("`") : info.includes("~");
+      // Only a backtick fence forbids its own character in the info string.
+      const infoInvalid = markerChar === "`" && info.includes("`");
       if (!infoInvalid) {
         flushParagraph();
         closeBlock();
@@ -142,6 +143,7 @@ export function renderMarkdown(source: string): string {
         inCodeBlock = true;
         fenceLength = marker.length;
         fenceChar = markerChar;
+        fenceIndent = (opening[1] ?? "").length;
         continue;
       }
     }
@@ -156,9 +158,10 @@ export function renderMarkdown(source: string): string {
         inCodeBlock = false;
         fenceLength = 0;
         fenceChar = "";
+        fenceIndent = 0;
         continue;
       }
-      html.push(line);
+      html.push(stripFenceIndent(line, fenceIndent));
       continue;
     }
 
@@ -211,4 +214,13 @@ export function renderMarkdown(source: string): string {
   closeBlock();
 
   return html.join("\n");
+}
+
+/** Remove up to `indent` leading spaces, preserving deeper indentation. */
+function stripFenceIndent(line: string, indent: number): string {
+  let removed = 0;
+  while (removed < indent && line[removed] === " ") {
+    removed += 1;
+  }
+  return line.slice(removed);
 }
