@@ -216,11 +216,31 @@ export function renderMarkdown(source: string): string {
   return html.join("\n");
 }
 
-/** Remove up to `indent` leading spaces, preserving deeper indentation. */
+/**
+ * Remove up to `indent` leading indentation columns, preserving deeper
+ * indentation.
+ *
+ * CommonMark measures block indentation in columns with four-column tab stops,
+ * so a leading tab can be partially consumed: the consumed columns go, and the
+ * unconsumed columns of that tab become spaces. Tabs after the first
+ * non-whitespace character are internal and stay verbatim.
+ */
 function stripFenceIndent(line: string, indent: number): string {
-  let removed = 0;
-  while (removed < indent && line[removed] === " ") {
-    removed += 1;
+  let column = 0;
+  let index = 0;
+  while (index < line.length && column < indent) {
+    const char = line[index];
+    if (char === " ") {
+      column += 1;
+      index += 1;
+      continue;
+    }
+    if (char !== "\t") break;
+    column += 4 - (column % 4);
+    index += 1;
+    if (column > indent) {
+      return " ".repeat(column - indent) + line.slice(index);
+    }
   }
-  return line.slice(removed);
+  return line.slice(index);
 }

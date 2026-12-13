@@ -30,8 +30,10 @@ the current code paths.
 
 ### 2.1 Backend selection
 
-The runtime resolves the backend through `DatabaseConfig`, then connects through
-`crate::db::connect_with_handles()`.
+`AppBuilder::init_database()` resolves the backend through `DatabaseConfig`,
+then connects through `crate::db::connect_from_config()`. That wrapper calls
+`connect_with_handles()`, runs migrations, and discards the backend-specific
+handles the runtime no longer needs.
 
 Table 1. Backend selection and startup rules.
 
@@ -64,16 +66,17 @@ narrower traits for:
 - tool-failure tracking
 - workspace documents, chunks, and search
 
-This design keeps most of the host backend-agnostic, but two categories still
-retain concrete backend handles:
-
-- the encrypted secrets store
-- the WebAssembly (WASM) tool and channel storage layers that use dedicated
-  connections
+This design keeps most of the host backend-agnostic. The encrypted secrets
+store and the confidential endpoint-binding repository are built from the
+`Database` port itself, through `Database::secrets_store` and
+`Database::endpoint_binding_repository`, so callers never handle a pool or a
+shared libSQL handle. The WebAssembly (WASM) tool and channel storage types
+still take a dedicated pool or shared handle when they are constructed.
 
 That is why `connect_with_handles()` returns both the trait object and a
 `DatabaseHandles` bundle containing either a PostgreSQL pool or a shared libSQL
-database handle.
+database handle. The runtime discards that bundle; the standalone CLI secrets
+factory `create_secrets_store()` is the remaining caller that consumes it.
 
 ## 3. PostgreSQL and pgvector integration
 
@@ -327,16 +330,17 @@ high-level API.
 
 Table 4. Current backend comparison.
 
-| Concern                           | PostgreSQL with pgvector                                          | libSQL                                                                                      |
-| --------------------------------- | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| Default on this branch            | Yes                                                               | No, unless bootstrap auto-detects `~/.axinite/axinite.db`                                   |
-| External service needed           | Yes                                                               | No for local mode; optional for Turso replica mode                                          |
-| Connection strategy               | Shared async pool                                                 | Fresh connection per operation                                                              |
-| Migration engine                  | `refinery` over numbered SQL files                                | Consolidated schema plus `_migrations`-tracked incremental Rust-side runner                 |
-| Secrets and WASM satellite stores | Reuse cloned pool handles                                         | Reuse shared database handle, then open fresh connections                                   |
-| Keyword search                    | PostgreSQL `tsvector` plus GIN                                    | FTS5 virtual table plus triggers                                                            |
-| Vector search                     | pgvector cosine distance, now without the old HNSW index after V9 | Indexed `vector_top_k(...)` when available, otherwise brute-force cosine similarity in Rust |
-| Best fit                          | Full default deployment with richer search parity                 | Embedded, local-first, or low-ops deployment where external PostgreSQL is undesirable       |
+| Concern                       | PostgreSQL with pgvector                                          | libSQL                                                                                      |
+| ----------------------------- | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| Default on this branch        | Yes                                                               | No, unless bootstrap auto-detects `~/.axinite/axinite.db`                                   |
+| External service needed       | Yes                                                               | No for local mode; optional for Turso replica mode                                          |
+| Connection strategy           | Shared async pool                                                 | Fresh connection per operation                                                              |
+| Migration engine              | `refinery` over numbered SQL files                                | Consolidated schema plus `_migrations`-tracked incremental Rust-side runner                 |
+| Secrets and endpoint-bindings | Built through `Database` port; no handle retained                 | Built through `Database` port; no handle retained                                           |
+| WASM satellite stores         | Reuse cloned pool handles                                         | Reuse shared database handle, then open fresh connections                                   |
+| Keyword search                | PostgreSQL `tsvector` plus GIN                                    | FTS5 virtual table plus triggers                                                            |
+| Vector search                 | pgvector cosine distance, now without the old HNSW index after V9 | Indexed `vector_top_k(...)` when available, otherwise brute-force cosine similarity in Rust |
+| Best fit                      | Full default deployment with richer search parity                 | Embedded, local-first, or low-ops deployment where external PostgreSQL is undesirable       |
 
 ### 6.1 When PostgreSQL is the safer choice
 

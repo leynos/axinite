@@ -152,6 +152,24 @@ describe("renderMarkdown", () => {
     expect(html).not.toContain("    indented");
   });
 
+  it("consumes leading tab columns up to the opener indentation", () => {
+    expect(renderMarkdown("  ```\n\tprint(1)\n  ```")).toBe(
+      "<pre><code>\n  print(1)\n</code></pre>"
+    );
+  });
+
+  it("leaves fence content untouched when the opener is not indented", () => {
+    expect(renderMarkdown("```\n\tprint(1)\n```")).toBe(
+      "<pre><code>\n\tprint(1)\n</code></pre>"
+    );
+  });
+
+  it("preserves tabs after the leading indentation", () => {
+    expect(renderMarkdown("  ```\n  a\tb\n  ```")).toBe(
+      "<pre><code>\na\tb\n</code></pre>"
+    );
+  });
+
   it("parses tilde fences as code", () => {
     const html = renderMarkdown("~~~\n- code\n~~~\n- list item");
 
