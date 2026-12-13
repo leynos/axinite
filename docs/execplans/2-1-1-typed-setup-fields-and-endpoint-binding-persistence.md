@@ -1480,6 +1480,12 @@ Roadmap 2.1.1 is checked because every acceptance condition holds. The
 proof-bridge and evidence follow-ups that caused an earlier withdrawal are
 resolved in the committed tree; any later in-scope finding reopens the check.
 
+PR #450 was squash-merged to `main` on 2026-12-13 as `e9318042`. The final head
+`128e1781` carried 44 green hosted checks, CodeRabbit recorded `APPROVED`, and
+every one of the 101 review threads was reconciled and resolved. The post-merge
+`Run Tests`, `Frontend`, `Formal Verification`, and `Code Coverage` jobs all
+succeeded on the landed commit.
+
 ## Research references
 
 Primary references consulted through Firecrawl on 2026-10-20:
