@@ -154,13 +154,18 @@ GITHUB_TOOL_WASM_TARGET := wasm32-wasip2
 # kuchikikiki 0.9.2 is yanked via readabilityrs. cargo-audit exposes no
 # advisory ID to ignore for this warning; track removal in
 # https://github.com/leynos/axinite/issues/214.
+# RUSTSEC-2026-0371 marks zbus_names unmaintained. It is pulled in only by the
+# Linux D-Bus credential-store path (zbus -> secret-service); the advisory has
+# no patched release, so removal means dropping that integration. The crate is
+# not on the endpoint-setup path. Revisit when zbus_names is replaced.
 AUDIT_FLAGS ?= \
 	--ignore RUSTSEC-2025-0141 \
 	--ignore RUSTSEC-2024-0370 \
 	--ignore RUSTSEC-2026-0391 \
 	--ignore RUSTSEC-2026-0398 \
 	--ignore RUSTSEC-2026-0403 \
-	--ignore RUSTSEC-2026-0410
+	--ignore RUSTSEC-2026-0410 \
+	--ignore RUSTSEC-2026-0371
 RUST_DECIMAL_AUDIT_FLAGS := \
 	--ignore RUSTSEC-2026-0235
 LIBSQL_AUDIT_FLAGS := \

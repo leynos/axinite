@@ -211,11 +211,35 @@ impl_db_forwarders! {
 
 // ---- Database ----
 
-impl_db_forwarders! {
-    dyn = Database,
-    native = NativeDatabase,
-    methods = {
-        fn persist_terminal_result_and_status(params: TerminalJobPersistence<'a>) -> Result<(), DatabaseError>;
-        fn run_migrations() -> Result<(), DatabaseError>;
+// Written out rather than generated: the dyn trait has synchronous satellite
+// factory methods, which the async forwarder macro cannot express.
+impl<T> Database for T
+where
+    T: NativeDatabase + Send + Sync,
+{
+    fn persist_terminal_result_and_status<'a>(
+        &'a self,
+        params: TerminalJobPersistence<'a>,
+    ) -> DbFuture<'a, Result<(), DatabaseError>> {
+        Box::pin(<T as NativeDatabase>::persist_terminal_result_and_status(
+            self, params,
+        ))
+    }
+
+    fn run_migrations<'a>(&'a self) -> DbFuture<'a, Result<(), DatabaseError>> {
+        Box::pin(<T as NativeDatabase>::run_migrations(self))
+    }
+
+    fn secrets_store(
+        &self,
+        crypto: std::sync::Arc<crate::secrets::SecretsCrypto>,
+    ) -> Option<std::sync::Arc<dyn crate::secrets::SecretsStore + Send + Sync>> {
+        <T as NativeDatabase>::secrets_store(self, crypto)
+    }
+
+    fn endpoint_binding_repository(
+        &self,
+    ) -> Option<std::sync::Arc<dyn crate::extensions::setup::EndpointBindingRepository>> {
+        <T as NativeDatabase>::endpoint_binding_repository(self)
     }
 }

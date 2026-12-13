@@ -27,6 +27,20 @@ export function isHttpUrl(value: string): boolean {
 }
 
 /**
+ * Returns true only for absolute HTTPS URLs.
+ *
+ * OAuth authorization URLs carry the CSRF `state` parameter and the redirect
+ * flow, so both interfaces refuse plain HTTP before opening one.
+ */
+export function isHttpsUrl(value: string): boolean {
+  try {
+    return new URL(value).protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Opens an external URL in a new tab, but only when it is a genuine http(s)
  * URL. Returns whether the URL was considered safe and opened.
  */
@@ -172,7 +186,7 @@ export const AuthCard = (props: {
             screen, so we render this same card in token-only mode (no OAuth
             button) and rely on the manual token path instead.
           */}
-          <Show when={props.authUrl && isHttpUrl(props.authUrl)}>
+          <Show when={props.authUrl && isHttpsUrl(props.authUrl)}>
             <button
               class="chat-preview__auth-card-oauth"
               type="button"

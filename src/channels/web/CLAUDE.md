@@ -95,6 +95,37 @@ require `X-Confirm-Action: true`.
 | POST     | `/api/extensions/{name}/remove`   | Remove an extension.          |
 | GET/POST | `/api/extensions/{name}/setup`    | Extension setup wizard.       |
 
+The setup contract is typed and live in `src/channels/web/types/setup.rs`;
+`types/extensions.rs` keeps the listing DTOs.
+
+- `GET` returns `secrets`, `endpoints`, `ready`, and `blockers`. An endpoint
+  entry carries its name, declarative kind, prompt, optional flag, and a
+  `state` of `missing`, `configured`, `stale`, or `corrupt` — never its URL.
+- `POST` takes
+  `{"secrets": {...}, "endpoints": {"set": {...}, "clear": [...]}}`. A blank
+  secret keeps the stored value; a `clear` name is idempotent.
+- The response is `ExtensionSetupSubmitResponse`: per-field `outcomes`
+  (`stored`, `kept`, `cleared`, `failed`, `indeterminate`, `skipped`),
+  recomputed `endpoints`, `blockers`, `ready`, `readiness_known`, and the
+  activation result. When `readiness_known` is false, `ready: false` means the
+  store could not be read, not that the extension is unready. The handler
+  renders the user-facing message from the value-free outcome kind, including
+  completed activation outcomes. A rejected or failed submission carries a
+  stable `category`: a planner or `malformed_request` category, `state_unknown`
+  when the read-back failed, `write_indeterminate` when a write may have
+  committed, `write_failed` when a write was refused before it could commit,
+  `grant_cleanup_failed` when the previous OAuth grant could not be cleared,
+  `token_rejected` when the provider refused the submitted credential, or
+  `internal_error` for any other failure.
+
+Nothing in this module may serialize an endpoint value. A rejected or failed
+submission reports a stable category and is answered with HTTP 200 and
+`success: false`, matching the rest of the extension actions. The submit
+handler reads the body as bytes and deserializes it itself, so a malformed or
+unknown-member body also returns HTTP 200 with `success: false` and
+`category: "malformed_request"` rather than Axum's extraction rejection text,
+which could quote the submitted value.
+
 ### Routines
 
 | Method | Path                         | Description                     |

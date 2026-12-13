@@ -197,3 +197,74 @@ async fn test_user_isolation() {
     assert_eq!(v1.expose(), "user1_value");
     assert_eq!(v2.expose(), "user2_value");
 }
+
+#[tokio::test]
+async fn create_if_absent_keeps_the_existing_value() {
+    let store = test_store();
+    NativeSecretsStore::create(&store, "user1", CreateSecretParams::new("token", "first"))
+        .await
+        .unwrap();
+
+    let second = NativeSecretsStore::create_if_absent(
+        &store,
+        "user1",
+        CreateSecretParams::new("token", "second"),
+    )
+    .await
+    .unwrap();
+
+    assert!(second.is_none(), "an existing secret is left untouched");
+    let retained = NativeSecretsStore::get_decrypted(&store, "user1", "token")
+        .await
+        .unwrap();
+    assert_eq!(retained.expose(), "first");
+}
+
+#[tokio::test]
+async fn create_if_absent_inserts_a_missing_value() {
+    let store = test_store();
+
+    let created = NativeSecretsStore::create_if_absent(
+        &store,
+        "user1",
+        CreateSecretParams::new("token", "fresh"),
+    )
+    .await
+    .unwrap();
+
+    assert!(created.is_some());
+    let stored = NativeSecretsStore::get_decrypted(&store, "user1", "token")
+        .await
+        .unwrap();
+    assert_eq!(stored.expose(), "fresh");
+}
+
+#[tokio::test]
+async fn create_if_absent_replaces_an_expired_value() {
+    let store = test_store();
+    let past = chrono::Utc::now() - chrono::Duration::seconds(60);
+    NativeSecretsStore::create(
+        &store,
+        "user1",
+        CreateSecretParams::new("token", "expired").with_expiry(past),
+    )
+    .await
+    .unwrap();
+
+    let created = NativeSecretsStore::create_if_absent(
+        &store,
+        "user1",
+        CreateSecretParams::new("token", "fresh"),
+    )
+    .await
+    .unwrap();
+
+    assert!(
+        created.is_some(),
+        "an expired row must not block a new value"
+    );
+    let stored = NativeSecretsStore::get_decrypted(&store, "user1", "token")
+        .await
+        .unwrap();
+    assert_eq!(stored.expose(), "fresh");
+}

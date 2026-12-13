@@ -4,6 +4,7 @@
 //! `Arc<dyn Database>` consumers continue to use.
 
 use core::future::Future;
+use std::sync::Arc;
 
 use uuid::Uuid;
 
@@ -11,6 +12,8 @@ use crate::context::JobState;
 use crate::db::SandboxEventType;
 use crate::db::params::DbFuture;
 use crate::error::DatabaseError;
+use crate::extensions::setup::EndpointBindingRepository;
+use crate::secrets::{SecretsCrypto, SecretsStore};
 
 use super::conversation::{ConversationStore, NativeConversationStore};
 use super::job::{JobStore, NativeJobStore};
@@ -53,6 +56,23 @@ pub trait Database:
     /// Typical call sites run migrations immediately after constructing the
     /// backend and before exposing it to the rest of the application.
     fn run_migrations<'a>(&'a self) -> DbFuture<'a, Result<(), DatabaseError>>;
+
+    /// Build this backend's encrypted secrets store, when one is available.
+    ///
+    /// The backend owns its pool or shared handle, so callers never handle a
+    /// backend-specific connection resource.
+    fn secrets_store(
+        &self,
+        crypto: Arc<SecretsCrypto>,
+    ) -> Option<Arc<dyn SecretsStore + Send + Sync>> {
+        let _ = crypto;
+        None
+    }
+
+    /// Build this backend's confidential endpoint-binding repository.
+    fn endpoint_binding_repository(&self) -> Option<Arc<dyn EndpointBindingRepository>> {
+        None
+    }
 }
 
 /// Native async sibling trait for concrete database implementations.
@@ -86,6 +106,20 @@ pub trait NativeDatabase:
     /// for the backend instance, which should not be used afterwards. Typical
     /// call sites run this once immediately after backend construction.
     fn run_migrations<'a>(&'a self) -> impl Future<Output = Result<(), DatabaseError>> + Send + 'a;
+
+    /// Native form of [`Database::secrets_store`].
+    fn secrets_store(
+        &self,
+        crypto: Arc<SecretsCrypto>,
+    ) -> Option<Arc<dyn SecretsStore + Send + Sync>> {
+        let _ = crypto;
+        None
+    }
+
+    /// Native form of [`Database::endpoint_binding_repository`].
+    fn endpoint_binding_repository(&self) -> Option<Arc<dyn EndpointBindingRepository>> {
+        None
+    }
 }
 
 /// Parameters for atomically persisting a terminal event and terminal status.

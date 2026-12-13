@@ -1,0 +1,33 @@
+---
+source: src/channels/web/types/setup_snapshots.rs
+expression: response
+---
+{
+  "success": true,
+  "message": "Configuration saved and tool 'jmap' activated.",
+  "activated": true,
+  "ready": true,
+  "readiness_known": true,
+  "outcomes": [
+    {
+      "field": "calendar",
+      "kind": "endpoint",
+      "outcome": "stored"
+    },
+    {
+      "field": "token",
+      "kind": "secret",
+      "outcome": "stored"
+    }
+  ],
+  "endpoints": [
+    {
+      "name": "calendar",
+      "kind": "caldav",
+      "prompt": "calendar URL",
+      "optional": false,
+      "state": "configured"
+    }
+  ],
+  "blockers": []
+}

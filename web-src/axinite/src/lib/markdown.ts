@@ -50,6 +50,7 @@ export function renderMarkdown(source: string): string {
   const lines = escaped.split("\n");
   const html: string[] = [];
   let block: BlockKind = "none";
+  let inCodeBlock = false;
   let paragraphBuffer: string[] = [];
 
   function closeBlock(): void {
@@ -117,8 +118,52 @@ export function renderMarkdown(source: string): string {
     return true;
   }
 
+  let fenceLength = 0;
+  let fenceChar = "";
+  let fenceIndent = 0;
+
   for (const raw of lines) {
     const line = raw.trimEnd();
+
+    // Fenced code first: its contents are verbatim, so a line such as
+    // `- delete` must not become a list item. CommonMark allows up to three
+    // leading spaces and both backtick and tilde fences; the info string may
+    // not repeat the fence character.
+    const opening = line.match(/^( {0,3})(`{3,}|~{3,})(.*)$/);
+    if (!inCodeBlock && opening) {
+      const marker = opening[2] ?? "";
+      const info = opening[3] ?? "";
+      const markerChar = marker[0] ?? "";
+      // Only a backtick fence forbids its own character in the info string.
+      const infoInvalid = markerChar === "`" && info.includes("`");
+      if (!infoInvalid) {
+        flushParagraph();
+        closeBlock();
+        html.push("<pre><code>");
+        inCodeBlock = true;
+        fenceLength = marker.length;
+        fenceChar = markerChar;
+        fenceIndent = (opening[1] ?? "").length;
+        continue;
+      }
+    }
+    if (inCodeBlock) {
+      const closing = line.match(/^ {0,3}(`{3,}|~{3,})[ \t]*$/);
+      const closingMarker = closing?.[1] ?? "";
+      if (
+        closingMarker[0] === fenceChar &&
+        closingMarker.length >= fenceLength
+      ) {
+        html.push("</code></pre>");
+        inCodeBlock = false;
+        fenceLength = 0;
+        fenceChar = "";
+        fenceIndent = 0;
+        continue;
+      }
+      html.push(stripFenceIndent(line, fenceIndent));
+      continue;
+    }
 
     if (handleTableRow(line)) continue;
 
@@ -162,8 +207,40 @@ export function renderMarkdown(source: string): string {
     paragraphBuffer.push(inlineMarkup(line));
   }
 
+  if (inCodeBlock) {
+    html.push("</code></pre>");
+  }
   flushParagraph();
   closeBlock();
 
   return html.join("\n");
+}
+
+/**
+ * Remove up to `indent` leading indentation columns, preserving deeper
+ * indentation.
+ *
+ * CommonMark measures block indentation in columns with four-column tab stops,
+ * so a leading tab can be partially consumed: the consumed columns go, and the
+ * unconsumed columns of that tab become spaces. Tabs after the first
+ * non-whitespace character are internal and stay verbatim.
+ */
+function stripFenceIndent(line: string, indent: number): string {
+  let column = 0;
+  let index = 0;
+  while (index < line.length && column < indent) {
+    const char = line[index];
+    if (char === " ") {
+      column += 1;
+      index += 1;
+      continue;
+    }
+    if (char !== "\t") break;
+    column += 4 - (column % 4);
+    index += 1;
+    if (column > indent) {
+      return " ".repeat(column - indent) + line.slice(index);
+    }
+  }
+  return line.slice(index);
 }

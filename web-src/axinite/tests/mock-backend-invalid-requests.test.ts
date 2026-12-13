@@ -16,6 +16,10 @@ type InvalidRequestCase = {
   path: string;
   body: string;
   snapshot?: StateSnapshot;
+  /** Expected HTTP status; other routes reject with 400. */
+  expectedStatus?: number;
+  /** Setup rejections are HTTP 200 with a safe category. */
+  category?: string;
 };
 
 function postRequest(path: string, body: string): Request {
@@ -231,6 +235,8 @@ const invalidRequests: InvalidRequestCase[] = [
   },
   {
     name: "extension setup rejects malformed JSON",
+    expectedStatus: 200,
+    category: "malformed_request",
     path: "/api/extensions/jmap/setup",
     body: malformedJson,
     snapshot: (state) =>
@@ -241,21 +247,57 @@ const invalidRequests: InvalidRequestCase[] = [
   },
   {
     name: "extension setup rejects a missing secrets field",
+    expectedStatus: 200,
+    category: "malformed_request",
     path: "/api/extensions/jmap/setup",
     body: "{}",
     snapshot: (state) => serializeSnapshot(state.getExtensionSetup("jmap")),
   },
   {
     name: "extension setup rejects a non-object secrets field",
+    expectedStatus: 200,
+    category: "malformed_request",
     path: "/api/extensions/jmap/setup",
     body: JSON.stringify({ secrets: [] }),
     snapshot: (state) => serializeSnapshot(state.getExtensionSetup("jmap")),
   },
   {
     name: "extension setup rejects non-string secret values",
+    expectedStatus: 200,
+    category: "malformed_request",
     path: "/api/extensions/jmap/setup",
     body: JSON.stringify({ secrets: { username: 12 } }),
     snapshot: (state) => serializeSnapshot(state.getExtensionSetup("jmap")),
+  },
+  {
+    name: "extension setup rejects an unknown member",
+    path: "/api/extensions/jmap/setup",
+    body: JSON.stringify({ secrets: {}, extra: true }),
+    expectedStatus: 200,
+    category: "malformed_request",
+  },
+  {
+    name: "extension setup rejects an insecure endpoint",
+    path: "/api/extensions/jmap/setup",
+    body: JSON.stringify({
+      secrets: {},
+      endpoints: { set: { calendar: "http://127.0.0.1/calendar" } },
+    }),
+    expectedStatus: 200,
+    category: "endpoint_insecure_scheme",
+  },
+  {
+    name: "extension setup rejects a duplicate endpoint operation",
+    path: "/api/extensions/jmap/setup",
+    body: JSON.stringify({
+      secrets: {},
+      endpoints: {
+        set: { calendar: "https://mail.example.com/caldav" },
+        clear: ["calendar"],
+      },
+    }),
+    expectedStatus: 200,
+    category: "duplicate_operation",
   },
   {
     name: "skill search rejects malformed JSON",
@@ -311,22 +353,38 @@ const invalidRequests: InvalidRequestCase[] = [
 ];
 
 describe("mock-backend request validation", () => {
-  it.each(invalidRequests)("$name", async ({ path, body, snapshot }) => {
-    const state = new MockBackendState();
-    const before = snapshot?.(state);
-    const effects = observeStateEffects(state);
+  it.each(invalidRequests)(
+    "$name",
+    async ({ path, body, snapshot, expectedStatus, category }) => {
+      const state = new MockBackendState();
+      const before = snapshot?.(state);
+      const effects = observeStateEffects(state);
 
-    try {
-      const response = await handleMockRequest(postRequest(path, body), state);
+      try {
+        const response = await handleMockRequest(
+          postRequest(path, body),
+          state
+        );
 
-      expect(response.status).toBe(400);
-      effects.assertUnchanged();
-      if (snapshot) {
-        expect(snapshot(state)).toBe(before);
+        expect(response.status).toBe(expectedStatus ?? 400);
+        if (category) {
+          // SAFETY: this fixture owns both ends; the mock's rejection shape
+          // is asserted by the fields read below.
+          const payload = (await response.json()) as {
+            success: boolean;
+            category: string;
+          };
+          expect(payload.success).toBe(false);
+          expect(payload.category).toBe(category);
+        }
+        effects.assertUnchanged();
+        if (snapshot) {
+          expect(snapshot(state)).toBe(before);
+        }
+      } finally {
+        effects.dispose();
+        state.dispose();
       }
-    } finally {
-      effects.dispose();
-      state.dispose();
     }
-  });
+  );
 });

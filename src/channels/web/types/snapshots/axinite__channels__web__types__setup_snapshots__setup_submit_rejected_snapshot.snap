@@ -1,0 +1,15 @@
+---
+source: src/channels/web/types/setup_snapshots.rs
+expression: response
+---
+{
+  "success": false,
+  "message": "Setup rejected: endpoint_insecure_scheme",
+  "activated": false,
+  "category": "endpoint_insecure_scheme",
+  "ready": false,
+  "readiness_known": false,
+  "outcomes": [],
+  "endpoints": [],
+  "blockers": []
+}

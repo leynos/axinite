@@ -338,12 +338,16 @@ Workspace memory sits on top of that database abstraction. It provides a
 filesystem-like hierarchy of Markdown documents, chunking, embedding support,
 and hybrid search. The workspace is therefore both a user-facing memory system
 and the storage layer behind agentic context features such as seeded runbooks
-and memory search tools. The same bootstrap path also uses backend-specific
-handles to build the encrypted secrets store, because secret persistence still
-needs direct access to concrete PostgreSQL or libSQL resources even though the
-rest of the host prefers the generic database abstraction. The new database
-integration reference is the place to look for backend-specific trade-offs such
-as pooled PostgreSQL access, libSQL replica modes, and the current search-path
+and memory search tools. The database builds its satellite stores through the
+same port: `Database::secrets_store` returns the encrypted secrets store and
+`Database::endpoint_binding_repository` returns the confidential
+endpoint-binding repository, so callers never hold a PostgreSQL pool or a
+libSQL handle. The generic `Database` abstraction therefore remains the
+preferred way to reach persistence; see
+[typed extension setup and endpoint bindings](developers-guide.md#43-typed-extension-setup-and-endpoint-bindings)
+for the setup flow built on that repository. The new database integration
+reference is the place to look for backend-specific trade-offs such as pooled
+PostgreSQL access, libSQL replica modes, and the current search-path
 differences between `pgvector` and libSQL FTS. The provider matrix, config
 rules, and workspace-level embedding flow live in
 `docs/embedding-integrations.md`.
@@ -375,6 +379,47 @@ outside this overview. New extension work should follow
 `docs/writing-web-assembly-tools-for-axinite.md`, which names `wit/tool.wit` and
 `wit/channel.wit` as the host contracts and requires `0.3.0` WIT metadata for
 rebuilt extensions.
+
+#### Setup and confidential endpoint bindings
+
+Setup is its own hexagon inside the extension subsystem. The manifest is the
+driving side: `src/extensions/manager/setup_manifest.rs` normalizes both the
+legacy `required_secrets` form and typed `fields` into declarations. A
+submission is planned by the pure `plan_setup` before anything is written, then
+executed by `ExtensionManager`, which seals endpoint values through
+`EndpointBindingService` and writes them through the
+`EndpointBindingRepository` port. PostgreSQL and libSQL adapters both satisfy
+one contract, so a policy fix cannot land in one backend and be missed in the
+other.
+
+The second driven port is `SetupProviderValidator`. Its `normalize` hook runs
+before planning over the submitted operations, and its `validate` hook runs
+after planning and before any effect over the complete ordered effect list;
+both include endpoint-bearing operations, so an adapter may see a validated
+endpoint URL. Adapters must not log, return, or persist endpoint values, and
+must rewrite only fields owned by the named extension. The Telegram adapter
+lives under `src/extensions/adapters/` and is the only setup path that makes an
+outbound provider request. A definitive refusal carries the value-free
+`TOKEN_REJECTED_CATEGORY`, while an unavailable validation stops the submission
+before the first write.
+
+Three ownership rules follow from that shape:
+
+- Endpoint values are write-only. A setup submission request necessarily
+  carries the value the user typed; no response DTO, status type, log line,
+  event, or guest/model-visible surface carries one. Inside the host, the
+  plaintext exists while a submitted URL is validated and sealed, between
+  decryption and the request that needs a stored value, and while a status read
+  authenticates a stored value — the last without any outbound request.
+- The stores are the only source of readiness. `SetupSnapshot` re-reads them
+  before reporting, and a store failure is an error rather than an absence.
+- Activation follows readiness. A channel or tool activates only when every
+  required declaration is satisfied, and a tool's OAuth grant survives an
+  endpoint-only edit.
+
+The endpoint-binding service is deliberately kind-agnostic. A future endpoint
+kind adds a declaration and, if it changes what URLs are acceptable, a new
+validation policy version; it does not add a second sealing path.
 
 ### 4.5 Safety and sandbox boundaries
 
@@ -511,8 +556,10 @@ maintainer should understand before reshaping the system.
   of truth: the host runtime, registry metadata, WIT contracts, bundled
   artefacts, and persisted activation state must stay aligned.
 - The database abstraction narrows backend leakage, but not all persistence
-  behaviours are equally simple across PostgreSQL and libSQL. The codebase
-  still carries backend-aware handles where secrets and migrations need them.
+  behaviours are equally simple across PostgreSQL and libSQL. The connect
+  helpers still run migrations on the concrete backend, and
+  `connect_with_handles()` returns a `DatabaseHandles` bundle for the few
+  callers that build a store outside the `Database` port.
 
 ## 7. References
 

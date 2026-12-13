@@ -1,0 +1,10 @@
+---
+source: src/channels/web/types/setup_snapshots.rs
+expression: success
+---
+{
+  "type": "auth_completed",
+  "extension_name": "jmap",
+  "success": true,
+  "message": "Configuration saved and tool 'jmap' activated."
+}

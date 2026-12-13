@@ -59,6 +59,9 @@ fn extension_manager_fixture() -> ExtensionManagerFixture {
                 user_id: "test".to_string(),
                 store: None,
                 catalog_entries: Vec::new(),
+                endpoint_bindings: None,
+                provider_validator: Arc::new(axinite::extensions::setup::NoopProviderValidator),
+                env_context: axinite::config::EnvContext::default(),
             },
         )),
     }

@@ -249,6 +249,24 @@ impl NativeDatabase for LibSqlBackend {
         libsql_migrations::run_incremental(&conn).await?;
         Ok(())
     }
+
+    fn secrets_store(
+        &self,
+        crypto: Arc<crate::secrets::SecretsCrypto>,
+    ) -> Option<Arc<dyn crate::secrets::SecretsStore + Send + Sync>> {
+        Some(Arc::new(crate::secrets::LibSqlSecretsStore::new(
+            self.shared_db(),
+            crypto,
+        )))
+    }
+
+    fn endpoint_binding_repository(
+        &self,
+    ) -> Option<Arc<dyn crate::extensions::setup::EndpointBindingRepository>> {
+        Some(Arc::new(
+            crate::db::endpoint_bindings::LibSqlEndpointBindingRepository::new(self.shared_db()),
+        ))
+    }
 }
 
 #[cfg(test)]
