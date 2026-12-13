@@ -336,7 +336,7 @@ Table 4. Current backend comparison.
 | External service needed       | Yes                                                               | No for local mode; optional for Turso replica mode                                          |
 | Connection strategy           | Shared async pool                                                 | Fresh connection per operation                                                              |
 | Migration engine              | `refinery` over numbered SQL files                                | Consolidated schema plus `_migrations`-tracked incremental Rust-side runner                 |
-| Secrets and endpoint-bindings | Built through `Database` port; no handle retained                 | Built through `Database` port; no handle retained                                           |
+| Secrets and endpoint-bindings | Built by the backend through `Database` port methods              | Built by the backend through `Database` port methods                                        |
 | WASM satellite stores         | Reuse cloned pool handles                                         | Reuse shared database handle, then open fresh connections                                   |
 | Keyword search                | PostgreSQL `tsvector` plus GIN                                    | FTS5 virtual table plus triggers                                                            |
 | Vector search                 | pgvector cosine distance, now without the old HNSW index after V9 | Indexed `vector_top_k(...)` when available, otherwise brute-force cosine similarity in Rust |

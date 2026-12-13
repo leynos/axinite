@@ -78,3 +78,11 @@ being updated.
 The proof uses no `assume`, `admit`, or external body. It does not reason about
 URL syntax, ciphertext, or database atomicity; those are covered by unit,
 contract, and integration tests.
+
+`src/extensions/setup/endpoint.rs` is therefore deliberately **not** in
+`MAPPED_FILES`. `plan_setup` calls `validate_endpoint_url` to produce its
+`InvalidEndpoint` rejection — the `plan_checked = None` arm above — but the
+model's acceptance relation abstracts a URL to a payload atom and has no
+URL-syntax predicate to refine. Mapping the file would assert a correspondence
+the proof cannot discharge, so the classifier's behaviour is pinned by the
+`endpoint_tests` case table and the differential bridge tests instead.

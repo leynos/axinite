@@ -175,16 +175,30 @@ impl SetupApplication {
     }
 
     /// Per-field outcomes in execution order.
+    ///
+    /// # Returns
+    ///
+    /// One report per submitted field, in the order the effects ran. A report
+    /// may carry a failed, indeterminate, or skipped outcome.
     pub fn outcomes(&self) -> &[FieldOutcomeReport] {
         &self.outcomes
     }
 
     /// Status recomputed from the stores after execution.
+    ///
+    /// # Returns
+    ///
+    /// The read-back snapshot. Its readiness is only trustworthy when
+    /// [`Self::readiness_known`] is `true`.
     pub fn snapshot(&self) -> &SetupSnapshot {
         &self.snapshot
     }
 
     /// Whether the extension was activated.
+    ///
+    /// # Returns
+    ///
+    /// `true` only when activation ran and the extension is live.
     pub fn activated(&self) -> bool {
         self.activated
     }
@@ -200,11 +214,22 @@ impl SetupApplication {
     }
 
     /// The read-back failure, when there was one.
+    ///
+    /// # Returns
+    ///
+    /// The value-free failure text when the post-write state could not be
+    /// read; `None` otherwise.
     pub fn error(&self) -> Option<&str> {
         self.error.as_deref()
     }
 
     /// Whether the submission completed without an ambiguous outcome.
+    ///
+    /// # Returns
+    ///
+    /// `false` when the read-back failed or any field outcome is failed,
+    /// indeterminate, or skipped. Callers must not report success without
+    /// this.
     pub fn succeeded(&self) -> bool {
         self.readiness_known
             && self.error.is_none()
@@ -215,6 +240,11 @@ impl SetupApplication {
     }
 
     /// OAuth URL to complete, when activation started one.
+    ///
+    /// # Returns
+    ///
+    /// The provider URL when the submission began an OAuth flow; `None`
+    /// otherwise.
     pub fn auth_url(&self) -> Option<&str> {
         self.auth_url.as_deref()
     }
@@ -276,6 +306,11 @@ impl SetupApplication {
     ///
     /// Activation purges a tool's OAuth grant only when this is true, so an
     /// endpoint-only edit keeps the existing token.
+    ///
+    /// # Returns
+    ///
+    /// `true` when a credential write was attempted, including one whose
+    /// acknowledgement was lost.
     pub fn credentials_changed(&self) -> bool {
         self.credentials_changed
     }

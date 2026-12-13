@@ -1,9 +1,16 @@
 //! Extension setup DTOs: schema, tagged operations, and per-field outcomes.
 //!
 //! Endpoint values are write-only over the wire: a request may carry one, but
-//! no response type here has a field for it.
+//! no response type here has a field for it. The response projections use
+//! small closed enums ([`EndpointStateInfo`], [`SetupFieldKind`],
+//! [`SetupBlockerReason`], [`SetupFieldOutcome`]) rather than free-form
+//! strings, so a new domain variant is a compile error at the projection
+//! instead of an unchecked literal that clients cannot rely on.
 
 use serde::{Deserialize, Serialize};
+
+use crate::extensions::manager::{BlockerReason, FieldOutcome};
+use crate::extensions::setup::{EndpointState, FieldKey};
 
 /// Setup schema for one extension: the fields it asks the user to provide.
 #[derive(Debug, Serialize)]
@@ -51,8 +58,9 @@ pub struct EndpointFieldInfo {
     pub prompt: String,
     /// Whether the endpoint may be left unset.
     pub optional: bool,
-    /// `missing`, `configured`, `stale`, or `corrupt`.
-    pub state: String,
+    /// Declared endpoint state, serialized as `missing`, `configured`,
+    /// `stale`, or `corrupt`.
+    pub state: EndpointStateInfo,
 }
 
 /// One declaration that blocks setup readiness.
@@ -60,10 +68,10 @@ pub struct EndpointFieldInfo {
 pub struct SetupBlockerInfo {
     /// Declared field name.
     pub field: String,
-    /// `secret` or `endpoint`.
-    pub kind: String,
-    /// `missing`, `stale`, or `corrupt`.
-    pub reason: String,
+    /// Which declaration kind blocks readiness.
+    pub kind: SetupFieldKind,
+    /// Why the declaration blocks readiness.
+    pub reason: SetupBlockerReason,
 }
 
 /// Endpoint operations submitted with a setup request.
@@ -189,8 +197,116 @@ pub struct ExtensionSetupSubmitResponse {
 pub struct SetupOutcomeInfo {
     /// Declared field name.
     pub field: String,
-    /// `secret` or `endpoint`.
-    pub kind: String,
-    /// `stored`, `kept`, `cleared`, `failed`, `indeterminate`, or `skipped`.
-    pub outcome: String,
+    /// Which declaration kind the outcome belongs to.
+    pub kind: SetupFieldKind,
+    /// What happened to the submitted value.
+    pub outcome: SetupFieldOutcome,
+}
+
+/// The declaration kind a setup field addresses.
+///
+/// Serialized as `secret` or `endpoint`. Converting from [`FieldKey`] means a
+/// new key variant cannot silently fall through to an unrelated label.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SetupFieldKind {
+    /// A credential declaration.
+    Secret,
+    /// A confidential endpoint declaration.
+    Endpoint,
+}
+
+impl From<&FieldKey> for SetupFieldKind {
+    fn from(key: &FieldKey) -> Self {
+        match key {
+            FieldKey::Secret(_) => Self::Secret,
+            FieldKey::Endpoint(_) => Self::Endpoint,
+        }
+    }
+}
+
+/// The computed state of one declared endpoint.
+///
+/// Serialized as `missing`, `configured`, `stale`, or `corrupt`. A declaration
+/// with no stored row is missing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EndpointStateInfo {
+    /// No binding is stored, or the endpoint is undeclared.
+    Missing,
+    /// A binding exists and authenticates against its declaration.
+    Configured,
+    /// A binding exists but no longer matches its declaration.
+    Stale,
+    /// A binding exists but cannot be authenticated.
+    Corrupt,
+}
+
+impl From<Option<EndpointState>> for EndpointStateInfo {
+    fn from(state: Option<EndpointState>) -> Self {
+        match state {
+            None | Some(EndpointState::Missing) => Self::Missing,
+            Some(EndpointState::Configured) => Self::Configured,
+            Some(EndpointState::Stale) => Self::Stale,
+            Some(EndpointState::Corrupt) => Self::Corrupt,
+        }
+    }
+}
+
+/// Why a declaration currently blocks setup readiness.
+///
+/// Serialized as `missing`, `stale`, or `corrupt`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SetupBlockerReason {
+    /// No value or binding is stored.
+    Missing,
+    /// The stored binding no longer matches its declaration.
+    Stale,
+    /// The stored binding cannot be authenticated.
+    Corrupt,
+}
+
+impl From<BlockerReason> for SetupBlockerReason {
+    fn from(reason: BlockerReason) -> Self {
+        match reason {
+            BlockerReason::Missing => Self::Missing,
+            BlockerReason::Stale => Self::Stale,
+            BlockerReason::Corrupt => Self::Corrupt,
+        }
+    }
+}
+
+/// The outcome of one submitted field.
+///
+/// Serialized as `stored`, `kept`, `cleared`, `failed`, `indeterminate`, or
+/// `skipped`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SetupFieldOutcome {
+    /// The value was written and acknowledged.
+    Stored,
+    /// A blank secret submission left the stored value unchanged.
+    Kept,
+    /// The binding was removed and acknowledged.
+    Cleared,
+    /// The write was refused before it could commit.
+    Failed,
+    /// The write may or may not have committed.
+    Indeterminate,
+    /// The effect did not run because an earlier effect failed.
+    Skipped,
+}
+
+impl From<FieldOutcome> for SetupFieldOutcome {
+    fn from(outcome: FieldOutcome) -> Self {
+        match outcome {
+            FieldOutcome::Stored => Self::Stored,
+            FieldOutcome::Kept => Self::Kept,
+            FieldOutcome::Cleared => Self::Cleared,
+            FieldOutcome::Failed => Self::Failed,
+            FieldOutcome::Indeterminate => Self::Indeterminate,
+            FieldOutcome::Skipped => Self::Skipped,
+        }
+    }
 }

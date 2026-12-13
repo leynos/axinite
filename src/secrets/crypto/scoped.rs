@@ -210,14 +210,21 @@ mod tests {
         );
     }
 
+    // Both directions seal and open with empty associated data, so only a
+    // mismatch between the two HKDF info strings can make the open fail. A
+    // regression that makes those info strings equal must therefore break
+    // these tests, not merely the AAD check they would otherwise trip first.
     #[test]
     fn endpoint_ciphertext_is_not_a_credential_ciphertext() {
         let crypto = crypto();
         let (encrypted, salt) = crypto
-            .encrypt_endpoint_binding(b"https://mail.example.com/", AAD)
+            .encrypt_endpoint_binding(b"https://mail.example.com/", b"")
             .expect("seal");
 
-        assert!(crypto.decrypt(&encrypted, &salt).is_err());
+        assert!(
+            crypto.decrypt(&encrypted, &salt).is_err(),
+            "a credential read must not open an endpoint ciphertext"
+        );
     }
 
     #[test]
@@ -227,8 +234,9 @@ mod tests {
 
         assert!(
             crypto
-                .decrypt_endpoint_binding(&encrypted, &salt, AAD)
-                .is_err()
+                .decrypt_endpoint_binding(&encrypted, &salt, b"")
+                .is_err(),
+            "an endpoint read must not open a credential ciphertext"
         );
     }
 

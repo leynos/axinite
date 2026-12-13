@@ -152,7 +152,8 @@ async fn an_unparsable_capabilities_file_is_not_ready() {
         .await
         .expect_err("an unreadable installed manifest is not an absence");
     assert!(
-        matches!(&error, ExtensionError::Other(message) if message.contains("cannot be parsed")),
+        matches!(&error, ExtensionError::Other(message)
+            if message.contains("invalid capabilities file")),
         "the failure names the manifest: {error}"
     );
 }
@@ -338,39 +339,5 @@ async fn a_missing_capabilities_file_is_vacuously_ready() {
             .await
             .expect("readiness"),
         "no declarations means no unmet requirement"
-    );
-}
-
-/// A tool that declares its OAuth client credentials only through typed
-/// `fields`.
-const TYPED_OAUTH_MANIFEST: &str = r#"{
-  "auth": {
-    "secret_name": "google_oauth_token",
-    "oauth": {
-      "authorization_url": "https://example.com/authorize",
-      "token_url": "https://example.com/token"
-    }
-  },
-  "setup": {
-    "fields": [
-      {"type": "secret", "name": "google_client_id", "prompt": "Google OAuth client identifier"},
-      {"type": "secret", "name": "google_client_secret", "prompt": "Google OAuth client secret value"}
-    ]
-  }
-}"#;
-
-#[tokio::test]
-async fn typed_oauth_client_credentials_are_found() {
-    let fixture = build_fixture("jmap", TYPED_OAUTH_MANIFEST);
-
-    let (client_id, client_secret) = fixture.manager.find_setup_credential_names("jmap").await;
-
-    assert_eq!(
-        client_id.map(|(name, _)| name).as_deref(),
-        Some("google_client_id")
-    );
-    assert_eq!(
-        client_secret.map(|(name, _)| name).as_deref(),
-        Some("google_client_secret")
     );
 }

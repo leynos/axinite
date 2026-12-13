@@ -22,13 +22,23 @@ import {
 } from "solid-js";
 import { isHttpsUrl, openExternalUrl } from "@/components/chat-cards";
 import { ExtensionPairing } from "@/components/extension-pairing";
+import {
+  ConfigurePanel,
+  clearedEndpointNames,
+  collectOutcomeFields,
+  endpointSetValues,
+  outcomeSummary,
+  type TranslateFn,
+  withoutSubmittedClears,
+  withoutSubmittedClearsFor,
+  withoutSubmittedEntries,
+  withoutSubmittedFields,
+} from "@/components/extension-setup-panel";
 import { WasmChannelStepper } from "@/components/wasm-channel-stepper";
 import type {
-  EndpointFieldInfo,
   ExtensionInfo,
   ExtensionSetupRequest,
   ExtensionSetupSubmitResponse,
-  SecretFieldInfo,
   SetupOutcomeInfo,
 } from "@/lib/api/contracts";
 import {
@@ -44,14 +54,6 @@ import {
 import { useI18n } from "@/lib/i18n/provider";
 import { capitalize, pascalCase } from "@/lib/string-case";
 
-// Translation accessor mirroring the shape returned by `useI18n`. Subcomponents
-// receive it explicitly so their JSX stays reactive without reaching into the
-// parent scope.
-type TranslateFn = (
-  key: string,
-  options?: Record<string, string | number>
-) => string;
-
 const KIND_CLASS = new Map<string, string>([
   ["grpcm", "pill pill--info"],
   ["mcp", "pill pill--success"],
@@ -66,26 +68,61 @@ const STATUS_CLASS = new Map<string, string>([
   ["inactive", "catalogue-status-dot"],
 ]);
 
-function isMcpExtensionKind(kind: string): boolean {
-  return kind === "mcp" || kind === "mcp_server";
+/**
+ * The extension's runtime family, derived from its wire kind string.
+ *
+ * Collapsing the aliases once keeps every later comparison between values of
+ * one closed set rather than between free-form strings.
+ */
+type ExtensionFamily = "mcp" | "wasm" | "relay" | "other";
+
+/** An extension's wire kind, kept as one value rather than loose strings. */
+class ExtensionKindValue {
+  readonly text: string;
+
+  constructor(text: string) {
+    this.text = text;
+  }
+
+  family(): ExtensionFamily {
+    switch (this.text) {
+      case "mcp":
+      case "mcp_server": {
+        return "mcp";
+      }
+      case "wasm":
+      case "wasm_tool":
+      case "wasm_channel": {
+        return "wasm";
+      }
+      case "channel_relay":
+      case "relay": {
+        return "relay";
+      }
+      default: {
+        return "other";
+      }
+    }
+  }
+
+  matches(other: ExtensionKindValue): boolean {
+    if (this.text === other.text) {
+      return true;
+    }
+    const family = this.family();
+    return family !== "other" && family === other.family();
+  }
 }
 
-function isWasmExtensionKind(kind: string): boolean {
-  return kind === "wasm" || kind === "wasm_tool" || kind === "wasm_channel";
+function extensionKind(kind: string): ExtensionKindValue {
+  return new ExtensionKindValue(kind);
 }
 
 function kindMatchesRegistry(
-  extensionKind: string,
-  registryKind: string
+  installedKind: ExtensionKindValue,
+  registryKind: ExtensionKindValue
 ): boolean {
-  if (extensionKind === registryKind) {
-    return true;
-  }
-
-  return (
-    (isMcpExtensionKind(extensionKind) && isMcpExtensionKind(registryKind)) ||
-    (isWasmExtensionKind(extensionKind) && isWasmExtensionKind(registryKind))
-  );
+  return installedKind.matches(registryKind);
 }
 
 function tagList(extension: ExtensionInfo): string[] {
@@ -112,16 +149,18 @@ function extensionDisplayName(extension: ExtensionInfo): string {
   return extension.display_name ?? extension.name;
 }
 
-function extensionKindLabel(t: TranslateFn, kind: string): string {
-  if (isMcpExtensionKind(kind)) {
-    return t("extensions-kind-mcp");
+function extensionKindLabel(t: TranslateFn, kind: ExtensionKindValue): string {
+  switch (kind.family()) {
+    case "mcp": {
+      return t("extensions-kind-mcp");
+    }
+    case "wasm": {
+      return t("extensions-kind-wasm");
+    }
+    default: {
+      return capitalize(kind.text).toLowerCase();
+    }
   }
-
-  if (isWasmExtensionKind(kind)) {
-    return t("extensions-kind-wasm");
-  }
-
-  return capitalize(kind).toLowerCase();
 }
 
 function appendKeyCell(row: HTMLTableRowElement, text: string) {
@@ -186,7 +225,7 @@ function InstalledExtensionCard(props: InstalledExtensionCardProps) {
           <span
             class={KIND_CLASS.get(props.extension.kind) ?? "pill pill--neutral"}
           >
-            {extensionKindLabel(props.t, props.extension.kind)}
+            {extensionKindLabel(props.t, extensionKind(props.extension.kind))}
           </span>
         </div>
         <div class="catalogue-card__meta">
@@ -258,362 +297,6 @@ function InstalledExtensionCard(props: InstalledExtensionCardProps) {
         />
       </Show>
     </article>
-  );
-}
-
-type ConfigurePanelProps = {
-  name: string;
-  canSave: boolean;
-  loaded: boolean;
-  secrets: SecretFieldInfo[];
-  secretValues: Record<string, string>;
-  endpoints: EndpointFieldInfo[];
-  endpointValues: Record<string, string>;
-  endpointClears: Record<string, boolean>;
-  resultMessage: string | undefined;
-  t: TranslateFn;
-  onSecretChange: (fieldName: string, value: string) => void;
-  onEndpointChange: (fieldName: string, value: string) => void;
-  onEndpointClear: (fieldName: string, checked: boolean) => void;
-  onSave: () => void;
-  onCancel: () => void;
-};
-
-/** Placeholder that tells the user what the stored endpoint state means. */
-function endpointPlaceholder(field: EndpointFieldInfo, t: TranslateFn): string {
-  if (field.state === "configured") {
-    return t("extensions-setup-endpoint-replace-hint");
-  }
-  if (field.state === "stale" || field.state === "corrupt") {
-    return t("extensions-setup-endpoint-attention");
-  }
-  return field.prompt;
-}
-
-/**
- * Endpoint replacements to submit: non-empty and not marked for clearing.
- *
- * Built with `Object.fromEntries` so a manifest-declared name such as
- * `__proto__` becomes an own data property instead of invoking the prototype
- * setter.
- */
-export function endpointSetValues(
-  values: Record<string, string>,
-  clears: Record<string, boolean>
-) {
-  const set: Array<[string, string]> = [];
-  for (const [name, value] of Object.entries(values)) {
-    const trimmed = value.trim();
-    if (trimmed.length > 0 && clears[name] !== true) {
-      set.push([name, trimmed]);
-    }
-  }
-  return Object.fromEntries(set);
-}
-
-/**
- * Describe a submission's result, naming per-field outcomes when they are not
- * all successful.
- *
- * The message never contains a submitted value; it names fields and outcomes
- * only, which is what a user needs to decide what to retry.
- */
-function outcomeSummary(
-  result: ExtensionSetupSubmitResponse,
-  t: TranslateFn
-): string {
-  const notable = result.outcomes.filter(
-    (outcome) => outcome.outcome !== "stored" && outcome.outcome !== "cleared"
-  );
-  if (notable.length === 0) {
-    return result.message;
-  }
-  const described = notable
-    .map(
-      (outcome) =>
-        `${outcome.field}: ${t(`extensions-setup-outcome-${outcome.outcome}`)}`
-    )
-    .join(", ");
-  return `${result.message} (${described})`;
-}
-
-/** Endpoint names marked for an explicit clear. */
-function clearedEndpointNames(clears: Record<string, boolean>): string[] {
-  return Object.entries(clears)
-    .filter(([, cleared]) => cleared)
-    .map(([name]) => name);
-}
-
-/**
- * Copy a draft map without the entries whose value still matches the
- * submission. Entries the user changed while the request was in flight are
- * kept.
- */
-function withoutSubmittedEntries<T>(
-  current: Record<string, T>,
-  submitted: Record<string, T>
-) {
-  const next = { ...current };
-  for (const [key, value] of Object.entries(submitted)) {
-    if (next[key] === value) {
-      delete next[key];
-    }
-  }
-  return next;
-}
-
-/** Field names whose outcome satisfies the predicate. */
-function collectOutcomeFields(
-  outcomes: SetupOutcomeInfo[],
-  predicate: (outcome: SetupOutcomeInfo) => boolean
-) {
-  const fields = new Set<string>();
-  for (const outcome of outcomes) {
-    if (predicate(outcome)) {
-      fields.add(outcome.field);
-    }
-  }
-  return fields;
-}
-
-/** Drop the submitted entries for the given fields when still unchanged. */
-function withoutSubmittedFields<T>(
-  current: Record<string, T>,
-  submitted: Record<string, T>,
-  fields: Set<string>
-) {
-  const next = { ...current };
-  for (const field of fields) {
-    const value = submitted[field];
-    if (value !== undefined && next[field] === value) {
-      delete next[field];
-    }
-  }
-  return next;
-}
-
-/** Drop the submitted clear flags for the given fields. */
-function withoutSubmittedClearsFor(
-  current: Record<string, boolean>,
-  submitted: Record<string, boolean>,
-  fields: Set<string>
-) {
-  const next = { ...current };
-  for (const field of fields) {
-    if (submitted[field]) {
-      delete next[field];
-    }
-  }
-  return next;
-}
-
-/** Drop the submitted clear flags, keeping any toggled after submission. */
-function withoutSubmittedClears(
-  current: Record<string, boolean>,
-  submitted: Record<string, boolean>
-) {
-  const next = { ...current };
-  for (const [key, cleared] of Object.entries(submitted)) {
-    if (cleared) {
-      delete next[key];
-    }
-  }
-  return next;
-}
-
-type SecretFieldProps = {
-  field: SecretFieldInfo;
-  onSecretChange: (fieldName: string, value: string) => void;
-  t: TranslateFn;
-  values: Record<string, string>;
-};
-
-/** One masked credential input with its stored-value indicator. */
-function SecretField(props: SecretFieldProps) {
-  return (
-    <div class="catalogue-form">
-      <label class="catalogue-form__label" for={`setup-${props.field.name}`}>
-        {props.field.prompt}
-      </label>
-      <div class="catalogue-form__row catalogue-form__row--indicator">
-        <input
-          autocomplete="new-password"
-          class="catalogue-form__input"
-          id={`setup-${props.field.name}`}
-          onInput={(event) =>
-            props.onSecretChange(props.field.name, event.currentTarget.value)
-          }
-          placeholder={
-            props.field.provided
-              ? props.t("extensions-setup-provided-hint")
-              : props.field.prompt
-          }
-          type="password"
-          value={props.values[props.field.name] ?? ""}
-        />
-        <Show when={props.field.provided}>
-          <span
-            aria-label={props.t("extensions-setup-stored")}
-            class="catalogue-form__provided-icon"
-            role="img"
-          >
-            ✓
-          </span>
-        </Show>
-      </div>
-    </div>
-  );
-}
-
-type EndpointFieldProps = {
-  clears: Record<string, boolean>;
-  field: EndpointFieldInfo;
-  onEndpointChange: (fieldName: string, value: string) => void;
-  onEndpointClear: (fieldName: string, checked: boolean) => void;
-  t: TranslateFn;
-  values: Record<string, string>;
-};
-
-/**
- * One confidential endpoint input with its clear control and status.
- *
- * The stored URL is never rendered: only its state appears, so a reload cannot
- * leak the value back to the browser.
- */
-function EndpointField(props: EndpointFieldProps) {
-  const cleared = () => props.clears[props.field.name] === true;
-  return (
-    <div class="catalogue-form">
-      <label
-        class="catalogue-form__label"
-        for={`setup-endpoint-${props.field.name}`}
-      >
-        {props.field.prompt}
-        <Show when={props.field.optional}>
-          <span class="catalogue-form__optional">
-            {" "}
-            {props.t("extensions-setup-optional")}
-          </span>
-        </Show>
-      </label>
-      <div class="catalogue-form__row catalogue-form__row--indicator">
-        <input
-          autocomplete="off"
-          class="catalogue-form__input"
-          disabled={cleared()}
-          id={`setup-endpoint-${props.field.name}`}
-          inputmode="url"
-          onInput={(event) =>
-            props.onEndpointChange(props.field.name, event.currentTarget.value)
-          }
-          placeholder={endpointPlaceholder(props.field, props.t)}
-          spellcheck={false}
-          type="url"
-          value={props.values[props.field.name] ?? ""}
-        />
-        <Show when={props.field.state === "configured"}>
-          <span
-            aria-label={props.t("extensions-setup-stored")}
-            class="catalogue-form__provided-icon"
-            role="img"
-          >
-            ✓
-          </span>
-        </Show>
-      </div>
-      <Show when={props.field.state !== "missing"}>
-        <label class="catalogue-form__check">
-          <input
-            checked={cleared()}
-            onChange={(event) =>
-              props.onEndpointClear(
-                props.field.name,
-                event.currentTarget.checked
-              )
-            }
-            type="checkbox"
-          />
-          {props.t("extensions-setup-endpoint-clear")}
-        </label>
-      </Show>
-      <Show
-        when={props.field.state === "stale" || props.field.state === "corrupt"}
-      >
-        <p class="catalogue-form__warning" role="status">
-          {props.t("extensions-setup-endpoint-attention")}
-        </p>
-      </Show>
-    </div>
-  );
-}
-
-function ConfigurePanel(props: ConfigurePanelProps) {
-  return (
-    <aside class="catalogue-detail catalogue-detail--inline extensions-detail">
-      <h3 class="catalogue-detail__title">
-        {props.t("extensions-configure-title", {
-          name: props.name,
-        })}
-      </h3>
-
-      <For each={props.secrets}>
-        {(field) => (
-          <SecretField
-            field={field}
-            onSecretChange={props.onSecretChange}
-            t={props.t}
-            values={props.secretValues}
-          />
-        )}
-      </For>
-
-      <For each={props.endpoints}>
-        {(field) => (
-          <EndpointField
-            clears={props.endpointClears}
-            field={field}
-            onEndpointChange={props.onEndpointChange}
-            onEndpointClear={props.onEndpointClear}
-            t={props.t}
-            values={props.endpointValues}
-          />
-        )}
-      </For>
-
-      <Show
-        when={
-          props.loaded &&
-          props.secrets.length === 0 &&
-          props.endpoints.length === 0
-        }
-      >
-        <p class="catalogue-panel__empty">{props.t("extensions-setup-none")}</p>
-      </Show>
-
-      <Show when={props.resultMessage}>
-        <p aria-live="polite" class="catalogue-form__warning" role="status">
-          {props.resultMessage}
-        </p>
-      </Show>
-
-      <div class="dashboard-detail__actions">
-        <button
-          class="dashboard-detail__ghost"
-          disabled={!props.canSave}
-          type="button"
-          onClick={() => props.onSave()}
-        >
-          {props.t("extensions-action-save")}
-        </button>
-        <button
-          class="dashboard-detail__ghost dashboard-detail__ghost--danger"
-          type="button"
-          onClick={() => props.onCancel()}
-        >
-          {props.t("extensions-action-cancel")}
-        </button>
-      </div>
-    </aside>
   );
 }
 
@@ -894,8 +577,8 @@ export const ExtensionsPreview = () => {
 
   const mcpExtensions = createMemo(
     () =>
-      extensions.data?.extensions.filter((extension) =>
-        isMcpExtensionKind(extension.kind)
+      extensions.data?.extensions.filter(
+        (extension) => extensionKind(extension.kind).family() === "mcp"
       ) ?? []
   );
 
@@ -923,8 +606,11 @@ export const ExtensionsPreview = () => {
       registry.data?.entries.find(
         (entry) =>
           entry.name === extension.name &&
-          kindMatchesRegistry(extension.kind, entry.kind) &&
-          isWasmExtensionKind(entry.kind)
+          kindMatchesRegistry(
+            extensionKind(extension.kind),
+            extensionKind(entry.kind)
+          ) &&
+          extensionKind(entry.kind).family() === "wasm"
       ) ?? null
     );
   });
@@ -1285,16 +971,16 @@ export const ExtensionsPreview = () => {
                 endpointValues={endpointValues()}
                 name={extension().name}
                 onCancel={() => setConfiguringName(undefined)}
-                onEndpointChange={(fieldName, value) =>
+                onEndpointChange={(change) =>
                   setEndpointValues((current) => ({
                     ...current,
-                    [fieldName]: value,
+                    [change.name]: change.value,
                   }))
                 }
-                onEndpointClear={(fieldName, checked) =>
+                onEndpointClear={(change) =>
                   setEndpointClears((current) => ({
                     ...current,
-                    [fieldName]: checked,
+                    [change.name]: change.checked,
                   }))
                 }
                 onSave={() =>
@@ -1304,10 +990,10 @@ export const ExtensionsPreview = () => {
                     generation: setupPanelGeneration,
                   })
                 }
-                onSecretChange={(fieldName, value) =>
+                onSecretChange={(change) =>
                   setSetupValues((current) => ({
                     ...current,
-                    [fieldName]: value,
+                    [change.name]: change.value,
                   }))
                 }
                 resultMessage={setupMessage()}

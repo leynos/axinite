@@ -6,6 +6,9 @@
 
 use std::sync::Arc;
 
+use rstest::rstest;
+
+use super::binding::BindingRecord;
 use super::binding::MAX_BINDING_BATCH;
 use super::binding_test_support::{
     MemoryRepository, configure, contains, crypto, endpoint, endpoint_parts, scope, secret,
@@ -120,56 +123,26 @@ async fn scopes_are_isolated_by_user_and_extension() {
     );
 }
 
+#[rstest]
+#[case::kind(|row: &mut BindingRecord| {
+    row.endpoint_kind = EndpointKind::parse("caldav").expect("valid kind");
+})]
+#[case::validation_policy(|row: &mut BindingRecord| {
+    row.validation_policy_version = row.validation_policy_version.saturating_add(1);
+})]
+#[case::envelope_version(|row: &mut BindingRecord| {
+    row.envelope_version = ENDPOINT_ENVELOPE_VERSION.saturating_add(1);
+})]
 #[tokio::test]
-async fn a_changed_kind_is_stale() {
+async fn a_row_whose_recorded_kind_or_version_is_unknown_is_stale(
+    #[case] mutate: fn(&mut BindingRecord),
+) {
     let repository = Arc::new(MemoryRepository::default());
     let service = EndpointBindingService::new(repository.clone(), test_crypto());
     let scope = scope("user", "ext");
 
     configure(&service, &scope, "calendar", "https://mail.example.com/").await;
-    repository
-        .mutate_row(&scope, "calendar", |row| {
-            row.endpoint_kind = EndpointKind::parse("caldav").expect("valid kind");
-        })
-        .await;
-
-    assert_eq!(
-        status_of(&service, &scope, "calendar").await,
-        EndpointState::Stale
-    );
-}
-
-#[tokio::test]
-async fn an_unknown_validation_policy_is_stale() {
-    let repository = Arc::new(MemoryRepository::default());
-    let service = EndpointBindingService::new(repository.clone(), test_crypto());
-    let scope = scope("user", "ext");
-
-    configure(&service, &scope, "calendar", "https://mail.example.com/").await;
-    repository
-        .mutate_row(&scope, "calendar", |row| {
-            row.validation_policy_version = row.validation_policy_version.saturating_add(1);
-        })
-        .await;
-
-    assert_eq!(
-        status_of(&service, &scope, "calendar").await,
-        EndpointState::Stale
-    );
-}
-
-#[tokio::test]
-async fn an_unknown_envelope_version_is_stale() {
-    let repository = Arc::new(MemoryRepository::default());
-    let service = EndpointBindingService::new(repository.clone(), test_crypto());
-    let scope = scope("user", "ext");
-
-    configure(&service, &scope, "calendar", "https://mail.example.com/").await;
-    repository
-        .mutate_row(&scope, "calendar", |row| {
-            row.envelope_version = ENDPOINT_ENVELOPE_VERSION.saturating_add(1);
-        })
-        .await;
+    repository.mutate_row(&scope, "calendar", mutate).await;
 
     assert_eq!(
         status_of(&service, &scope, "calendar").await,

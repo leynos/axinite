@@ -382,6 +382,8 @@ mod setup_lock_tests;
 #[cfg(test)]
 mod setup_manifest_tests;
 #[cfg(test)]
+mod setup_oauth_discovery_tests;
+#[cfg(test)]
 mod setup_oauth_readiness_tests;
 #[cfg(test)]
 mod setup_readiness_tests;

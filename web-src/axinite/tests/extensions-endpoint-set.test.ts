@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { endpointSetValues } from "@/components/extensions-preview";
+import { endpointSetValues } from "@/components/extension-setup-panel";
 
 describe("endpointSetValues", () => {
   it("keeps a prototype-named endpoint as an own data property", () => {

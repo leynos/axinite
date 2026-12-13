@@ -158,8 +158,8 @@ async fn project_setup_success(
             .iter()
             .map(|report| SetupOutcomeInfo {
                 field: report.field().as_str().to_string(),
-                kind: report.field().kind().to_string(),
-                outcome: report.outcome().as_str().to_string(),
+                kind: report.field().into(),
+                outcome: report.outcome().into(),
             })
             .collect(),
         endpoints: endpoint_fields(application.snapshot()),
@@ -289,23 +289,13 @@ pub(super) fn endpoint_fields(
         .declarations()
         .iter()
         .filter_map(|field| match field {
-            SetupField::Endpoint(endpoint) => {
-                let state = snapshot
-                    .endpoint_state(&endpoint.name)
-                    .map_or("missing", |state| match state {
-                        crate::extensions::setup::EndpointState::Missing => "missing",
-                        crate::extensions::setup::EndpointState::Configured => "configured",
-                        crate::extensions::setup::EndpointState::Stale => "stale",
-                        crate::extensions::setup::EndpointState::Corrupt => "corrupt",
-                    });
-                Some(EndpointFieldInfo {
-                    name: endpoint.name.as_str().to_string(),
-                    kind: endpoint.kind.as_str().to_string(),
-                    prompt: endpoint.prompt.clone(),
-                    optional: endpoint.optional,
-                    state: state.to_string(),
-                })
-            }
+            SetupField::Endpoint(endpoint) => Some(EndpointFieldInfo {
+                name: endpoint.name.as_str().to_string(),
+                kind: endpoint.kind.as_str().to_string(),
+                prompt: endpoint.prompt.clone(),
+                optional: endpoint.optional,
+                state: snapshot.endpoint_state(&endpoint.name).into(),
+            }),
             SetupField::Secret(_) => None,
         })
         .collect()
@@ -318,8 +308,8 @@ pub(super) fn blocker_fields(snapshot: &crate::extensions::SetupSnapshot) -> Vec
         .into_iter()
         .map(|blocker| SetupBlockerInfo {
             field: blocker.field().as_str().to_string(),
-            kind: blocker.field().kind().to_string(),
-            reason: blocker.reason().as_str().to_string(),
+            kind: blocker.field().into(),
+            reason: blocker.reason().into(),
         })
         .collect()
 }

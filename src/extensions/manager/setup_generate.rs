@@ -17,8 +17,9 @@ use super::setup_effects::Execution;
 /// Upper bound on a manifest-declared generated-secret length.
 ///
 /// The schema's `usize` is otherwise unconstrained, so a hostile or mistaken
-/// manifest could ask for a multi-gigabyte allocation.
-const MAX_GENERATED_SECRET_BYTES: usize = 1024;
+/// manifest could ask for a multi-gigabyte allocation. The same constant
+/// bounds the CLI channel wizard, so both entry points agree.
+const MAX_GENERATED_SECRET_BYTES: usize = crate::channels::wasm::MAX_AUTO_GENERATE_SECRET_BYTES;
 
 impl ExtensionManager {
     /// Generate channel-defined secrets that are still absent.

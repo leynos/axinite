@@ -69,11 +69,12 @@ pub(crate) use delegate_async;
 
 /// Create a database backend from configuration, run migrations, and return it.
 ///
-/// This is the shared helper for CLI commands and other call sites that need
-/// a simple `Arc<dyn Database>` without retaining backend-specific handles
-/// (e.g., `pg_pool` or `libsql_conn` for the secrets store).  The main agent
-/// startup in `main.rs` uses its own initialization block because it also
-/// captures those backend-specific handles.
+/// This is the shared helper for the agent startup phase and for CLI commands
+/// that need a plain `Arc<dyn Database>`. It discards the backend-specific
+/// handles: the encrypted secrets store and the endpoint-binding repository
+/// are built from the returned port through `Database::secrets_store` and
+/// `Database::endpoint_binding_repository`, and `create_secrets_store` is the
+/// remaining caller that consumes a handle directly.
 pub async fn connect_from_config(
     config: &crate::config::DatabaseConfig,
 ) -> Result<Arc<dyn Database>, DatabaseError> {
@@ -81,10 +82,11 @@ pub async fn connect_from_config(
     Ok(db)
 }
 
-/// Backend-specific handles retained after database connection.
+/// Backend-specific handles exposed alongside the connected database.
 ///
-/// These are needed by satellite stores (e.g., `SecretsStore`) that require
-/// a backend-specific handle rather than the generic `Arc<dyn Database>`.
+/// Most callers discard this bundle and reach satellite stores through the
+/// `Database` port. `create_secrets_store` is the remaining consumer, and the
+/// WASM storage types take a pool or shared handle when they are constructed.
 #[derive(Default)]
 pub struct DatabaseHandles {
     /// PostgreSQL connection pool; `None` unless the postgres backend is active.

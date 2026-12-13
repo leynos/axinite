@@ -1,20 +1,19 @@
 //! `insta` snapshots for every typed setup response variant.
 //!
-//! Synthetic data only. Each snapshot is paired with an explicit assertion
-//! that the sentinel endpoint URL and credential value never appear, so a
-//! future field that serializes a submitted value fails here as well as in
-//! the contract tests.
+//! These are shape tests over synthetic data: they pin the wire schema of each
+//! response, so an added, removed, or renamed field is visible in review. They
+//! cannot prove that a submitted value is never serialized, because every
+//! struct here is built from literals this module controls. That non-leak
+//! property is asserted against the real handler in
+//! `src/channels/web/server/tests/extensions_setup.rs`, which submits a
+//! sentinel secret and endpoint and inspects the response.
 
 use super::SseEvent;
 use super::setup::{
-    EndpointFieldInfo, ExtensionSetupRequest, ExtensionSetupResponse, ExtensionSetupSubmitResponse,
-    SecretFieldInfo, SetupBlockerInfo, SetupOutcomeInfo,
+    EndpointFieldInfo, EndpointStateInfo, ExtensionSetupRequest, ExtensionSetupResponse,
+    ExtensionSetupSubmitResponse, SecretFieldInfo, SetupBlockerInfo, SetupBlockerReason,
+    SetupFieldKind, SetupFieldOutcome, SetupOutcomeInfo,
 };
-
-/// A value that must never be serialized on this path.
-const SENTINEL_URL: &str = "https://sentinel.example.com/private/path";
-/// A credential value that must never be serialized on this path.
-const SENTINEL_SECRET: &str = "sentinel-secret-value";
 
 fn secret(name: &str, prompt: &str, provided: bool) -> SecretFieldInfo {
     SecretFieldInfo {
@@ -26,29 +25,29 @@ fn secret(name: &str, prompt: &str, provided: bool) -> SecretFieldInfo {
     }
 }
 
-fn endpoint(name: &str, kind: &str, state: &str, optional: bool) -> EndpointFieldInfo {
+fn endpoint(name: &str, kind: &str, state: EndpointStateInfo, optional: bool) -> EndpointFieldInfo {
     EndpointFieldInfo {
         name: name.to_string(),
         kind: kind.to_string(),
         prompt: format!("{name} URL"),
         optional,
-        state: state.to_string(),
+        state,
     }
 }
 
-fn blocker(field: &str, kind: &str, reason: &str) -> SetupBlockerInfo {
+fn blocker(field: &str, kind: SetupFieldKind, reason: SetupBlockerReason) -> SetupBlockerInfo {
     SetupBlockerInfo {
         field: field.to_string(),
-        kind: kind.to_string(),
-        reason: reason.to_string(),
+        kind,
+        reason,
     }
 }
 
-fn outcome(field: &str, kind: &str, outcome: &str) -> SetupOutcomeInfo {
+fn outcome(field: &str, kind: SetupFieldKind, outcome: SetupFieldOutcome) -> SetupOutcomeInfo {
     SetupOutcomeInfo {
         field: field.to_string(),
-        kind: kind.to_string(),
-        outcome: outcome.to_string(),
+        kind,
+        outcome,
     }
 }
 
@@ -69,18 +68,6 @@ fn submit_response() -> ExtensionSetupSubmitResponse {
     }
 }
 
-fn assert_value_free(label: &str, value: &impl serde::Serialize) {
-    let json = serde_json::to_string(value).expect("serialize");
-    assert!(
-        !json.contains(SENTINEL_URL),
-        "{label} leaked the endpoint URL"
-    );
-    assert!(
-        !json.contains(SENTINEL_SECRET),
-        "{label} leaked the credential value"
-    );
-}
-
 #[test]
 fn setup_get_ready_schema_snapshot() {
     let response = ExtensionSetupResponse {
@@ -88,13 +75,12 @@ fn setup_get_ready_schema_snapshot() {
         kind: "wasm_tool".to_string(),
         secrets: vec![secret("token", "API token", true)],
         endpoints: vec![
-            endpoint("calendar", "caldav", "configured", false),
-            endpoint("contacts", "carddav", "missing", true),
+            endpoint("calendar", "caldav", EndpointStateInfo::Configured, false),
+            endpoint("contacts", "carddav", EndpointStateInfo::Missing, true),
         ],
         ready: true,
         blockers: Vec::new(),
     };
-    assert_value_free("GET ready", &response);
     insta::assert_json_snapshot!(response);
 }
 
@@ -105,17 +91,24 @@ fn setup_get_blocked_schema_snapshot() {
         kind: "wasm_tool".to_string(),
         secrets: vec![secret("token", "API token", false)],
         endpoints: vec![
-            endpoint("calendar", "caldav", "stale", false),
-            endpoint("contacts", "carddav", "corrupt", true),
+            endpoint("calendar", "caldav", EndpointStateInfo::Stale, false),
+            endpoint("contacts", "carddav", EndpointStateInfo::Corrupt, true),
         ],
         ready: false,
         blockers: vec![
-            blocker("token", "secret", "missing"),
-            blocker("calendar", "endpoint", "stale"),
-            blocker("contacts", "endpoint", "corrupt"),
+            blocker("token", SetupFieldKind::Secret, SetupBlockerReason::Missing),
+            blocker(
+                "calendar",
+                SetupFieldKind::Endpoint,
+                SetupBlockerReason::Stale,
+            ),
+            blocker(
+                "contacts",
+                SetupFieldKind::Endpoint,
+                SetupBlockerReason::Corrupt,
+            ),
         ],
     };
-    assert_value_free("GET blocked", &response);
     insta::assert_json_snapshot!(response);
 }
 
@@ -127,13 +120,21 @@ fn setup_submit_success_snapshot() {
         activated: true,
         ready: true,
         outcomes: vec![
-            outcome("calendar", "endpoint", "stored"),
-            outcome("token", "secret", "stored"),
+            outcome(
+                "calendar",
+                SetupFieldKind::Endpoint,
+                SetupFieldOutcome::Stored,
+            ),
+            outcome("token", SetupFieldKind::Secret, SetupFieldOutcome::Stored),
         ],
-        endpoints: vec![endpoint("calendar", "caldav", "configured", false)],
+        endpoints: vec![endpoint(
+            "calendar",
+            "caldav",
+            EndpointStateInfo::Configured,
+            false,
+        )],
         ..submit_response()
     };
-    assert_value_free("submit success", &response);
     insta::assert_json_snapshot!(response);
 }
 
@@ -144,14 +145,26 @@ fn setup_submit_partial_snapshot() {
                   acknowledged; check them before retrying."
             .to_string(),
         outcomes: vec![
-            outcome("calendar", "endpoint", "indeterminate"),
-            outcome("token", "secret", "skipped"),
+            outcome(
+                "calendar",
+                SetupFieldKind::Endpoint,
+                SetupFieldOutcome::Indeterminate,
+            ),
+            outcome("token", SetupFieldKind::Secret, SetupFieldOutcome::Skipped),
         ],
-        endpoints: vec![endpoint("calendar", "caldav", "missing", false)],
-        blockers: vec![blocker("calendar", "endpoint", "missing")],
+        endpoints: vec![endpoint(
+            "calendar",
+            "caldav",
+            EndpointStateInfo::Missing,
+            false,
+        )],
+        blockers: vec![blocker(
+            "calendar",
+            SetupFieldKind::Endpoint,
+            SetupBlockerReason::Missing,
+        )],
         ..submit_response()
     };
-    assert_value_free("submit partial", &response);
     insta::assert_json_snapshot!(response);
 }
 
@@ -163,12 +176,16 @@ fn setup_submit_rejected_snapshot() {
         readiness_known: false,
         ..submit_response()
     };
-    assert_value_free("submit rejected", &response);
     insta::assert_json_snapshot!(response);
 }
 
 #[test]
 fn setup_request_debug_redacts_values() {
+    // These sentinels do enter real data — they are deserialized from the wire
+    // form — so this assertion can actually fail if `Debug` starts printing a
+    // submitted value.
+    const SENTINEL_URL: &str = "https://sentinel.example.com/private/path";
+    const SENTINEL_SECRET: &str = "sentinel-secret-value";
     let raw = format!(
         r#"{{"secrets":{{"token":"{SENTINEL_SECRET}"}},
              "endpoints":{{"set":{{"calendar":"{SENTINEL_URL}"}},"clear":[]}}}}"#
@@ -195,8 +212,6 @@ fn auth_completed_sse_snapshots() {
         success: false,
         message: "Configuration partially saved for 'jmap'.".to_string(),
     };
-    assert_value_free("SSE success", &success);
-    assert_value_free("SSE failure", &failure);
     insta::assert_json_snapshot!("auth_completed_success", success);
     insta::assert_json_snapshot!("auth_completed_failure", failure);
 }
@@ -213,8 +228,6 @@ fn extension_status_sse_snapshot() {
         status: "failed".to_string(),
         message: Some("Activation failed".to_string()),
     };
-    assert_value_free("SSE active", &active);
-    assert_value_free("SSE failed", &failed);
     insta::assert_json_snapshot!(active);
     insta::assert_json_snapshot!(failed);
 }

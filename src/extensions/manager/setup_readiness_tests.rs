@@ -2,7 +2,7 @@
 
 use super::setup_failing_store::FailingSecretsStore;
 use super::setup_fixture::{
-    CHANNEL_MANIFEST, TOOL_MANIFEST, build_fixture, channel_fixture, credential, endpoint,
+    CHANNEL_MANIFEST, TOOL_MANIFEST, build_channel_fixture, channel_fixture, credential, endpoint,
     endpoint_op, fixture, fixture_with_store, fixture_without_bindings, secret_op,
 };
 use crate::extensions::setup::{BindingScope, EndpointState, FieldKey, FieldKeyKind};
@@ -323,6 +323,10 @@ async fn removal_without_binding_storage_is_refused_for_a_channel() {
 }
 
 /// A channel manifest whose generated-secret length is far out of range.
+///
+/// The manifest parser rejects this at deserialization, so an installed
+/// channel with such a declaration is reported as unreadable rather than
+/// silently generating nothing.
 pub(super) const HUGE_AUTO_SECRET_MANIFEST: &str = r#"{
   "name": "demo-channel",
   "setup": {
@@ -338,26 +342,24 @@ pub(super) const HUGE_AUTO_SECRET_MANIFEST: &str = r#"{
 }"#;
 
 #[tokio::test]
-async fn an_out_of_range_auto_generate_length_is_ignored() {
-    let fixture = build_fixture("demo-channel", HUGE_AUTO_SECRET_MANIFEST);
+async fn an_out_of_range_auto_generate_length_is_rejected_at_parse_time() {
+    let fixture = build_channel_fixture("demo-channel", HUGE_AUTO_SECRET_MANIFEST);
 
-    let result = fixture
+    let error = fixture
         .manager
-        .apply_setup("demo-channel", vec![secret_op("api_key", "key")])
+        .setup_snapshot("demo-channel")
         .await
-        .expect("the submission completes without allocating the declared size");
-
+        .expect_err("the manifest is rejected before any secret is considered");
+    assert!(
+        error.to_string().contains("auto_generate.length"),
+        "the failure names the offending field: {error}"
+    );
     assert!(
         !fixture
             .secrets
             .exists("test", "webhook_secret")
             .await
-            .expect("secrets readable")
-    );
-    assert!(
-        !result
-            .outcomes()
-            .iter()
-            .any(|report| report.field().as_str() == "webhook_secret")
+            .expect("secrets readable"),
+        "nothing is generated from a rejected declaration"
     );
 }

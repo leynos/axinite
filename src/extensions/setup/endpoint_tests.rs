@@ -14,12 +14,18 @@ use super::model::MAX_ENDPOINT_URL_BYTES;
 #[case("https://8.8.8.8/jmap", "https://8.8.8.8/jmap")]
 #[case("https://100.63.255.255/jmap", "https://100.63.255.255/jmap")]
 #[case("https://100.128.0.0/jmap", "https://100.128.0.0/jmap")]
+#[case("https://100.128.0.1/jmap", "https://100.128.0.1/jmap")]
 #[case("https://198.17.255.255/jmap", "https://198.17.255.255/jmap")]
 #[case("https://198.20.0.0/jmap", "https://198.20.0.0/jmap")]
+#[case("https://198.20.0.1/jmap", "https://198.20.0.1/jmap")]
+#[case("https://198.51.101.1/jmap", "https://198.51.101.1/jmap")]
+#[case("https://203.0.114.1/jmap", "https://203.0.114.1/jmap")]
 #[case(
     "https://[2606:4700:4700::1111]/jmap",
     "https://[2606:4700:4700::1111]/jmap"
 )]
+#[case("https://[2001:200::1]/jmap", "https://[2001:200::1]/jmap")]
+#[case("https://[3fff:1000::1]/jmap", "https://[3fff:1000::1]/jmap")]
 fn accepts_and_canonicalizes_public_https(#[case] raw: &str, #[case] canonical: &str) {
     let parsed = validate_endpoint_url(raw).expect("valid endpoint");
 
@@ -77,6 +83,15 @@ fn accepts_and_canonicalizes_public_https(#[case] raw: &str, #[case] canonical: 
 #[case("https://[4000::1]/jmap", EndpointRejection::NonPublicAddress)]
 #[case("https://[8000::1]/jmap", EndpointRejection::NonPublicAddress)]
 #[case("https://[2001:100::1]/jmap", EndpointRejection::NonPublicAddress)]
+// Unspecified, multicast, reserved and broadcast IPv4 forms, the IPv6
+// link-local multicast group, and IPv4-mapped and documentation IPv6.
+#[case("https://0.0.0.0/jmap", EndpointRejection::NonPublicAddress)]
+#[case("https://224.0.0.1/jmap", EndpointRejection::NonPublicAddress)]
+#[case("https://240.0.0.1/jmap", EndpointRejection::NonPublicAddress)]
+#[case("https://255.255.255.255/jmap", EndpointRejection::NonPublicAddress)]
+#[case("https://[ff02::1]/jmap", EndpointRejection::NonPublicAddress)]
+#[case("https://[::ffff:127.0.0.1]/jmap", EndpointRejection::NonPublicAddress)]
+#[case("https://[2001:db8::1]/jmap", EndpointRejection::NonPublicAddress)]
 #[case("https://home.arpa/jmap", EndpointRejection::LocalHostname)]
 #[case("https://home.arpa./jmap", EndpointRejection::LocalHostname)]
 #[case("https://example.com\\@evil.com", EndpointRejection::InvalidCharacter)]
@@ -115,9 +130,18 @@ fn endpoint_url_debug_is_redacted() {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(64))]
 
+    // The generated inputs vary the host's letter case, the port, and the
+    // percent-encoding of the path, because those are the parts a canonical
+    // form actually rewrites; a fixed lowercase host with an ASCII path
+    // would never exercise the rewrite.
     #[test]
-    fn canonicalization_is_idempotent(path in "[a-zA-Z0-9/_-]{0,40}") {
-        let raw = format!("https://example.com/{}", path.trim_start_matches('/'));
+    fn canonicalization_is_idempotent(
+        host in "[A-Za-z]{1,8}\\.[A-Za-z]{2,6}",
+        port in prop::option::of(1u16..=65535),
+        path in "/[a-zA-Z0-9%!_~.'()-]{0,40}",
+    ) {
+        let port = port.map(|port| format!(":{port}")).unwrap_or_default();
+        let raw = format!("https://{host}{port}{path}");
         let Ok(first) = validate_endpoint_url(&raw) else {
             return Ok(());
         };

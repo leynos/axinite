@@ -112,14 +112,27 @@ struct SecretRequest<'a> {
     optional: bool,
 }
 
+/// Everything one credential write needs.
+struct CredentialWrite<'a> {
+    store: &'a (dyn crate::secrets::SecretsStore + Send + Sync),
+    user_id: &'a str,
+    tool_name: &'a str,
+    secret: SecretRequest<'a>,
+    /// The tool's OAuth grant secret, when writing a credential owes a purge.
+    oauth_secret: Option<&'a str>,
+}
+
 /// Prompt for one secret, unless the user keeps an existing value or skips it,
 /// and save it for `tool_name`. Returns whether a value was saved.
-async fn prompt_and_save_secret(
-    secrets_store: &(dyn crate::secrets::SecretsStore + Send + Sync),
-    user_id: &str,
-    tool_name: &str,
-    secret: SecretRequest<'_>,
-) -> anyhow::Result<bool> {
+///
+/// The purge obligation is recorded before the write. If recording fails the
+/// credential is not written, so a saved credential always has durable
+/// evidence that its OAuth grant is stale.
+async fn prompt_and_save_secret(request: CredentialWrite<'_>) -> anyhow::Result<bool> {
+    let secrets_store = request.store;
+    let user_id = request.user_id;
+    let tool_name = request.tool_name;
+    let secret = request.secret;
     let already_exists = secrets_store
         .exists(user_id, secret.name)
         .await
@@ -137,6 +150,16 @@ async fn prompt_and_save_secret(
     else {
         return Ok(false);
     };
+
+    // Record the obligation first: a credential may only be written once a
+    // durable marker says the old grant must be purged.
+    super::grant_purge::record_cli_purge_obligation(
+        secrets_store,
+        user_id,
+        tool_name,
+        request.oauth_secret,
+    )
+    .await?;
 
     let params = CreateSecretParams::new(secret.name, &value).with_provider(tool_name.to_string());
     secrets_store
@@ -239,44 +262,6 @@ fn classify_setup_fields(
     Ok((secrets, endpoints))
 }
 
-/// Clear a tool's previous OAuth grant after the CLI changed a credential.
-///
-/// The manager path purges the grant before activating; the CLI writes
-/// secrets directly, so it must perform the same cleanup or a later
-/// activation can keep using a token issued for the old credential.
-async fn purge_cli_oauth_grant(
-    store: &(dyn crate::secrets::SecretsStore + Send + Sync),
-    user_id: &str,
-    tool_name: &str,
-    oauth_secret: Option<&str>,
-) -> anyhow::Result<()> {
-    let Some(secret_name) = oauth_secret else {
-        return Ok(());
-    };
-    let scopes = format!("{secret_name}_scopes");
-    let refresh = format!("{secret_name}_refresh_token");
-    let mut failures = Vec::new();
-    // Delete the refresh token and scopes before the main token, and attempt
-    // every deletion even after a failure: a leftover refresh token or scope
-    // set is the stale-grant risk, and a rerun can finish the purge.
-    for target in [refresh.as_str(), scopes.as_str(), secret_name] {
-        if let Err(error) = store.delete(user_id, target).await {
-            failures.push(format!("{target}: {error}"));
-        }
-    }
-    if failures.is_empty() {
-        return Ok(());
-    }
-    anyhow::bail!(
-        "The new credential was saved, but the previous OAuth grant for '{}' \
-         could not be fully cleared ({}); rerun 'axinite tool setup {}' to \
-         retry the purge.",
-        tool_name,
-        failures.join("; "),
-        tool_name
-    )
-}
-
 /// Tell the user which endpoint declarations the CLI cannot configure.
 fn print_endpoint_instructions(name: &str, endpoints: &[EndpointField]) {
     let names: Vec<&str> = endpoints.iter().map(|field| field.name.as_str()).collect();
@@ -302,6 +287,13 @@ struct DeclaredSecrets<'a> {
 }
 
 async fn prompt_declared_secrets(request: DeclaredSecrets<'_>) -> anyhow::Result<bool> {
+    super::grant_purge::finish_pending_cli_purge(
+        request.store,
+        request.user_id,
+        request.tool_name,
+        request.oauth_secret,
+    )
+    .await?;
     let mut any_saved = false;
     for secret in request.secrets {
         let prompt = SecretRequest {
@@ -309,14 +301,19 @@ async fn prompt_declared_secrets(request: DeclaredSecrets<'_>) -> anyhow::Result
             prompt: &secret.prompt,
             optional: secret.optional,
         };
-        let saved =
-            prompt_and_save_secret(request.store, request.user_id, request.tool_name, prompt)
-                .await?;
+        let saved = prompt_and_save_secret(CredentialWrite {
+            store: request.store,
+            user_id: request.user_id,
+            tool_name: request.tool_name,
+            secret: prompt,
+            oauth_secret: request.oauth_secret,
+        })
+        .await?;
         any_saved |= saved;
         if saved {
             // Clear the old grant as soon as a credential is written, so a
             // later prompt failure cannot leave it in place.
-            purge_cli_oauth_grant(
+            super::grant_purge::purge_cli_oauth_grant(
                 request.store,
                 request.user_id,
                 request.tool_name,

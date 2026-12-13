@@ -1,6 +1,7 @@
 //! Setup-schema classification and OAuth-cleanup tests.
 
-use super::{classify_setup_fields, purge_cli_oauth_grant};
+use super::super::grant_purge::purge_cli_oauth_grant;
+use super::classify_setup_fields;
 use crate::secrets::{CreateSecretParams, InMemorySecretsStore, NativeSecretsStore, SecretsCrypto};
 use crate::testing::credentials::TEST_CRYPTO_KEY;
 use crate::tools::wasm::CapabilitiesFile;
@@ -107,4 +108,144 @@ async fn a_failed_purge_attempts_every_entry_and_reports_retry_guidance() {
         3,
         "every grant entry is attempted even after a failure"
     );
+}
+
+#[tokio::test]
+async fn a_recorded_purge_is_finished_before_any_prompt_is_asked() {
+    let crypto = SecretsCrypto::new(secrecy::SecretString::from(TEST_CRYPTO_KEY.to_string()))
+        .expect("test key");
+    let store = InMemorySecretsStore::new(std::sync::Arc::new(crypto));
+    for name in [
+        "tool_oauth_purge_pending",
+        "google_oauth_token",
+        "google_oauth_token_scopes",
+        "google_oauth_token_refresh_token",
+    ] {
+        NativeSecretsStore::create(&store, "user", CreateSecretParams::new(name, "old"))
+            .await
+            .expect("seed the store");
+    }
+
+    super::super::grant_purge::finish_pending_cli_purge(
+        &store,
+        "user",
+        "tool",
+        Some("google_oauth_token"),
+    )
+    .await
+    .expect("the recorded purge is retried");
+
+    for name in [
+        "tool_oauth_purge_pending",
+        "google_oauth_token",
+        "google_oauth_token_scopes",
+        "google_oauth_token_refresh_token",
+    ] {
+        assert!(
+            !NativeSecretsStore::exists(&store, "user", name)
+                .await
+                .expect("readable"),
+            "{name} must be removed by the retry"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_clean_recorded_purge_keeps_the_new_grant() {
+    let crypto = SecretsCrypto::new(secrecy::SecretString::from(TEST_CRYPTO_KEY.to_string()))
+        .expect("test key");
+    let store = InMemorySecretsStore::new(std::sync::Arc::new(crypto));
+
+    super::super::grant_purge::finish_pending_cli_purge(
+        &store,
+        "user",
+        "tool",
+        Some("google_oauth_token"),
+    )
+    .await
+    .expect("no marker means nothing to retry");
+
+    assert!(
+        !NativeSecretsStore::exists(&store, "user", "tool_oauth_purge_pending")
+            .await
+            .expect("readable"),
+        "an absent marker is not created by a no-op retry"
+    );
+}
+
+#[tokio::test]
+async fn a_credential_write_is_refused_when_the_purge_cannot_be_recorded() {
+    // The store fails every create, so the obligation marker cannot be
+    // recorded. The write must not proceed: a saved credential with no
+    // durable obligation could keep an old grant alive.
+    let store = crate::extensions::manager::setup_failing_store::FailingSecretsStore::failing_marker_creates();
+
+    let error = super::super::grant_purge::record_cli_purge_obligation(
+        &store,
+        "user",
+        "tool",
+        Some("google_oauth_token"),
+    )
+    .await
+    .expect_err("the obligation cannot be recorded");
+
+    assert!(
+        error.to_string().contains("could not be recorded"),
+        "{error}"
+    );
+    assert_eq!(
+        store.create_attempts(),
+        1,
+        "exactly one attempt is made, and it is the obligation marker"
+    );
+}
+
+#[tokio::test]
+async fn a_failed_purge_is_finished_by_a_later_rerun() {
+    let crypto = SecretsCrypto::new(secrecy::SecretString::from(TEST_CRYPTO_KEY.to_string()))
+        .expect("test key");
+    let store = InMemorySecretsStore::new(std::sync::Arc::new(crypto));
+    for name in [
+        "google_oauth_token",
+        "google_oauth_token_scopes",
+        "google_oauth_token_refresh_token",
+    ] {
+        NativeSecretsStore::create(&store, "user", CreateSecretParams::new(name, "old"))
+            .await
+            .expect("seed the grant entry");
+    }
+
+    super::super::grant_purge::record_cli_purge_obligation(
+        &store,
+        "user",
+        "tool",
+        Some("google_oauth_token"),
+    )
+    .await
+    .expect("record the obligation");
+
+    // Simulate an interrupted run: the obligation exists, the grant does not
+    // yet. The next invocation must finish it without replacing anything.
+    super::super::grant_purge::finish_pending_cli_purge(
+        &store,
+        "user",
+        "tool",
+        Some("google_oauth_token"),
+    )
+    .await
+    .expect("the retry finishes the purge");
+
+    for name in [
+        "tool_oauth_purge_pending",
+        "google_oauth_token",
+        "google_oauth_token_scopes",
+        "google_oauth_token_refresh_token",
+    ] {
+        assert!(
+            !NativeSecretsStore::exists(&store, "user", name)
+                .await
+                .expect("readable"),
+            "{name} must be removed by the retry"
+        );
+    }
 }

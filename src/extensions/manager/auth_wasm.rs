@@ -139,7 +139,7 @@ impl ExtensionManager {
         auth: &crate::tools::wasm::AuthCapabilitySchema,
         oauth: &crate::tools::wasm::OAuthConfigSchema,
     ) -> Result<AuthResult, ExtensionError> {
-        if self.needs_setup_credentials(name, auth, oauth).await {
+        if self.needs_setup_credentials(name, auth, oauth).await? {
             let display = auth.display_name.as_deref().unwrap_or(name);
             return Ok(AuthResult::needs_setup(
                 name,

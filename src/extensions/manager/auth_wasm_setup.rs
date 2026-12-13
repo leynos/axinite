@@ -5,31 +5,42 @@
 
 use super::ExtensionManager;
 use super::auth_wasm::OAuthCredentialSources;
+use crate::extensions::ExtensionError;
 
 impl ExtensionManager {
     /// Find the setup secret names for OAuth client_id and client_secret.
     ///
-    /// Scans `setup.required_secrets` for names containing "client_id" and "client_secret".
-    /// Returns `(Option<(name, optional)>, Option<(name, optional)>)`.
+    /// Reads the normalized declaration set, so a tool that declares its
+    /// OAuth client credentials through the typed `fields` schema is found
+    /// just as one using `required_secrets` is. Returns
+    /// `(Option<(name, optional)>, Option<(name, optional)>)`.
+    ///
+    /// # Errors
+    ///
+    /// An unreadable or invalid capabilities file, or a manifest that
+    /// normalization rejects, is returned rather than silently treated as a
+    /// tool with no OAuth client credentials.
     pub(super) async fn find_setup_credential_names(
         &self,
         tool_name: &str,
-    ) -> (Option<(String, bool)>, Option<(String, bool)>) {
-        let Some(cap) = self.load_tool_capabilities(tool_name).await else {
-            return (None, None);
+    ) -> Result<(Option<(String, bool)>, Option<(String, bool)>), ExtensionError> {
+        let Some(cap) = self.read_tool_capabilities(tool_name).await? else {
+            return Ok((None, None));
         };
         let Some(setup) = &cap.setup else {
-            return (None, None);
+            return Ok((None, None));
         };
 
         // Typed `fields` are part of the same declaration set; reading only
         // `required_secrets` would miss a tool that declares its OAuth client
         // credentials through the typed schema.
-        let Ok(declarations) =
+        let declarations =
             super::setup_manifest::normalize_tool_setup(&setup.required_secrets, &setup.fields)
-        else {
-            return (None, None);
-        };
+                .map_err(|error| {
+                    ExtensionError::Other(format!(
+                        "invalid setup declarations for '{tool_name}': {error}"
+                    ))
+                })?;
 
         let mut client_id_entry = None;
         let mut client_secret_entry = None;
@@ -48,21 +59,27 @@ impl ExtensionManager {
                 None => {}
             }
         }
-        (client_id_entry, client_secret_entry)
+        Ok((client_id_entry, client_secret_entry))
     }
 
     /// Check if OAuth client credentials (client_id / client_secret) require
     /// user input via the Setup tab. Returns `true` when at least one required
     /// credential cannot be resolved through the full chain:
     /// secrets store → inline → env var → builtin.
+    ///
+    /// # Errors
+    ///
+    /// A capabilities file that cannot be read or parsed, or setup
+    /// declarations that normalization rejects, is returned rather than
+    /// answered as "no setup credentials needed".
     pub(super) async fn needs_setup_credentials(
         &self,
         name: &str,
         auth: &crate::tools::wasm::AuthCapabilitySchema,
         oauth: &crate::tools::wasm::OAuthConfigSchema,
-    ) -> bool {
+    ) -> Result<bool, ExtensionError> {
         let builtin = crate::cli::oauth_defaults::builtin_credentials(&auth.secret_name);
-        let (id_entry, secret_entry) = self.find_setup_credential_names(name).await;
+        let (id_entry, secret_entry) = self.find_setup_credential_names(name).await?;
 
         for (entry, inline, env, fallback) in [
             (
@@ -94,10 +111,10 @@ impl ExtensionManager {
                 .await
                 .is_some();
             if !resolved {
-                return true;
+                return Ok(true);
             }
         }
-        false
+        Ok(false)
     }
 }
 

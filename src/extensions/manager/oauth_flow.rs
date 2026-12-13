@@ -90,8 +90,10 @@ impl ExtensionManager {
         // Find setup secret names for client_id and client_secret from capabilities.
         // These are the actual names used in the Setup tab (e.g., "google_oauth_client_id"),
         // which may differ from "{secret_name}_client_id".
-        let (setup_client_id_entry, setup_client_secret_entry) =
-            self.find_setup_credential_names(name).await;
+        let (setup_client_id_entry, setup_client_secret_entry) = self
+            .find_setup_credential_names(name)
+            .await
+            .map_err(|error| error.to_string())?;
         let setup_client_id_name = setup_client_id_entry.map(|(n, _)| n);
         let setup_client_secret_name = setup_client_secret_entry.map(|(n, _)| n);
 

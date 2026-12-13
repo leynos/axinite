@@ -65,9 +65,15 @@ async def _save_mixed(base_url: str, token: str = AUTH_TOKEN) -> dict:
     )
 
 
-def _sentinel_absent(payload: object) -> None:
-    """Assert the sentinel value never appears in a serialized payload."""
-    assert "sentinel-endpoint.invalid" not in json.dumps(payload)
+def _sentinel_absent(payload: object, surface: str = "response") -> None:
+    """Assert the sentinel value never appears in a serialized payload.
+
+    ``surface`` names where the payload came from, so a failure says whether
+    the response, the log, the DOM, or storage leaked the value.
+    """
+    assert "sentinel-endpoint.invalid" not in json.dumps(payload), (
+        f"the {surface} leaked the submitted endpoint URL"
+    )
 
 
 async def test_mixed_setup_survives_a_restart(endpoint_server_factory):
@@ -99,8 +105,10 @@ async def test_mixed_setup_survives_a_restart(endpoint_server_factory):
     assert reloaded["ready"] is True
     assert reloaded["endpoints"][0]["state"] == "configured"
     assert reloaded["secrets"][0]["provided"] is True
-    _sentinel_absent(reloaded)
-    assert "sentinel-endpoint.invalid" not in server.log_text()
+    _sentinel_absent(reloaded, "reloaded setup response")
+    assert "sentinel-endpoint.invalid" not in server.log_text(), (
+        "the server log leaked the submitted endpoint URL"
+    )
 
 
 async def test_clear_returns_the_endpoint_to_missing(endpoint_server_factory):
@@ -197,8 +205,12 @@ async def test_no_sse_frame_carries_the_endpoint(endpoint_server_factory):
             with contextlib.suppress(asyncio.CancelledError):
                 await listener
 
-    assert any("auth_completed" in frame for frame in frames)
-    assert not any("sentinel-endpoint.invalid" in frame for frame in frames)
+    assert any("auth_completed" in frame for frame in frames), (
+        "the SSE stream never reported auth_completed"
+    )
+    assert not any("sentinel-endpoint.invalid" in frame for frame in frames), (
+        "the SSE stream leaked the submitted endpoint URL"
+    )
 
 
 async def _open_configure(page: Page, base_url: str, variant: str) -> Locator:
@@ -229,7 +241,9 @@ async def test_the_ui_shows_state_without_the_value(
 
     scope = await _open_configure(page, server.base_url, ui_variant)
     body = await page.locator("body").inner_text()
-    assert "sentinel-endpoint.invalid" not in body
+    assert "sentinel-endpoint.invalid" not in body, (
+        "the rendered DOM leaked the submitted endpoint URL"
+    )
     assert "Contacts endpoint URL" in body
 
     if ui_variant == "legacy":
@@ -254,7 +268,9 @@ async def test_the_ui_shows_state_without_the_value(
     storage = await page.evaluate(
         "JSON.stringify({local: {...localStorage}, session: {...sessionStorage}})"
     )
-    assert "sentinel-endpoint.invalid" not in storage
+    assert "sentinel-endpoint.invalid" not in storage, (
+        "browser storage leaked the submitted endpoint URL"
+    )
 
     tools = await _get_extensions(server.base_url)
     _sentinel_absent(tools)
@@ -301,7 +317,7 @@ async def test_replacing_through_the_ui_updates_the_state(
         await scope.get_by_label("Calendar endpoint URL").fill(replacement)
         await scope.get_by_role("button", name="Save").click()
 
-    async def replaced() -> None:
+    async def replaced() -> bool:
         """Poll the schema until the replacement is stored."""
         view = await _get_setup(server.base_url)
         return view["endpoints"][0]["state"] == "configured"

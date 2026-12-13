@@ -148,39 +148,32 @@ class ServerSettings:
     ui_variant: str | None = None
 
 
-def _server_env(mock_llm_url: str, settings: ServerSettings) -> dict[str, str]:
-    """Build the deterministic environment for one axinite server process.
+def _base_server_env(
+    mock_llm_url: str, settings: ServerSettings
+) -> dict[str, str]:
+    """Build the settings every axinite test server shares.
 
-    ``settings.home`` must be private per concurrently running handle: the
+    ``settings.home`` must be private per concurrently running server: the
     single-instance guard is a PID file under ``$HOME/.axinite``, and two live
-    servers sharing one home would refuse to start.
+    servers sharing one home would refuse to start. Callers add their
+    per-server extras over this base rather than copying the shared keys.
     """
-    db_path = settings.db_path
-    user_id = settings.user_id
-    auth_token = settings.auth_token
-    home = settings.home
-    tools_dir = settings.tools_dir
-    ui_variant = settings.ui_variant
     env = {
         # Minimal env: PATH for process spawning, HOME for Rust/cargo defaults
         "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
-        "HOME": str(home),
+        "HOME": str(settings.home),
         "RUST_LOG": "axinite=info",
         "RUST_BACKTRACE": "1",
         "GATEWAY_ENABLED": "true",
         "GATEWAY_HOST": "127.0.0.1",
-        "GATEWAY_AUTH_TOKEN": auth_token,
-        "GATEWAY_USER_ID": user_id,
+        "GATEWAY_AUTH_TOKEN": settings.auth_token,
+        "GATEWAY_USER_ID": settings.user_id,
         "CLI_ENABLED": "false",
         "LLM_BACKEND": "openai_compatible",
         "LLM_BASE_URL": mock_llm_url,
         "LLM_MODEL": "mock-model",
         "DATABASE_BACKEND": "libsql",
-        "LIBSQL_PATH": str(db_path),
-        # A master key is required for the secrets store and the
-        # endpoint-binding service; without it the setup route reports that
-        # binding storage is unavailable.
-        "SECRETS_MASTER_KEY": ENDPOINT_TEST_MASTER_KEY,
+        "LIBSQL_PATH": str(settings.db_path),
         "SANDBOX_ENABLED": "false",
         "SKILLS_ENABLED": "true",
         "ROUTINES_ENABLED": "false",
@@ -195,10 +188,6 @@ def _server_env(mock_llm_url: str, settings: ServerSettings) -> dict[str, str]:
         "FEATURE_FLAG_ROUTE_JOBS": "true",
         "FEATURE_FLAG_ROUTE_ROUTINES": "true",
     }
-    if tools_dir is not None:
-        env["WASM_TOOLS_DIR"] = str(tools_dir)
-    if ui_variant is not None:
-        env["AXINITE_WEB_UI"] = ui_variant
     # Forward LLVM coverage instrumentation env vars when present
     # (allows cargo-llvm-cov to collect profraw data from E2E runs).
     # Use prefix matching to stay resilient to cargo-llvm-cov changes.
@@ -207,6 +196,20 @@ def _server_env(mock_llm_url: str, settings: ServerSettings) -> dict[str, str]:
     for key, val in os.environ.items():
         if key.startswith(COV_ENV_PREFIXES) or key in COV_ENV_EXTRAS:
             env[key] = val
+    return env
+
+
+def _server_env(mock_llm_url: str, settings: ServerSettings) -> dict[str, str]:
+    """Build the deterministic environment for one endpoint-setup server."""
+    env = _base_server_env(mock_llm_url, settings)
+    # A master key is required for the secrets store and the
+    # endpoint-binding service; without it the setup route reports that
+    # binding storage is unavailable.
+    env["SECRETS_MASTER_KEY"] = ENDPOINT_TEST_MASTER_KEY
+    if settings.tools_dir is not None:
+        env["WASM_TOOLS_DIR"] = str(settings.tools_dir)
+    if settings.ui_variant is not None:
+        env["AXINITE_WEB_UI"] = settings.ui_variant
     return env
 
 
@@ -335,45 +338,16 @@ async def endpoint_server_factory(
 async def axinite_server(axinite_binary, mock_llm_server):
     """Start the axinite gateway. Yields the base URL."""
     gateway_port = _find_free_port()
-    env = {
-        # Minimal env: PATH for process spawning, HOME for Rust/cargo defaults
-        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
-        "HOME": os.environ.get("HOME", "/tmp"),
-        "RUST_LOG": "axinite=info",
-        "RUST_BACKTRACE": "1",
-        "GATEWAY_ENABLED": "true",
-        "GATEWAY_HOST": "127.0.0.1",
-        "GATEWAY_PORT": str(gateway_port),
-        "GATEWAY_AUTH_TOKEN": AUTH_TOKEN,
-        "GATEWAY_USER_ID": "e2e-tester",
-        "CLI_ENABLED": "false",
-        "LLM_BACKEND": "openai_compatible",
-        "LLM_BASE_URL": mock_llm_server,
-        "LLM_MODEL": "mock-model",
-        "DATABASE_BACKEND": "libsql",
-        "LIBSQL_PATH": os.path.join(_DB_TMPDIR.name, "e2e.db"),
-        "SANDBOX_ENABLED": "false",
-        "SKILLS_ENABLED": "true",
-        "ROUTINES_ENABLED": "false",
-        "HEARTBEAT_ENABLED": "false",
-        "EMBEDDING_ENABLED": "false",
-        # Prevent onboarding wizard from triggering
-        "ONBOARD_COMPLETED": "true",
-        # SANDBOX_ENABLED/ROUTINES_ENABLED above leave the jobs and routines
-        # runtimes unwired, so the subsystem-availability layer would hide
-        # their routes. Force the route flags on (precedence layer 1) so the
-        # scenarios can still walk every nav entry.
-        "FEATURE_FLAG_ROUTE_JOBS": "true",
-        "FEATURE_FLAG_ROUTE_ROUTINES": "true",
-    }
-    # Forward LLVM coverage instrumentation env vars when present
-    # (allows cargo-llvm-cov to collect profraw data from E2E runs).
-    # Use prefix matching to stay resilient to cargo-llvm-cov changes.
-    COV_ENV_PREFIXES = ("CARGO_LLVM_COV", "LLVM_")
-    COV_ENV_EXTRAS = ("CARGO_ENCODED_RUSTFLAGS", "CARGO_INCREMENTAL")
-    for key, val in os.environ.items():
-        if key.startswith(COV_ENV_PREFIXES) or key in COV_ENV_EXTRAS:
-            env[key] = val
+    env = _base_server_env(
+        mock_llm_server,
+        ServerSettings(
+            db_path=Path(os.path.join(_DB_TMPDIR.name, "e2e.db")),
+            user_id="e2e-tester",
+            auth_token=AUTH_TOKEN,
+            home=Path(os.environ.get("HOME", "/tmp")),
+        ),
+    )
+    env["GATEWAY_PORT"] = str(gateway_port)
     with _SERVER_LOG.open("wb") as server_log:
         proc = await asyncio.create_subprocess_exec(
             axinite_binary, "--no-onboard",

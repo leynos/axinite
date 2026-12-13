@@ -1,6 +1,7 @@
 //! Unit tests for parsing channel capability schema files.
 
 use crate::channels::wasm::schema::ChannelCapabilitiesFile;
+use crate::channels::wasm::schema::setup::SecretSetupSchema;
 
 #[test]
 fn test_parse_minimal() {
@@ -357,4 +358,35 @@ fn test_discord_capabilities_secrets_allowlist() {
         secrets_caps.is_allowed("discord_public_key"),
         "discord_public_key must be in the secrets allowlist"
     );
+}
+
+#[test]
+fn generated_length_outside_the_usable_range_is_rejected() {
+    for (length, accepted) in [
+        (0, false),
+        (1, true),
+        (32, true),
+        (1024, true),
+        (1025, false),
+        (1_000_000_000, false),
+    ] {
+        let raw =
+            format!(r#"{{"name": "x", "prompt": "p", "auto_generate": {{"length": {length}}}}}"#);
+        let parsed = serde_json::from_str::<SecretSetupSchema>(&raw);
+        assert_eq!(
+            parsed.is_ok(),
+            accepted,
+            "length {length} should be {}",
+            if accepted { "accepted" } else { "rejected" }
+        );
+    }
+}
+
+#[test]
+fn an_absent_generated_length_defaults() {
+    let raw = r#"{"name": "x", "prompt": "p", "auto_generate": {}}"#;
+    let parsed: SecretSetupSchema = serde_json::from_str(raw).expect("default applies");
+
+    let length = parsed.auto_generate.expect("config present").length;
+    assert_eq!(length, 32);
 }

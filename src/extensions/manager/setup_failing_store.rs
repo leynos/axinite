@@ -23,6 +23,8 @@ pub(crate) struct FailingSecretsStore {
     exists_calls: AtomicUsize,
     reads_lost: AtomicBool,
     fail_creates: bool,
+    /// Fail `create_if_absent`, modelling an unavailable obligation marker.
+    fail_marker_creates: bool,
     fail_deletes: bool,
     fail_deletes_once: AtomicBool,
     fail_marker_deletes: bool,
@@ -43,6 +45,7 @@ impl FailingSecretsStore {
             exists_calls: AtomicUsize::new(0),
             reads_lost: AtomicBool::new(false),
             fail_creates: false,
+            fail_marker_creates: false,
             fail_deletes: false,
             fail_deletes_once: AtomicBool::new(false),
             fail_marker_deletes: false,
@@ -68,6 +71,7 @@ impl FailingSecretsStore {
             exists_calls: AtomicUsize::new(0),
             reads_lost: AtomicBool::new(false),
             fail_creates: false,
+            fail_marker_creates: false,
             fail_deletes: false,
             fail_deletes_once: AtomicBool::new(false),
             fail_marker_deletes: false,
@@ -92,6 +96,7 @@ impl FailingSecretsStore {
             exists_calls: AtomicUsize::new(0),
             reads_lost: AtomicBool::new(false),
             fail_creates: false,
+            fail_marker_creates: false,
             fail_deletes: false,
             fail_deletes_once: AtomicBool::new(false),
             fail_marker_deletes: false,
@@ -112,11 +117,21 @@ impl FailingSecretsStore {
             exists_calls: AtomicUsize::new(0),
             reads_lost: AtomicBool::new(false),
             fail_creates: false,
+            fail_marker_creates: false,
             fail_deletes: false,
             fail_deletes_once: AtomicBool::new(false),
             fail_marker_deletes: false,
             delete_attempts: AtomicUsize::new(0),
             create_attempts: AtomicUsize::new(0),
+        }
+    }
+
+    /// A store whose conditional marker write fails, modelling a store that
+    /// cannot record a purge obligation.
+    pub(crate) fn failing_marker_creates() -> Self {
+        Self {
+            fail_marker_creates: true,
+            ..Self::new()
         }
     }
 
@@ -134,6 +149,7 @@ impl FailingSecretsStore {
             exists_calls: AtomicUsize::new(0),
             reads_lost: AtomicBool::new(false),
             fail_creates: true,
+            fail_marker_creates: false,
             fail_deletes: false,
             fail_deletes_once: AtomicBool::new(false),
             fail_marker_deletes: false,
@@ -154,6 +170,7 @@ impl FailingSecretsStore {
             exists_calls: AtomicUsize::new(0),
             reads_lost: AtomicBool::new(false),
             fail_creates: false,
+            fail_marker_creates: false,
             fail_deletes: true,
             fail_deletes_once: AtomicBool::new(false),
             fail_marker_deletes: false,
@@ -174,6 +191,7 @@ impl FailingSecretsStore {
             exists_calls: AtomicUsize::new(0),
             reads_lost: AtomicBool::new(false),
             fail_creates: true,
+            fail_marker_creates: false,
             fail_deletes: true,
             fail_deletes_once: AtomicBool::new(false),
             fail_marker_deletes: false,
@@ -194,6 +212,7 @@ impl FailingSecretsStore {
             exists_calls: AtomicUsize::new(0),
             reads_lost: AtomicBool::new(false),
             fail_creates: false,
+            fail_marker_creates: false,
             fail_deletes: false,
             fail_deletes_once: AtomicBool::new(false),
             fail_marker_deletes: true,
@@ -214,6 +233,7 @@ impl FailingSecretsStore {
             exists_calls: AtomicUsize::new(0),
             reads_lost: AtomicBool::new(false),
             fail_creates: false,
+            fail_marker_creates: false,
             fail_deletes: false,
             fail_deletes_once: AtomicBool::new(true),
             fail_marker_deletes: false,
@@ -285,6 +305,11 @@ impl crate::secrets::NativeSecretsStore for FailingSecretsStore {
         params: crate::secrets::CreateSecretParams,
     ) -> Result<Option<crate::secrets::Secret>, crate::secrets::SecretError> {
         self.create_attempts.fetch_add(1, Ordering::SeqCst);
+        if self.fail_marker_creates {
+            return Err(crate::secrets::SecretError::Database(
+                "test marker store unavailable".to_string(),
+            ));
+        }
         crate::secrets::NativeSecretsStore::create_if_absent(&self.inner, user_id, params).await
     }
 

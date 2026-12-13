@@ -138,8 +138,6 @@ impl NativeSecretsStore for LibSqlSecretsStore {
         let (encrypted_value, key_salt) = self.crypto.encrypt(plaintext)?;
 
         let id = Uuid::new_v4();
-        let now = Utc::now();
-        let now_str = now.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
         let expires_at_str = params
             .expires_at
             .map(|dt| dt.to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
@@ -147,12 +145,19 @@ impl NativeSecretsStore for LibSqlSecretsStore {
         let conn = self.connect().await?;
         let tx = conn.transaction().await.map_err(db_err)?;
 
-        // The conflict check and the insert are one statement.
+        // The conflict check and the insert are one statement, and the clocks
+        // that decide the conflict are evaluated when the statement runs, not
+        // when this call started. Sampling `Utc::now()` before `connect()`
+        // would let a concurrent writer insert and commit a row that is
+        // already expired by the time the statement executes, while the
+        // predicate still judged that row live.
         let inserted = tx
             .execute(
                 r#"
                 INSERT INTO secrets (id, user_id, name, encrypted_value, key_salt, provider, expires_at, created_at, updated_at)
-                VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)
+                VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7,
+                        strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+                        strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
                 ON CONFLICT (user_id, name) DO UPDATE SET
                     encrypted_value = excluded.encrypted_value,
                     key_salt = excluded.key_salt,
@@ -170,7 +175,6 @@ impl NativeSecretsStore for LibSqlSecretsStore {
                     libsql::Value::Blob(key_salt),
                     libsql_opt_text(params.provider.as_deref()),
                     libsql_opt_text(expires_at_str.as_deref()),
-                    now_str.as_str(),
                 ],
             )
             .await

@@ -312,14 +312,19 @@ async fn scenario_concurrent_settles<F>(
     replace.await.expect("replace task");
     let cleared = clear.await.expect("clear task");
 
+    // A clear that reports a removal ran after the replace committed, so the
+    // row must be gone. A clear that reports nothing ran before the replace
+    // committed, so the replace must be the settled state. Either pairing
+    // alone is a legal commit order; the mismatched pairings are not.
     let settled = status_of(&concurrent, owner, "calendar").await;
-    assert!(
-        matches!(settled, EndpointState::Missing | EndpointState::Configured),
-        "concurrent operations must settle on a legal commit order, got {settled:?}"
-    );
-    assert!(
-        settled == EndpointState::Configured || cleared,
-        "a missing binding must be explained by a clear that removed a row"
+    let expected = if cleared {
+        EndpointState::Missing
+    } else {
+        EndpointState::Configured
+    };
+    assert_eq!(
+        settled, expected,
+        "clear returned {cleared}, so the binding must settle as {expected:?}"
     );
     concurrent.clear_scope(owner).await.expect("cleanup");
 }

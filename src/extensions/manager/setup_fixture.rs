@@ -52,11 +52,23 @@ pub(super) fn fixture() -> Fixture {
 }
 
 pub(super) fn channel_fixture() -> Fixture {
-    let fixture = build_fixture("demo-channel", CHANNEL_MANIFEST);
-    // The shared fixture writes both installed markers; remove the tool
-    // marker so the extension resolves as a channel.
-    ambient_fs::remove_file(fixture._dir.path().join("tools").join("demo-channel.wasm"))
-        .expect("remove the tool marker");
+    build_channel_fixture("demo-channel", CHANNEL_MANIFEST)
+}
+
+/// Build a channel fixture from an explicit manifest.
+///
+/// The shared fixture writes both installed markers; removing the tool marker
+/// makes the extension resolve as a channel.
+pub(super) fn build_channel_fixture(name: &str, manifest: &str) -> Fixture {
+    let fixture = build_fixture(name, manifest);
+    ambient_fs::remove_file(
+        fixture
+            ._dir
+            .path()
+            .join("tools")
+            .join(format!("{name}.wasm")),
+    )
+    .expect("remove the tool marker");
     fixture
 }
 

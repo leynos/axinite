@@ -69,19 +69,12 @@ impl ExtensionManager {
         &self,
         name: &str,
     ) -> Result<(Vec<SetupField>, Option<AuthRequirement>), ExtensionError> {
-        let cap_path = self
-            .wasm_tools_dir
-            .join(format!("{name}.capabilities.json"));
-        let Some(cap_file) = self.load_tool_capabilities(name).await else {
-            // `load_tool_capabilities` collapses a missing file and an
-            // unparsable one into `None`. Only the missing file has empty
-            // declarations; an unreadable installed manifest must not be
-            // reported as ready.
-            if cap_path.exists() {
-                return Err(ExtensionError::Other(format!(
-                    "Capabilities file for '{name}' cannot be parsed"
-                )));
-            }
+        // `read_tool_capabilities` separates an absent manifest from an
+        // unreadable or invalid one. Only absence has empty declarations; a
+        // manifest that exists but cannot be read must not be reported as
+        // ready, and the error is propagated rather than re-derived from a
+        // second filesystem probe.
+        let Some(cap_file) = self.read_tool_capabilities(name).await? else {
             return Ok((Vec::new(), None));
         };
         let auth = cap_file.auth.as_ref().map(AuthRequirement::from_schema);
