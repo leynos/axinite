@@ -76,7 +76,7 @@ TYPOS_CONFIG_BUILDER = $(UV_ENV) $(UV) tool run --python 3.14 --from \
 	"git+https://github.com/leynos/typos-config-builder.git@$(TYPOS_CONFIG_BUILDER_REVISION)" \
 	typos-config-builder
 # Provers are developer tools, isolated from the application's Cargo graph.
-PROVER_TOOLS_SOURCE ?= git+https://github.com/leynos/rust-prover-tools@592558f7183b554fc749696246984c5d7300d029
+PROVER_TOOLS_SOURCE ?= git+https://github.com/leynos/rust-prover-tools@0576ff63a35f702c727a9db9598b4bddb9926434
 PROVER_TOOLS ?= $(UV) tool run --python 3.14 --from $(PROVER_TOOLS_SOURCE) prover-tools
 KANI_VERSION_FILE ?= tools/kani/VERSION
 KANI_HOME ?= $(CURDIR)/.cache/kani/home
