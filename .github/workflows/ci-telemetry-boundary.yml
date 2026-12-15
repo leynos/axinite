@@ -117,16 +117,19 @@ jobs:
           # endpoint reports only the latest attempt, so read the attempt-
           # scoped listing and let the script pick the execution that ran.
           attempt="${BOUNDARY_ATTEMPT:-${GITHUB_RUN_ATTEMPT}}"
-          gh api --paginate \
+          # `--slurp` turns the pages into one JSON array, which the selector
+          # reads as a single document rather than a stream of objects.
+          gh api --paginate --slurp \
             "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/attempts/${attempt}/jobs?per_page=100" \
             > boundary-jobs.json
           job_id="$(python3 scripts/select_boundary_job.py \
             boundary-jobs.json "${JOB_NAME}" "${attempt}")"
+          log_path="$(python3 scripts/select_boundary_job.py \
+            --log-path "${GITHUB_REPOSITORY}" "${job_id}")"
           echo "BOUNDARY_ATTEMPT=${attempt}" >> "$GITHUB_ENV"
           # The job has finished, but its log can lag the completion event.
           for _ in $(seq 1 12); do
-            if gh api --allow-escape-sequences \
-              "repos/${GITHUB_REPOSITORY}/actions/jobs/${job_id}/logs" \
+            if gh api --allow-escape-sequences "${log_path}" \
               > boundary-job.log 2>download.err; then
               exit 0
             fi
