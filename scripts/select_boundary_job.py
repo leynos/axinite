@@ -77,11 +77,11 @@ def selected_job(
 ) -> dict[str, typ.Any] | None:
     """Return the named job's execution in *listing* for *attempt*.
 
-    The attempt-scoped listing echoes a skipped job at every attempt, stamped
-    with the start time of the execution that really ran, so among the jobs
-    named *name* the earliest start is the real execution and the later ones
-    are placeholders. A single job carrying *attempt* is accepted on its own,
-    since it can only be the execution that ran in that attempt.
+    A single entry carrying *attempt* is the execution this listing was read
+    for, so it is selected. When none carries it, the listing echoes an
+    earlier execution instead, and the earliest start is that execution. Two
+    entries in the requested attempt, or a tie between earlier ones, cannot
+    be told apart and are refused.
 
     Parameters
     ----------
@@ -104,10 +104,14 @@ def selected_job(
     ran = [job for job in named if str(job.get("run_attempt")) == attempt]
     if len(ran) > 1:
         return None
+    if ran:
+        # Exactly one entry carries the requested attempt, so it is the
+        # execution this listing was read for.
+        return ran[0]
     named.sort(key=lambda job: str(job.get(STARTED_AT, "")))
     earliest = named[0]
     tie = len(named) > 1 and named[1].get(STARTED_AT) == earliest.get(STARTED_AT)
-    if tie and not ran:
+    if tie:
         return None
     return earliest
 

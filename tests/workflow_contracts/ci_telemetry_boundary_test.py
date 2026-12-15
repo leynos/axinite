@@ -25,6 +25,8 @@ from pathlib import Path
 
 import pytest
 import yaml
+from hypothesis import given, settings
+from hypothesis import strategies as st
 from _telemetry import FINISH, REPORT, START
 
 ROOT: typ.Final[Path] = Path(__file__).resolve().parents[2]
@@ -604,3 +606,85 @@ def test_the_marker_script_refuses_an_unreadable_log(
     log_path.unlink()
     with pytest.raises(SystemExit):
         marker_script.main(environ)
+
+
+# --- generated inputs --------------------------------------------------------
+#
+# The named cases above are the readable specification. These properties check
+# the same rules over a wide input space, so a rule that only happens to hold
+# for the examples is caught.
+
+#: Integers and floats, plus the values a wrong producer might emit instead.
+NUMBERS = st.one_of(
+    st.integers(),
+    st.floats(allow_nan=False, allow_infinity=False),
+    st.booleans(),
+    st.none(),
+    st.text(max_size=4),
+)
+
+
+@settings(max_examples=200, deadline=None)
+@given(st.integers(), st.integers(min_value=1, max_value=64))
+def test_a_bound_is_accepted_exactly_inside_its_range(
+    nproc: int, minimum: int
+) -> None:
+    """`bounds_problems` accepts a positive count and refuses non-positive ones."""
+    record = _record()
+    record["nproc"] = nproc
+    record["min_free_disk_mib"] = minimum
+    problems = checks.bounds_problems(record)
+    if nproc >= 1:
+        assert problems == [], problems
+    else:
+        assert any("nproc" in problem for problem in problems), problems
+
+
+@settings(max_examples=200, deadline=None)
+@given(st.integers(), st.integers())
+def test_a_sample_span_needs_two_samples(count: int, interval: int) -> None:
+    """`sample_problems` refuses fewer than two samples or a zero interval."""
+    record = _record()
+    record["sample_count"] = count
+    record["interval_seconds"] = interval
+    problems = checks.sample_problems(record)
+    assert bool(problems) == (count < 2 or interval < 1), (count, interval, problems)
+
+
+@settings(max_examples=200, deadline=None)
+@given(NUMBERS)
+def test_a_non_number_cpu_value_is_refused(value: object) -> None:
+    """A CPU value that is not a real number is refused, booleans included."""
+    record = _record()
+    record["cpu_busy_cores_avg"] = value
+    problems = checks.cpu_problems(record)
+    expected = not checks.is_number(value)
+    assert bool(problems) == expected, (value, problems)
+
+
+@settings(max_examples=200, deadline=None)
+@given(st.lists(st.text(max_size=8), max_size=6))
+def test_only_line_payloads_after_the_marker_are_parsed(lines: list[str]) -> None:
+    """`marker_payloads` reads the text after the marker on each line."""
+    log = "\n".join(f"{checks.MARKER}{line}" for line in lines)
+    payloads, problems = checks.marker_payloads(log)
+    parsed = sum(1 for line in lines if _is_json_object(line))
+    assert len(payloads) == parsed, (lines, payloads, problems)
+    assert len(problems) == len(lines) - parsed, (lines, problems)
+
+
+def _is_json_object(text: str) -> bool:
+    """Report whether *text* parses as a JSON object."""
+    try:
+        return isinstance(json.loads(text), dict)
+    except ValueError:
+        return False
+
+
+@settings(max_examples=100, deadline=None)
+@given(st.lists(st.text(max_size=8), max_size=4))
+def test_a_log_with_one_sound_marker_is_accepted(lines: list[str]) -> None:
+    """Surrounding log text never changes the single-marker verdict."""
+    noise = "\n".join(line.replace(checks.MARKER, "") for line in lines)
+    log = f"{noise}\n{checks.MARKER}{json.dumps(_record())}\n{noise}\n"
+    assert checks.emitted_problems(log, EXPECTED) == [], log

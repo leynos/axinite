@@ -66,14 +66,15 @@ def _job_entry(
         pytest.param(
             {
                 "jobs": [
-                    _job_entry(1, BOUNDARY_NAME, 1, "2026-01-01T00:00:00Z"),
                     _job_entry(2, VERIFIER_NAME, 2, "2026-01-01T00:10:00Z"),
-                    _job_entry(3, BOUNDARY_NAME, 2, "2026-01-01T00:10:05Z"),
+                    # The attempt endpoint echoes the boundary job it skipped,
+                    # carrying the requested attempt and the original start.
+                    _job_entry(1, BOUNDARY_NAME, 2, "2026-01-01T00:00:00Z"),
                 ]
             },
             2,
             1,
-            id="verifier-only-rerun-prefers-the-real-execution",
+            id="verifier-only-rerun-selects-the-echoed-real-execution",
         ),
         pytest.param(
             {
@@ -132,8 +133,8 @@ def test_the_selector_picks_the_boundary_execution(
         pytest.param(
             {
                 "jobs": [
-                    _job_entry(1, BOUNDARY_NAME, 1, "2026-01-01T00:00:00Z"),
-                    _job_entry(2, BOUNDARY_NAME, 1, "2026-01-01T00:00:00Z"),
+                    _job_entry(1, BOUNDARY_NAME, 5, "2026-01-01T00:00:00Z"),
+                    _job_entry(2, BOUNDARY_NAME, 6, "2026-01-01T00:00:00Z"),
                 ]
             },
             id="two-executions-with-one-start",
@@ -293,38 +294,34 @@ def test_the_selection_refuses_ambiguity(jobs: list[Job], attempt: str) -> None:
         assert selected is None, "no boundary job must be refused"
 
 
-def _ambiguity(boundary: list[Job], attempt: str) -> list[str]:
-    """Return why a listing is ambiguous for *attempt*, or an empty list."""
+def _expected(boundary: list[Job], attempt: str) -> int | None:
+    """Return the id the rule selects, or None when it refuses the listing."""
+    if not boundary:
+        return None
     in_attempt = [job for job in boundary if str(job["run_attempt"]) == attempt]
     if len(in_attempt) > 1:
-        return ["two executions in one attempt"]
-    if not boundary:
-        return ["no boundary job"]
+        return None
+    if in_attempt:
+        return in_attempt[0]["id"]
     earliest = min(job["started_at"] for job in boundary)
     ties = [job for job in boundary if job["started_at"] == earliest]
-    if len(ties) > 1 and not in_attempt:
-        return ["a tie with no in-attempt job"]
-    return []
+    if len(ties) > 1:
+        return None
+    return ties[0]["id"]
 
 
-@settings(max_examples=200, deadline=None)
+@settings(max_examples=300, deadline=None)
 @given(listings(), st.sampled_from(["1", "2"]))
-def test_the_earliest_real_execution_wins(jobs: list[Job], attempt: str) -> None:
-    """An unambiguous listing selects the earliest execution; a tie is refused."""
+def test_the_rule_holds_over_generated_listings(
+    jobs: list[Job], attempt: str
+) -> None:
+    """The selection matches the documented rule for every generated listing."""
     listing = {"jobs": jobs}
     boundary = _boundary_jobs(listing)
     selected = selector.selected_job(listing, BOUNDARY_NAME, attempt)
-    reason = _ambiguity(boundary, attempt)
-    if reason:
-        assert selected is None, f"{reason[0]} must be refused"
-        return
-    earliest = min(job["started_at"] for job in boundary)
-    assert selected is not None, "a listing with a boundary job must be selected"
-    # An echo and its real execution share a start, so any id among the
-    # earliest entries is the same execution.
-    assert selected["started_at"] == earliest, selected
-    earliest_ids = {job["id"] for job in boundary if job["started_at"] == earliest}
-    assert selected["id"] in earliest_ids, selected
+    expected = _expected(boundary, attempt)
+    actual = None if selected is None else selected["id"]
+    assert actual == expected, (actual, expected, boundary, attempt)
 
 
 @settings(max_examples=200, deadline=None)
@@ -336,3 +333,34 @@ def test_splitting_the_pages_does_not_change_the_selection(jobs: list[Job]) -> N
     assert (merged is None) == (split is None), (merged, split)
     if merged is not None and split is not None:
         assert merged["id"] == split["id"], (merged, split)
+
+
+@pytest.mark.parametrize(
+    ("listed", "attempt", "expected"),
+    [
+        pytest.param(
+            [
+                _job_entry(1, BOUNDARY_NAME, 3, "2026-01-01T00:00:00Z"),
+                _job_entry(2, BOUNDARY_NAME, 2, "2026-01-01T00:00:00Z"),
+            ],
+            "2",
+            2,
+            id="the-entry-in-the-requested-attempt-wins-despite-an-earlier-start",
+        ),
+        pytest.param(
+            [
+                _job_entry(1, BOUNDARY_NAME, 5, "2026-01-01T00:00:00Z"),
+                _job_entry(2, BOUNDARY_NAME, 6, "2026-01-01T00:00:00Z"),
+            ],
+            "2",
+            None,
+            id="neither-is-in-attempt",
+        ),
+    ],
+)
+def test_an_equal_start_prefers_the_requested_attempt(
+    listed: list[Job], attempt: str, expected: int | None
+) -> None:
+    """A tie is broken by the requested attempt, and refused when absent."""
+    selected = selector.selected_job({"jobs": listed}, BOUNDARY_NAME, attempt)
+    assert (None if selected is None else selected["id"]) == expected, selected
