@@ -268,9 +268,30 @@ def test_a_verifier_only_rerun_expects_the_boundary_attempt() -> None:
     verify = _named("verify-marker", "Verify the emitted record")
     verify_env = verify.get("env")
     assert isinstance(verify_env, dict), "the verify step must declare an env"
-    assert "${{ env.BOUNDARY_ATTEMPT" in str(verify_env.get("GITHUB_RUN_ATTEMPT")), (
-        "the identity check must read the boundary job's attempt"
+    assert verify_env.get("BOUNDARY_ATTEMPT") == "${{ env.BOUNDARY_ATTEMPT }}", (
+        "the identity check must read the boundary job's attempt from its own "
+        "input; GitHub refuses an override of GITHUB_RUN_ATTEMPT"
     )
+    assert "GITHUB_RUN_ATTEMPT" not in verify_env, (
+        "a step cannot override GITHUB_RUN_ATTEMPT, so it must not be set"
+    )
+
+
+def test_the_verifier_expects_the_boundary_attempt(
+    marker_env: tuple[Path, dict[str, str]],
+) -> None:
+    """The expected attempt comes from BOUNDARY_ATTEMPT, not the verifier's env.
+
+    A verifier-only re-run raises `GITHUB_RUN_ATTEMPT` while the boundary job
+    keeps the attempt its record echoes; GitHub refuses an override of the
+    variable, so the verifier must read the expected value from its own input.
+    """
+    _, environ = marker_env
+    environ["GITHUB_RUN_ATTEMPT"] = "2"
+    assert marker_script.main(environ) == 0, "the boundary attempt must win"
+    del environ["BOUNDARY_ATTEMPT"]
+    with pytest.raises(SystemExit):
+        marker_script.main(environ)
 
 
 def test_a_complete_record_passes() -> None:
@@ -498,12 +519,13 @@ def marker_env(tmp_path: Path) -> tuple[Path, dict[str, str]]:
     environ = {
         "LOG_PATH": str(log_path),
         "BOUNDARY_JOB": EXPECTED["job"],
+        "BOUNDARY_ATTEMPT": EXPECTED["attempt"],
     }
     environ.update(
         {
             variable: EXPECTED[field]
             for field, variable in checks.IDENTITY.items()
-            if field != "job"
+            if field not in {"job", "attempt"}
         }
     )
     return log_path, environ

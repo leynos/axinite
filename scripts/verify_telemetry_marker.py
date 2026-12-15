@@ -22,6 +22,10 @@ from pathlib import Path
 
 import telemetry_record_checks as checks
 
+#: Identity field that names the run attempt, as opposed to the generic
+#: ``GITHUB_RUN_ATTEMPT``, which GitHub does not let a step override.
+ATTEMPT_FIELD = "attempt"
+
 
 def read_log(path: Path) -> str:
     """Return the job log at *path*, replacing undecodable bytes.
@@ -71,9 +75,13 @@ def main(environ: abc.Mapping[str, str] | None = None) -> int:
     expected = {
         field: checks.required(variable, source)
         for field, variable in checks.IDENTITY.items()
-        if field != "job"
+        if field not in {"job", ATTEMPT_FIELD}
     }
     expected["job"] = checks.required("BOUNDARY_JOB", source)
+    # The boundary job's own attempt. It is read from a dedicated input
+    # because a verifier-only re-run increments ``GITHUB_RUN_ATTEMPT`` and
+    # GitHub does not let a step override that variable.
+    expected[ATTEMPT_FIELD] = checks.required("BOUNDARY_ATTEMPT", source)
     problems = checks.emitted_problems(log_text, expected)
     if problems:
         raise SystemExit("\n".join(problems))

@@ -141,6 +141,8 @@ jobs:
           LOG_PATH: boundary-job.log
           BOUNDARY_JOB: telemetry-boundary
           # The record echoes the boundary job's attempt, which differs from
-          # the verifier's own after a verifier-only re-run.
-          GITHUB_RUN_ATTEMPT: ${{ env.BOUNDARY_ATTEMPT || github.run_attempt }}
+          # the verifier's own after a verifier-only re-run. GitHub refuses an
+          # override of `GITHUB_RUN_ATTEMPT`, so the expected attempt travels
+          # in its own variable.
+          BOUNDARY_ATTEMPT: ${{ env.BOUNDARY_ATTEMPT }}
         run: python3 scripts/verify_telemetry_marker.py
