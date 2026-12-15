@@ -33,11 +33,21 @@ permissions:
 jobs:
   telemetry-boundary:
     name: Telemetry boundary (failing step)
+    # The attempt this job ran in. A re-run of only the failed verifier starts
+    # a new attempt for the verifier, while this job keeps the attempt it
+    # already succeeded in, so the verifier must expect this value rather than
+    # its own `GITHUB_RUN_ATTEMPT`.
+    outputs:
+      attempt: ${{ steps.attempt.outputs.value }}
     # The job installs nothing and compiles nothing: it is the actions under
     # test that do the work, so the hosted pool is enough.
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - name: Record the run attempt
+        id: attempt
+        if: always()
+        run: echo "value=${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
       - name: Checkout repository
         uses: actions/checkout@v6
       # A one-second interval guarantees several samples before finish runs.
@@ -92,6 +102,8 @@ jobs:
     timeout-minutes: 10
     env:
       JOB_NAME: Telemetry boundary (failing step)
+      # The boundary job's attempt, resolved by the download step when empty.
+      BOUNDARY_ATTEMPT: ${{ needs.telemetry-boundary.outputs.attempt }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
@@ -100,16 +112,21 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          job_id="$(gh api \
+          # A verifier-only re-run increments the verifier's attempt while the
+          # boundary job keeps the attempt it ran in, so select the boundary
+          # execution at its own attempt rather than the latest one.
+          attempt="${BOUNDARY_ATTEMPT:-${GITHUB_RUN_ATTEMPT}}"
+          echo "BOUNDARY_ATTEMPT=${attempt}" >> "$GITHUB_ENV"
+          job_id="$(gh api --paginate \
             "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/jobs" \
-            --paginate \
-            --jq ".jobs[] | select(.name == \"${JOB_NAME}\") | .id" | head -n1)"
+            --jq ".jobs[] | select(.name == \"${JOB_NAME}\" and .run_attempt == ${attempt}) | .id" \
+            | tail -n1)"
           if [[ -z "${job_id}" ]]; then
-            echo "::error title=telemetry-boundary::no job named ${JOB_NAME}"
+            echo "::error title=telemetry-boundary::no ${JOB_NAME} job at attempt ${attempt}"
             exit 1
           fi
           # The job has finished, but its log can lag the completion event.
-          for attempt in $(seq 1 12); do
+          for _ in $(seq 1 12); do
             if gh api --allow-escape-sequences \
               "repos/${GITHUB_REPOSITORY}/actions/jobs/${job_id}/logs" \
               > boundary-job.log 2>download.err; then
@@ -123,4 +140,7 @@ jobs:
         env:
           LOG_PATH: boundary-job.log
           BOUNDARY_JOB: telemetry-boundary
+          # The record echoes the boundary job's attempt, which differs from
+          # the verifier's own after a verifier-only re-run.
+          GITHUB_RUN_ATTEMPT: ${{ env.BOUNDARY_ATTEMPT || github.run_attempt }}
         run: python3 scripts/verify_telemetry_marker.py

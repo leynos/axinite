@@ -236,6 +236,43 @@ def test_the_verifier_job_reads_the_completed_log() -> None:
     )
 
 
+def test_a_verifier_only_rerun_expects_the_boundary_attempt() -> None:
+    """The record's attempt is the boundary job's, not the verifier's.
+
+    Re-running only the failed verifier starts a new attempt for the verifier
+    while the boundary job keeps the attempt it succeeded in, so the expected
+    attempt must travel through the boundary job's output.
+    """
+    boundary = _job("telemetry-boundary")
+    outputs = boundary.get("outputs")
+    assert isinstance(outputs, dict), "the boundary job must expose its attempt"
+    assert outputs.get("attempt") == "${{ steps.attempt.outputs.value }}", (
+        "the attempt output must come from the step that records it"
+    )
+    record = _named("telemetry-boundary", "Record the run attempt")
+    assert "GITHUB_RUN_ATTEMPT" in str(record.get("run", "")), (
+        "the boundary job must record the attempt it ran in"
+    )
+
+    job = _job("verify-marker")
+    job_env = job.get("env")
+    assert isinstance(job_env, dict), "the verifier must declare a job env"
+    expected = "${{ needs.telemetry-boundary.outputs.attempt }}"
+    assert job_env.get("BOUNDARY_ATTEMPT") == expected, (
+        "the verifier must take the boundary job's attempt, not its own"
+    )
+    download = _named("verify-marker", "Download the boundary job log")
+    assert ".run_attempt ==" in str(download.get("run", "")), (
+        "log selection must pick the boundary execution at that attempt"
+    )
+    verify = _named("verify-marker", "Verify the emitted record")
+    verify_env = verify.get("env")
+    assert isinstance(verify_env, dict), "the verify step must declare an env"
+    assert "${{ env.BOUNDARY_ATTEMPT" in str(verify_env.get("GITHUB_RUN_ATTEMPT")), (
+        "the identity check must read the boundary job's attempt"
+    )
+
+
 def test_a_complete_record_passes() -> None:
     """The documented record shape is accepted."""
     assert checks.telemetry_problems(_record(), EXPECTED) == [], "a complete record"
