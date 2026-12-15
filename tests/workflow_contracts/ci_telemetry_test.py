@@ -159,6 +159,33 @@ def _swap_start_and_finish(steps: list[dict[str, object]]) -> None:
     steps[1], steps[5] = steps[5], steps[1]
 
 
+def _report_before_setup(steps: list[dict[str, object]]) -> None:
+    """Put the report directly before finish, with setup-rust after both.
+
+    The report still directly precedes finish, so the `report + 1 != finish`
+    check passes; only the ordering against setup-rust can refuse it.
+    """
+    steps[:] = [
+        step
+        for step in steps
+        if step.get("id") not in {"setup-rust", "sccache"}
+    ]
+    finish_at = next(
+        i for i, step in enumerate(steps) if step.get("uses") == FINISH
+    )
+    steps.insert(
+        finish_at,
+        {"name": "Report sccache", "id": "sccache", "if": "always()", "uses": REPORT},
+    )
+    steps.append(
+        {
+            "name": "Setup Rust",
+            "id": "setup-rust",
+            "uses": f"leynos/shared-actions/.github/actions/setup-rust@{PIN}",
+        }
+    )
+
+
 TELEMETRY_FAULTS: dict[str, typ.Callable[[list[dict[str, object]]], object]] = {
     "no-finish": lambda steps: steps.pop(5),
     "finish-not-always": lambda steps: steps[5].pop("if"),
@@ -169,7 +196,7 @@ TELEMETRY_FAULTS: dict[str, typ.Callable[[list[dict[str, object]]], object]] = {
 }
 
 SCCACHE_FAULTS: dict[str, typ.Callable[[list[dict[str, object]]], object]] = {
-    "report-before-setup": lambda steps: steps.insert(2, steps.pop(4)),
+    "report-before-setup": _report_before_setup,
     "report-moved-before-build": lambda steps: steps.insert(3, steps.pop(4)),
     "no-status": lambda steps: steps[5].pop("with"),
     "wrong-status": lambda steps: steps[5].update(
@@ -202,6 +229,19 @@ def test_the_sccache_check_refuses_each_wrong_arrangement(change: str) -> None:
     steps = copy.deepcopy(_good())
     SCCACHE_FAULTS[change](steps)
     assert sccache_problems(steps) != [], change
+
+
+def test_only_the_setup_ordering_check_refuses_a_report_before_setup() -> None:
+    """The `report < setup_at` check is load-bearing on its own.
+
+    This arrangement puts the report directly before finish, so the
+    `report + 1 != finish` check passes; only the ordering against
+    setup-rust can refuse it.
+    """
+    steps = copy.deepcopy(_good())
+    _report_before_setup(steps)
+    problems = sccache_problems(steps)
+    assert problems == ["sccache-report runs before setup-rust"], problems
 
 
 def test_a_job_without_setup_rust_has_no_sccache_requirements() -> None:

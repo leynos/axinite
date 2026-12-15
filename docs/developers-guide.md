@@ -360,8 +360,21 @@ field. A step cannot read another step's log, so its second job downloads the
 completed log and `scripts/verify_telemetry_marker.py` checks that exactly one
 `DF12_CI_TELEMETRY` line, carrying the expected record, appeared in the
 completed job log and was available to the collector. Both scripts share the
-pure checks in `scripts/telemetry_record_checks.py`. Two rules make the
-measurement necessary rather than decorative:
+pure checks in `scripts/telemetry_record_checks.py`.
+
+The verifier reads the attempt-scoped job listing, because the run-level jobs
+endpoint reports only each job's latest attempt: re-running just the verifier
+raises its attempt while the boundary job keeps the attempt it succeeded in.
+`scripts/select_boundary_job.py` picks the earliest-started job with the
+boundary job's name, which skips the placeholder a skipped job echoes at every
+attempt, and refuses a listing that holds no such job or two executions it
+cannot tell apart. The expected attempt comes from the boundary job's output,
+never from the verifier's own `GITHUB_RUN_ATTEMPT`, which GitHub does not let a
+step override. `boundary_job_selection_test.py` holds the selector's behaviour
+and its generated listings, `ci_telemetry_boundary_test.py` holds the workflow
+and record contracts, and `ci_telemetry_properties_test.py` generates the
+telemetry step faults. Two rules make the measurement necessary rather than
+decorative:
 
 - **Peaks belong to the shape, not the workload.** Cargo scales parallelism with
   the processor count, so a peak measured on one shape does not transfer to

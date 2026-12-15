@@ -19,6 +19,8 @@ import typing as typ
 from pathlib import Path
 
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 ROOT: typ.Final[Path] = Path(__file__).resolve().parents[2]
 SCRIPTS: typ.Final[Path] = ROOT / "scripts"
@@ -221,3 +223,116 @@ def test_a_paginated_listing_is_read_as_one_array(tmp_path: Path) -> None:
     )
     assert selected is not None, "the boundary job should be found across pages"
     assert selected["id"] == 2
+
+# --- generated listings ------------------------------------------------------
+
+#: Timestamps a generated listing draws from, deliberately coarse so ties and
+#: orderings recur.
+TIMESTAMPS = st.sampled_from(
+    [
+        "2026-01-01T00:00:00Z",
+        "2026-01-01T00:00:01Z",
+        "2026-01-01T00:00:02Z",
+        "2026-01-01T00:00:03Z",
+    ]
+)
+
+#: Names a generated listing draws from, including the wanted one.
+NAMES = st.sampled_from([BOUNDARY_NAME, VERIFIER_NAME, "Some other job"])
+
+JOB_STRATEGY = st.builds(
+    _job_entry,
+    st.integers(min_value=1, max_value=10_000),
+    NAMES,
+    st.integers(min_value=1, max_value=2),
+    TIMESTAMPS,
+)
+
+
+@st.composite
+def listings(draw: st.DrawFn) -> list[Job]:
+    """Draw a listing of jobs with repeated names, timestamps and attempts."""
+    return draw(st.lists(JOB_STRATEGY, max_size=8))
+
+
+def _boundary_jobs(listing: object) -> list[Job]:
+    """Return every generated boundary job, in listing order."""
+    pages = listing if isinstance(listing, list) else [listing]
+    return [
+        job
+        for page in pages
+        for job in page.get("jobs", [])
+        if job["name"] == BOUNDARY_NAME
+    ]
+
+
+@settings(max_examples=200, deadline=None)
+@given(listings(), st.sampled_from(["1", "2"]))
+def test_the_selected_job_always_has_the_requested_name(
+    jobs: list[Job], attempt: str
+) -> None:
+    """Whatever the listing, a selection is a boundary job or nothing."""
+    listing = {"jobs": jobs}
+    selected = selector.selected_job(listing, BOUNDARY_NAME, attempt)
+    if selected is not None:
+        assert selected["name"] == BOUNDARY_NAME, selected
+
+
+@settings(max_examples=200, deadline=None)
+@given(listings(), st.sampled_from(["1", "2"]))
+def test_the_selection_refuses_ambiguity(jobs: list[Job], attempt: str) -> None:
+    """Two executions in the requested attempt, or an unbreakable tie, is None."""
+    listing = {"jobs": jobs}
+    boundary = _boundary_jobs(listing)
+    in_attempt = [job for job in boundary if str(job["run_attempt"]) == attempt]
+    selected = selector.selected_job(listing, BOUNDARY_NAME, attempt)
+    if len(in_attempt) > 1:
+        assert selected is None, "two executions in one attempt must be refused"
+
+    if not boundary:
+        assert selected is None, "no boundary job must be refused"
+
+
+def _ambiguity(boundary: list[Job], attempt: str) -> list[str]:
+    """Return why a listing is ambiguous for *attempt*, or an empty list."""
+    in_attempt = [job for job in boundary if str(job["run_attempt"]) == attempt]
+    if len(in_attempt) > 1:
+        return ["two executions in one attempt"]
+    if not boundary:
+        return ["no boundary job"]
+    earliest = min(job["started_at"] for job in boundary)
+    ties = [job for job in boundary if job["started_at"] == earliest]
+    if len(ties) > 1 and not in_attempt:
+        return ["a tie with no in-attempt job"]
+    return []
+
+
+@settings(max_examples=200, deadline=None)
+@given(listings(), st.sampled_from(["1", "2"]))
+def test_the_earliest_real_execution_wins(jobs: list[Job], attempt: str) -> None:
+    """An unambiguous listing selects the earliest execution; a tie is refused."""
+    listing = {"jobs": jobs}
+    boundary = _boundary_jobs(listing)
+    selected = selector.selected_job(listing, BOUNDARY_NAME, attempt)
+    reason = _ambiguity(boundary, attempt)
+    if reason:
+        assert selected is None, f"{reason[0]} must be refused"
+        return
+    earliest = min(job["started_at"] for job in boundary)
+    assert selected is not None, "a listing with a boundary job must be selected"
+    # An echo and its real execution share a start, so any id among the
+    # earliest entries is the same execution.
+    assert selected["started_at"] == earliest, selected
+    earliest_ids = {job["id"] for job in boundary if job["started_at"] == earliest}
+    assert selected["id"] in earliest_ids, selected
+
+
+@settings(max_examples=200, deadline=None)
+@given(listings())
+def test_splitting_the_pages_does_not_change_the_selection(jobs: list[Job]) -> None:
+    """The same jobs split across pages select the same execution."""
+    merged = selector.selected_job({"jobs": jobs}, BOUNDARY_NAME, "1")
+    split = selector.selected_job([{"jobs": jobs[:3]}, {"jobs": jobs[3:]}], BOUNDARY_NAME, "1")
+    assert (merged is None) == (split is None), (merged, split)
+    if merged is not None and split is not None:
+        assert merged["id"] == split["id"], (merged, split)

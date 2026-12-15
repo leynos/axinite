@@ -353,6 +353,22 @@ def test_a_missing_sccache_field_is_refused(field: str) -> None:
     assert any("lacks sccache fields" in problem for problem in problems), problems
 
 
+@pytest.mark.parametrize("field", list(checks.RECORD_FIELDS))
+def test_a_missing_record_field_is_refused(field: str) -> None:
+    """Every required field is load-bearing, so none may pass as absent.
+
+    The check covers the whole field list, so a field added to the documented
+    record without a test still fails when it disappears.
+    """
+    record = _record()
+    del record[field]
+    problems = checks.telemetry_problems(record, EXPECTED)
+    assert any(
+        "the record lacks fields" in problem and field in problem
+        for problem in problems
+    ), problems
+
+
 @pytest.mark.parametrize("field", ["sccache_hits", "sccache_compile_requests"])
 def test_an_absent_cache_count_must_be_null(field: str) -> None:
     """Zeros would read as a healthy but idle cache."""
