@@ -19,6 +19,7 @@ from __future__ import annotations
 import importlib
 import json
 import sys
+import typing as typ
 from collections import abc
 from pathlib import Path
 
@@ -36,6 +37,7 @@ WORKFLOW_PATH: typ.Final[Path] = (
 # by module name from the same directory, so the tests do the same.
 sys.path.insert(0, str(SCRIPTS))
 
+import select_boundary_job as selector  # noqa: E402
 import telemetry_record_checks as checks  # noqa: E402
 
 assert_script = importlib.import_module("assert_telemetry_boundary")
@@ -263,15 +265,18 @@ def test_a_verifier_only_rerun_expects_the_boundary_attempt() -> None:
     )
     download = _named("verify-marker", "Download the boundary job log")
     # The run-level jobs endpoint reports only each job's latest attempt, so
-    # the lookup must be attempt-scoped, and must pick the boundary execution
-    # that actually ran rather than the placeholder the attempt endpoint
-    # echoes for a skipped job.
+    # the lookup must be attempt-scoped, and the selection it feeds must be
+    # the script whose behaviour is tested below.
     run_body = str(download.get("run", ""))
     assert "attempts/${attempt}/jobs" in run_body, (
         "log selection must read the attempt-scoped jobs listing"
     )
-    assert "started_at" in run_body, (
-        "log selection must prefer the boundary execution that actually ran"
+    assert "scripts/select_boundary_job.py" in run_body, (
+        "the workflow must select the boundary execution through the tested "
+        "script rather than inline jq"
+    )
+    assert '"${attempt}"' in run_body, (
+        "the selection must be given the attempt it was read for"
     )
     verify = _named("verify-marker", "Verify the emitted record")
     verify_env = verify.get("env")
@@ -575,3 +580,162 @@ def test_the_marker_script_refuses_an_unreadable_log(
     log_path.unlink()
     with pytest.raises(SystemExit):
         marker_script.main(environ)
+
+def _job_entry(
+    job_id: int, name: str, attempt: int, started_at: str
+) -> dict[str, object]:
+    """Return one job as the attempt-scoped listing reports it."""
+    return {
+        "id": job_id,
+        "name": name,
+        "run_attempt": attempt,
+        "started_at": started_at,
+    }
+
+
+BOUNDARY_NAME = "Telemetry boundary (failing step)"
+VERIFIER_NAME = "Verify the telemetry marker"
+
+
+@pytest.mark.parametrize(
+    ("listing", "attempt", "expected"),
+    [
+        pytest.param(
+            {
+                "jobs": [
+                    _job_entry(1, VERIFIER_NAME, 1, "2026-01-01T00:00:10Z"),
+                    _job_entry(2, BOUNDARY_NAME, 1, "2026-01-01T00:00:00Z"),
+                ]
+            },
+            1,
+            2,
+            id="both-ran-in-attempt-1",
+        ),
+        pytest.param(
+            {
+                "jobs": [
+                    _job_entry(1, BOUNDARY_NAME, 1, "2026-01-01T00:00:00Z"),
+                    _job_entry(2, VERIFIER_NAME, 2, "2026-01-01T00:10:00Z"),
+                    _job_entry(3, BOUNDARY_NAME, 2, "2026-01-01T00:10:05Z"),
+                ]
+            },
+            2,
+            1,
+            id="verifier-only-rerun-prefers-the-real-execution",
+        ),
+        pytest.param(
+            {
+                "jobs": [
+                    _job_entry(1, BOUNDARY_NAME, 2, "2026-01-01T00:00:00Z"),
+                    _job_entry(2, VERIFIER_NAME, 2, "2026-01-01T00:10:00Z"),
+                ]
+            },
+            2,
+            1,
+            id="both-ran-in-attempt-2",
+        ),
+        pytest.param(
+            {
+                "jobs": [
+                    _job_entry(1, "Some other job", 1, "2026-01-01T00:00:00Z"),
+                    _job_entry(2, BOUNDARY_NAME, 1, "2026-01-01T00:00:30Z"),
+                ]
+            },
+            1,
+            2,
+            id="other-names-are-ignored",
+        ),
+        pytest.param(
+            [
+                {"jobs": [_job_entry(1, VERIFIER_NAME, 2, "2026-01-01T00:00:00Z")]},
+                {"jobs": [_job_entry(2, BOUNDARY_NAME, 2, "2026-01-01T00:00:00Z")]},
+            ],
+            2,
+            2,
+            id="pagination-pages-are-merged",
+        ),
+    ],
+)
+def test_the_selector_picks_the_boundary_execution(
+    listing: object, attempt: int, expected: int
+) -> None:
+    """The selection follows behaviour, not the text of the workflow."""
+    job = selector.selected_job(listing, BOUNDARY_NAME, str(attempt))
+    assert job is not None, "a boundary execution should have been selected"
+    assert job["id"] == expected, f"selected {job['id']}, expected {expected}"
+
+
+@pytest.mark.parametrize(
+    "listing",
+    [
+        pytest.param({"jobs": []}, id="empty"),
+        pytest.param(
+            {"jobs": [_job_entry(1, VERIFIER_NAME, 1, "2026-01-01T00:00:00Z")]},
+            id="only-the-verifier",
+        ),
+        pytest.param(
+            {"jobs": [_job_entry(1, "Some other job", 1, "2026-01-01T00:00:00Z")]},
+            id="another-name",
+        ),
+        pytest.param(
+            {
+                "jobs": [
+                    _job_entry(1, BOUNDARY_NAME, 1, "2026-01-01T00:00:00Z"),
+                    _job_entry(2, BOUNDARY_NAME, 1, "2026-01-01T00:00:00Z"),
+                ]
+            },
+            id="two-executions-with-one-start",
+        ),
+        pytest.param({"not-jobs": []}, id="malformed"),
+    ],
+)
+def test_the_selector_refuses_an_unusable_listing(listing: object) -> None:
+    """No execution, or two that cannot be told apart, is refused."""
+    assert selector.selected_job(listing, BOUNDARY_NAME, "1") is None
+
+
+def test_the_selector_prints_the_job_id(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The script prints the chosen id and refuses a listing with none."""
+    listing_path = tmp_path / "jobs.json"
+    listing_path.write_text(
+        json.dumps(
+            {
+                "jobs": [
+                    _job_entry(7, BOUNDARY_NAME, 1, "2026-01-01T00:00:00Z"),
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert selector.main([str(listing_path), BOUNDARY_NAME, "1"]) == 0
+    assert capsys.readouterr().out.strip() == "7"
+    missing = tmp_path / "empty.json"
+    missing.write_text(json.dumps({"jobs": []}), encoding="utf-8")
+    with pytest.raises(SystemExit):
+        selector.main([str(missing), BOUNDARY_NAME, "1"])
+
+
+def test_the_selector_refuses_a_missing_listing(
+    tmp_path: Path,
+) -> None:
+    """A listing that cannot be read is reported, not guessed at."""
+    with pytest.raises(SystemExit):
+        selector.main([str(tmp_path / "absent.json"), BOUNDARY_NAME, "1"])
+
+
+def _log_url_body() -> str:
+    """Return the workflow's log-download step body."""
+    return str(_named("verify-marker", "Download the boundary job log").get("run", ""))
+
+
+def test_the_log_url_is_built_from_the_selected_job() -> None:
+    """The download must name the selected job's id, not a guessed URL."""
+    body = _log_url_body()
+    assert "actions/jobs/${job_id}/logs" in body, (
+        "the log URL must be built from the selected job id"
+    )
+    assert "--allow-escape-sequences" in body, (
+        "job logs carry colour codes, which gh refuses without the flag"
+    )
