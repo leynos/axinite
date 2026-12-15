@@ -262,8 +262,16 @@ def test_a_verifier_only_rerun_expects_the_boundary_attempt() -> None:
         "the verifier must take the boundary job's attempt, not its own"
     )
     download = _named("verify-marker", "Download the boundary job log")
-    assert ".run_attempt ==" in str(download.get("run", "")), (
-        "log selection must pick the boundary execution at that attempt"
+    # The run-level jobs endpoint reports only each job's latest attempt, so
+    # the lookup must be attempt-scoped, and must pick the boundary execution
+    # that actually ran rather than the placeholder the attempt endpoint
+    # echoes for a skipped job.
+    run_body = str(download.get("run", ""))
+    assert "attempts/${attempt}/jobs" in run_body, (
+        "log selection must read the attempt-scoped jobs listing"
+    )
+    assert "started_at" in run_body, (
+        "log selection must prefer the boundary execution that actually ran"
     )
     verify = _named("verify-marker", "Verify the emitted record")
     verify_env = verify.get("env")

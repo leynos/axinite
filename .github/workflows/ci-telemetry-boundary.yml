@@ -113,18 +113,21 @@ jobs:
         run: |
           set -euo pipefail
           # A verifier-only re-run increments the verifier's attempt while the
-          # boundary job keeps the attempt it ran in, so select the boundary
-          # execution at its own attempt rather than the latest one.
+          # boundary job keeps the attempt it ran in. The run-level jobs
+          # endpoint reports only the latest attempt, so read the attempt-
+          # scoped one and pick the boundary execution that actually ran: the
+          # attempt endpoint echoes the job it skipped, stamped with the
+          # original start time, so the earliest start is the real execution.
           attempt="${BOUNDARY_ATTEMPT:-${GITHUB_RUN_ATTEMPT}}"
-          echo "BOUNDARY_ATTEMPT=${attempt}" >> "$GITHUB_ENV"
           job_id="$(gh api --paginate \
-            "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/jobs" \
-            --jq ".jobs[] | select(.name == \"${JOB_NAME}\" and .run_attempt == ${attempt}) | .id" \
-            | tail -n1)"
+            "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/attempts/${attempt}/jobs?per_page=100" \
+            --jq ".jobs[] | select(.name == \"${JOB_NAME}\") | \"\(.started_at) \(.id)\"" \
+            | sort | head -n1 | cut -d' ' -f2)"
           if [[ -z "${job_id}" ]]; then
             echo "::error title=telemetry-boundary::no ${JOB_NAME} job at attempt ${attempt}"
             exit 1
           fi
+          echo "BOUNDARY_ATTEMPT=${attempt}" >> "$GITHUB_ENV"
           # The job has finished, but its log can lag the completion event.
           for _ in $(seq 1 12); do
             if gh api --allow-escape-sequences \
