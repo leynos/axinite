@@ -669,10 +669,15 @@ def test_a_non_number_cpu_value_is_refused(value: object) -> None:
     assert bool(problems) == expected, (value, problems)
 
 
-#: Payloads without a line break, so each generated line stays one line.
-LINE_SAFE = st.text(
-    alphabet=st.characters(blacklist_categories=("Cc", "Cs")), max_size=8
+#: Every character Python treats as a line boundary, `str.splitlines` included.
+LINE_BREAKS = frozenset("\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029")
+LINE_SAFE_CHARACTERS = st.characters(
+    blacklist_categories=("Cc", "Cs"),
+    blacklist_characters=LINE_BREAKS,
 )
+
+#: Payloads without any line break, so each generated payload stays one line.
+LINE_SAFE = st.text(alphabet=LINE_SAFE_CHARACTERS, max_size=8)
 
 
 @settings(max_examples=200, deadline=None)
@@ -680,6 +685,7 @@ LINE_SAFE = st.text(
 def test_only_line_payloads_after_the_marker_are_parsed(lines: list[str]) -> None:
     """`marker_payloads` reads the text after the marker on each line."""
     log = "\n".join(f"{checks.MARKER}{line}" for line in lines)
+    assert not any(character in line for line in lines for character in LINE_BREAKS)
     payloads, problems = checks.marker_payloads(log)
     parsed = sum(1 for line in lines if _is_json_object(line))
     assert len(payloads) == parsed, (lines, payloads, problems)
@@ -701,3 +707,20 @@ def test_a_log_with_one_sound_marker_is_accepted(lines: list[str]) -> None:
     noise = "\n".join(line.replace(checks.MARKER, "") for line in lines)
     log = f"{noise}\n{checks.MARKER}{json.dumps(_record())}\n{noise}\n"
     assert checks.emitted_problems(log, EXPECTED) == [], log
+
+
+@pytest.mark.parametrize("separator", ["\u2028", "\u2029"], ids=["ls", "ps"])
+def test_the_parser_splits_on_the_generated_line_separators(
+    separator: str,
+) -> None:
+    """The separators the strategy excludes are line breaks to the parser.
+
+    `str.splitlines` treats U+2028 and U+2029 as boundaries, so generating
+    them would let the parser and a per-line oracle disagree. This pins the
+    reason the strategy excludes them.
+    """
+    log = f"{checks.MARKER}\"a{separator}b\"\n"
+    assert len(log.splitlines()) == 2, log.splitlines()
+    payloads, problems = checks.marker_payloads(log)
+    assert payloads == [], (payloads, problems)
+    assert len(problems) == 1, problems
