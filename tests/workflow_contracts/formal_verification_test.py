@@ -11,7 +11,7 @@ import pytest
 from _build_standard_workflows import Step, steps_of
 from _estate import read_workflow
 from _strict_workflows import triggers
-from _workflow_policy import WORKFLOW_DIR
+from _workflow_policy import REPOSITORY_ROOT, WORKFLOW_DIR
 
 WORKFLOW = "formal-verification.yml"
 PINNED_ACTION = re.compile(r"^[^@]+@[0-9a-f]{40}$")
@@ -112,7 +112,9 @@ def test_formal_jobs_cannot_be_skipped_or_soft_failed(
         )
 
 
-def _installs_through_the_shared_action(job: dict[str, object], name: str, tools: str) -> None:
+def _installs_through_the_shared_action(
+    job: dict[str, object], name: str, tools: str
+) -> None:
     """Require *name* to call the shared install action, pinned, for *tools*."""
     step = _step(job, name)
     action, _, pin = step.uses.partition("@")
@@ -128,6 +130,18 @@ def test_kani_job_installs_probes_and_checks_the_pinned_harness(
     """Kani CI installs through the shared action, then probes and proves."""
     job = _job(workflow, "kani-smoke")
     _installs_through_the_shared_action(job, "Install Kani", "kani")
+    makefile = (REPOSITORY_ROOT / "Makefile").read_text(encoding="utf-8")
+    source = re.search(
+        r"^PROVER_TOOLS_SOURCE \?= \S+@(?P<revision>[0-9a-f]{40})$",
+        makefile,
+        re.MULTILINE,
+    )
+    assert source is not None, "the Makefile pins PROVER_TOOLS_SOURCE to a SHA"
+    assert _step(job, "Install Kani").inputs.get("prover-tools-sha") == source.group(
+        "revision"
+    ), (
+        "Install Kani pins the Makefile's rust-prover-tools revision, not the action default"
+    )
     assert _step(job, "Probe Kani").run == "make kani-check"
     assert _step(job, "Run Kani proof").run == "make kani"
 
