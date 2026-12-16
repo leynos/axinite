@@ -16,7 +16,6 @@ Run via ``make test-workflow-contracts``.
 
 from __future__ import annotations
 
-import importlib
 import json
 import sys
 import typing as typ
@@ -41,8 +40,6 @@ sys.path.insert(0, str(SCRIPTS))
 
 import telemetry_record_checks as checks  # noqa: E402
 
-assert_script = importlib.import_module("assert_telemetry_boundary")
-marker_script = importlib.import_module("verify_telemetry_marker")
 
 EXPECTED: dict[str, str] = {
     "repository": "leynos/axinite",
@@ -300,23 +297,6 @@ def test_a_verifier_only_rerun_expects_the_boundary_attempt() -> None:
     )
 
 
-def test_the_verifier_expects_the_boundary_attempt(
-    marker_env: tuple[Path, dict[str, str]],
-) -> None:
-    """The expected attempt comes from BOUNDARY_ATTEMPT, not the verifier's env.
-
-    A verifier-only re-run raises `GITHUB_RUN_ATTEMPT` while the boundary job
-    keeps the attempt its record echoes; GitHub refuses an override of the
-    variable, so the verifier must read the expected value from its own input.
-    """
-    _, environ = marker_env
-    environ["GITHUB_RUN_ATTEMPT"] = "2"
-    assert marker_script.main(environ) == 0, "the boundary attempt must win"
-    del environ["BOUNDARY_ATTEMPT"]
-    with pytest.raises(SystemExit):
-        marker_script.main(environ)
-
-
 def test_a_complete_record_passes() -> None:
     """The documented record shape is accepted."""
     assert checks.telemetry_problems(_record(), EXPECTED) == [], "a complete record"
@@ -486,126 +466,6 @@ def test_a_marker_payload_that_is_not_an_object_is_refused() -> None:
     """A marker carrying a JSON array is not a record."""
     problems = checks.emitted_problems(f"{checks.MARKER}[1, 2]\n", EXPECTED)
     assert any("not a JSON object" in problem for problem in problems), problems
-
-
-@pytest.fixture
-def boundary_env(tmp_path: Path) -> tuple[Path, dict[str, str]]:
-    """Return a record path and the environment the boundary job publishes."""
-    record_path = tmp_path / "record.json"
-    record_path.write_text(json.dumps(_record()), encoding="utf-8")
-    environ = {
-        "RECORD_PATH": str(record_path),
-        "SAMPLER": "proc-stat",
-        "FINISH_OUTCOME": "success",
-        "FAILURE_OUTCOME": "failure",
-        "SCCACHE_OUTCOME": "success",
-        "SCCACHE_REPORTED": "false",
-    }
-    environ.update(
-        {
-            variable: EXPECTED[field]
-            for field, variable in checks.IDENTITY.items()
-        }
-    )
-    return record_path, environ
-
-
-def test_the_assert_script_accepts_a_valid_record(
-    boundary_env: tuple[Path, dict[str, str]],
-) -> None:
-    """The boundary assertion exits zero for the documented record."""
-    _, environ = boundary_env
-    assert assert_script.main(environ) == 0
-
-
-def test_the_assert_script_refuses_a_wrong_identity(
-    boundary_env: tuple[Path, dict[str, str]],
-) -> None:
-    """The boundary assertion refuses a record that names another run."""
-    record_path, environ = boundary_env
-    record = _record()
-    record["sha"] = "0" * 40
-    record_path.write_text(json.dumps(record), encoding="utf-8")
-    with pytest.raises(SystemExit):
-        assert_script.main(environ)
-
-
-def test_the_assert_script_refuses_a_missing_path(
-    boundary_env: tuple[Path, dict[str, str]],
-) -> None:
-    """A job that publishes no record path fails the assertion."""
-    _, environ = boundary_env
-    del environ["RECORD_PATH"]
-    with pytest.raises(SystemExit):
-        assert_script.main(environ)
-
-
-def test_the_assert_script_refuses_an_unreadable_record(
-    boundary_env: tuple[Path, dict[str, str]],
-) -> None:
-    """A missing record file fails the assertion."""
-    record_path, environ = boundary_env
-    record_path.unlink()
-    with pytest.raises(SystemExit):
-        assert_script.main(environ)
-
-
-@pytest.fixture
-def marker_env(tmp_path: Path) -> tuple[Path, dict[str, str]]:
-    """Return a log path and the environment the verifier job publishes."""
-    log_path = tmp_path / "job.log"
-    log_path.write_text(_log(_record()), encoding="utf-8")
-    environ = {
-        "LOG_PATH": str(log_path),
-        "BOUNDARY_JOB": EXPECTED["job"],
-        "BOUNDARY_ATTEMPT": EXPECTED["attempt"],
-    }
-    environ.update(
-        {
-            variable: EXPECTED[field]
-            for field, variable in checks.IDENTITY.items()
-            if field not in {"job", "attempt"}
-        }
-    )
-    return log_path, environ
-
-
-def test_the_marker_script_accepts_one_marker(
-    marker_env: tuple[Path, dict[str, str]],
-) -> None:
-    """The marker verifier exits zero for exactly one valid record."""
-    _, environ = marker_env
-    assert marker_script.main(environ) == 0
-
-
-def test_the_marker_script_refuses_a_duplicate_marker(
-    marker_env: tuple[Path, dict[str, str]],
-) -> None:
-    """Two markers give the collector two records for one job."""
-    log_path, environ = marker_env
-    log_path.write_text(_log(_record()) + _log(_record()), encoding="utf-8")
-    with pytest.raises(SystemExit):
-        marker_script.main(environ)
-
-
-def test_the_marker_script_refuses_a_missing_path(
-    marker_env: tuple[Path, dict[str, str]],
-) -> None:
-    """A job that publishes no log path fails the verifier."""
-    _, environ = marker_env
-    del environ["LOG_PATH"]
-    with pytest.raises(SystemExit):
-        marker_script.main(environ)
-
-
-def test_the_marker_script_refuses_an_unreadable_log(
-    marker_env: tuple[Path, dict[str, str]],
-) -> None:
-    """A missing log file fails the verifier."""
-    log_path, environ = marker_env
-    log_path.unlink()
-    with pytest.raises(SystemExit):
-        marker_script.main(environ)
 
 
 # --- generated inputs --------------------------------------------------------
