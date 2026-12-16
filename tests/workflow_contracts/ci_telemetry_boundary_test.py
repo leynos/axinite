@@ -625,19 +625,26 @@ NUMBERS = st.one_of(
 
 
 @settings(max_examples=200, deadline=None)
-@given(st.integers(), st.integers(min_value=1, max_value=64))
+@given(st.integers(), st.integers())
 def test_a_bound_is_accepted_exactly_inside_its_range(
-    nproc: int, minimum: int
+    nproc: int, disk: int
 ) -> None:
-    """`bounds_problems` accepts a positive count and refuses non-positive ones."""
+    """Each bound is refused on its own, so neither masks the other."""
     record = _record()
     record["nproc"] = nproc
-    record["min_free_disk_mib"] = minimum
     problems = checks.bounds_problems(record)
     if nproc >= 1:
         assert problems == [], problems
     else:
-        assert any("nproc" in problem for problem in problems), problems
+        assert problems == [f"nproc is {nproc!r}"], problems
+
+    record = _record()
+    record["min_free_disk_mib"] = disk
+    problems = checks.bounds_problems(record)
+    if disk > 0:
+        assert problems == [], problems
+    else:
+        assert problems == [f"min_free_disk_mib is {disk!r}"], problems
 
 
 @settings(max_examples=200, deadline=None)
@@ -662,8 +669,14 @@ def test_a_non_number_cpu_value_is_refused(value: object) -> None:
     assert bool(problems) == expected, (value, problems)
 
 
+#: Payloads without a line break, so each generated line stays one line.
+LINE_SAFE = st.text(
+    alphabet=st.characters(blacklist_categories=("Cc", "Cs")), max_size=8
+)
+
+
 @settings(max_examples=200, deadline=None)
-@given(st.lists(st.text(max_size=8), max_size=6))
+@given(st.lists(LINE_SAFE, max_size=6))
 def test_only_line_payloads_after_the_marker_are_parsed(lines: list[str]) -> None:
     """`marker_payloads` reads the text after the marker on each line."""
     log = "\n".join(f"{checks.MARKER}{line}" for line in lines)
@@ -682,7 +695,7 @@ def _is_json_object(text: str) -> bool:
 
 
 @settings(max_examples=100, deadline=None)
-@given(st.lists(st.text(max_size=8), max_size=4))
+@given(st.lists(LINE_SAFE, max_size=4))
 def test_a_log_with_one_sound_marker_is_accepted(lines: list[str]) -> None:
     """Surrounding log text never changes the single-marker verdict."""
     noise = "\n".join(line.replace(checks.MARKER, "") for line in lines)
