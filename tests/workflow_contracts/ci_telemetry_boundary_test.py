@@ -474,14 +474,6 @@ def test_a_marker_payload_that_is_not_an_object_is_refused() -> None:
 # the same rules over a wide input space, so a rule that only happens to hold
 # for the examples is caught.
 
-#: Integers and floats, plus the values a wrong producer might emit instead.
-NUMBERS = st.one_of(
-    st.integers(),
-    st.floats(allow_nan=False, allow_infinity=False),
-    st.booleans(),
-    st.none(),
-    st.text(max_size=4),
-)
 
 
 @settings(max_examples=200, deadline=None)
@@ -518,15 +510,36 @@ def test_a_sample_span_needs_two_samples(count: int, interval: int) -> None:
     assert bool(problems) == (count < 2 or interval < 1), (count, interval, problems)
 
 
+#: A value the record's numeric fields accept: an int or float, not a bool.
+IS_NUMBER = st.one_of(
+    st.integers(),
+    st.floats(allow_nan=False, allow_infinity=False),
+)
+
+
 @settings(max_examples=200, deadline=None)
-@given(NUMBERS)
-def test_a_non_number_cpu_value_is_refused(value: object) -> None:
-    """A CPU value that is not a real number is refused, booleans included."""
+@given(IS_NUMBER)
+def test_a_numeric_cpu_value_is_accepted(value: object) -> None:
+    """An int or float is accepted, so the check is not refusing everything."""
     record = _record()
     record["cpu_busy_cores_avg"] = value
-    problems = checks.cpu_problems(record)
-    expected = not checks.is_number(value)
-    assert bool(problems) == expected, (value, problems)
+    assert checks.cpu_problems(record) == [], value
+
+
+@pytest.mark.parametrize(
+    "value",
+    [True, False, None, "1.5", [], {}],
+    ids=["true", "false", "null", "text", "list", "mapping"],
+)
+def test_a_non_number_cpu_value_is_refused(value: object) -> None:
+    """Every non-numeric shape is refused, booleans included.
+
+    The expected shapes are named here rather than taken from the code under
+    test, so a change to `is_number` cannot move the oracle with it.
+    """
+    record = _record()
+    record["cpu_busy_cores_avg"] = value
+    assert checks.cpu_problems(record), value
 
 
 #: Every character Python treats as a line boundary, `str.splitlines` included.
