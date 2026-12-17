@@ -66,6 +66,24 @@ def _find_step(job: dict[str, object], name: str) -> dict[str, object]:
     return matches[0]
 
 
+def _identity(step: dict[str, object]) -> str:
+    """Name a step by its declared name, or by the action it invokes.
+
+    The action's ref is deliberately dropped: Dependabot owns the version, and
+    keying the ordering contract to one release would turn every bump into a
+    manual edit. What must stay in place is which step runs where, not which
+    release of an action runs there.
+    """
+    name = step.get("name")
+    if isinstance(name, str) and name:
+        return name
+    uses = step.get("uses")
+    assert isinstance(uses, str), (
+        f"a step must declare a name or use an action, got {step!r}"
+    )
+    return uses.split("@", 1)[0]
+
+
 def test_trigger_permissions_and_job_are_pr_only_and_isolated() -> None:
     """The workflow runs one least-privilege job for PRs to main."""
     workflow = _load()
@@ -120,10 +138,10 @@ def test_setup_and_generator_match_proven_libsql_coverage() -> None:
     """The isolated job copies the proven libsql-only setup and generator."""
     job = _job(_load())
     steps = _steps(job)
-    identities = [step.get("name", step.get("uses")) for step in steps]
+    identities = [_identity(step) for step in steps]
     assert identities == [
         "Free disk space",
-        "actions/checkout@v6",
+        "actions/checkout",
         "Start resource sampler",
         "Install clang",
         "Setup Rust",
@@ -228,4 +246,25 @@ def test_setup_and_generator_match_proven_libsql_coverage() -> None:
     )
     assert inputs.get("cache-provider") == "external", (
         "the registry and compiler caches belong to their existing owners"
+    )
+
+
+def test_every_checkout_uses_the_same_ref() -> None:
+    """Hold the workflow's checkout invocations to one ref.
+
+    The ref belongs to Dependabot. Agreement is the contract: a partial bump
+    would run the compile-contract job and the coverage job on different
+    revisions of the same action under a single workflow.
+    """
+    jobs = _load().get("jobs")
+    assert isinstance(jobs, dict), "the workflow must declare a jobs mapping"
+    refs = {
+        str(step["uses"]).split("@", 1)[1]
+        for job in jobs.values()
+        if isinstance(job, dict)
+        for step in _steps(job)
+        if str(step.get("uses", "")).startswith("actions/checkout@")
+    }
+    assert len(refs) == 1, (
+        f"every checkout must use the same ref; the workflow declares {sorted(refs)}"
     )
