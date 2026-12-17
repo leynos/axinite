@@ -39,6 +39,8 @@ updates:
       - "cargo"
     schedule:
       interval: "daily"
+      time: "02:00"
+      timezone: "Etc/UTC"
     cooldown:
       default-days: 7
       semver-major-days: 14
@@ -56,8 +58,13 @@ updates:
     labels:
       - "dependencies"
       - "pip"
+    # tests/e2e has only `>=` minimums and no lockfile, and CI installs the
+    # newest versions anyway, so a requirement bump only raises the minimum.
+    versioning-strategy: increase-if-necessary
     schedule:
       interval: "daily"
+      time: "06:30"
+      timezone: "Etc/UTC"
     cooldown:
       default-days: 7
       semver-major-days: 14
@@ -79,6 +86,8 @@ updates:
       - "bun"
     schedule:
       interval: "daily"
+      time: "05:00"
+      timezone: "Etc/UTC"
     cooldown:
       default-days: 7
       semver-major-days: 14
@@ -101,6 +110,8 @@ updates:
       - "github-actions"
     schedule:
       interval: "daily"
+      time: "03:30"
+      timezone: "Etc/UTC"
     cooldown:
       default-days: 7
 
