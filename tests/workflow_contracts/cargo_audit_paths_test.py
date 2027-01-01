@@ -193,6 +193,7 @@ def test_audit_ignores_reject_unrelated_dependency_paths(
     [
         ("rquickjs-sys", "0.14.0", False),
         ("rquickjs-sys", "0.15.0", True),
+        ("rquickjs-sys", "0.15.0-rc.1", False),
         ("eventsource-stream", "0.2.4", False),
     ],
 )

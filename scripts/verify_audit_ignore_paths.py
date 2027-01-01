@@ -145,8 +145,11 @@ def is_unreviewed_version(package: PackageKey) -> bool:
         return False
 
     patched = PATCHED_FROM[name]
-    release = tuple(int(part) for part in version.split("+")[0].split("-")[0].split("."))
-    return patched is None or release < patched
+    # A pre-release sorts below its release, so none counts as patched.
+    release, _, prerelease = version.split("+")[0].partition("-")
+    if patched is None or prerelease:
+        return True
+    return tuple(int(part) for part in release.split(".")) < patched
 
 
 def verify(lockfile: Path) -> list[str]:
