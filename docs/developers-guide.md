@@ -185,22 +185,22 @@ so. The affected rows are marked. Every row that a `pull_request` can dispatch
 also falls back to `ubuntu-latest` for a pull request from a fork, which cannot
 obtain an Ubicloud runner at all; see "The fork fallback" below.
 
-| Class                                  | Jobs                                                                                                                                                                 | Runner                                                                                        |
-| -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| Build and test                         | `coverage.yml` `coverage` (two matrix legs), `coverage.yml` `coverage-libsql`, `coverage.yml` `e2e-coverage`                                                         | `ubicloud-standard-4`                                                                         |
-| Build and test, fork-dependent         | `code_style.yml` `clippy`, `codescene-coverage.yml` `coverage-check`                                                                                                 | `ubicloud-standard-4` on a branch pull request, `ubuntu-latest` on a fork's                   |
-| Build and test, fork-dependent, small  | `code_style.yml` `format`                                                                                                                                            | `ubicloud-standard-2` on a branch pull request, `ubuntu-latest` on a fork's                   |
-| Build and test, event-dependent        | `test.yml` `tests` (not on `push`), `test.yml` `wasm-wit-compat`                                                                                                     | `ubicloud-standard-4` on a developer event, `ubuntu-latest` on `schedule`                     |
-| Build and test, event-dependent, small | `test.yml` `telegram-tests`, `test.yml` `github-tool-tests`                                                                                                          | `ubicloud-standard-2` on a developer event, `ubuntu-latest` on `schedule`                     |
-| Build and test, event-dependent        | `e2e.yml` `build`                                                                                                                                                    | `ubicloud-standard-4` on a developer event, `ubuntu-latest` on `schedule`                     |
-| Test only, event-dependent, small      | `e2e.yml` `test`                                                                                                                                                     | `ubicloud-standard-2` on a developer event, `ubuntu-latest` on `schedule`                     |
-| Docker, event-dependent                | `test.yml` `docker-build`                                                                                                                                            | `ubicloud-standard-4` on a pull request or dispatch, `ubuntu-latest` on `push` and `schedule` |
-| Windows                                | `code_style.yml` `clippy-windows`, `test.yml` `windows-build`                                                                                                        | `windows-latest`                                                                              |
-| Release                                | `release-plz.yml` `release-plz-release`, `release-plz.yml` `release-plz-pr`                                                                                          | `ubuntu-latest`                                                                               |
-| Label and classify, utility            | `pr-label-scope.yml` `scope`, `pr-label-classify.yml` `classify`                                                                                                     | `ubicloud-standard-2-arm`                                                                     |
-| Roll-up and report                     | `code_style.yml` `code-style`, `test.yml` `run-tests`, `coverage.yml` `coverage-gate`, `e2e.yml` `e2e`                                                               | `ubuntu-latest`                                                                               |
-| Metadata, utility, fork-dependent      | `regression-test-check.yml` `regression-test`                                                                                                                        | `ubicloud-standard-2-arm` on a branch pull request, `ubuntu-latest` on a fork's               |
-| Scheduled and metadata                 | `audit.yml` `audit`, `test.yml` `audit`, `test.yml` `version-check`, `mutation-testing.yml` `mutation`, `mutation-testing.yml` `tests`, `mutation-testing.yml` `e2e` | `ubuntu-latest`                                                                               |
+| Class                                  | Jobs                                                                                                                              | Runner                                                                                        |
+| -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| Build and test                         | `coverage.yml` `coverage` (two matrix legs), `coverage.yml` `coverage-libsql`, `coverage.yml` `e2e-coverage`                      | `ubicloud-standard-4`                                                                         |
+| Build and test, fork-dependent         | `code_style.yml` `clippy`, `codescene-coverage.yml` `coverage-check`                                                              | `ubicloud-standard-4` on a branch pull request, `ubuntu-latest` on a fork's                   |
+| Build and test, fork-dependent, small  | `code_style.yml` `format`                                                                                                         | `ubicloud-standard-2` on a branch pull request, `ubuntu-latest` on a fork's                   |
+| Build and test, event-dependent        | `test.yml` `tests` (not on `push`), `test.yml` `wasm-wit-compat`                                                                  | `ubicloud-standard-4` on a developer event, `ubuntu-latest` on `schedule`                     |
+| Build and test, event-dependent, small | `test.yml` `telegram-tests`, `test.yml` `github-tool-tests`                                                                       | `ubicloud-standard-2` on a developer event, `ubuntu-latest` on `schedule`                     |
+| Build and test, event-dependent        | `e2e.yml` `build`                                                                                                                 | `ubicloud-standard-4` on a developer event, `ubuntu-latest` on `schedule`                     |
+| Test only, event-dependent, small      | `e2e.yml` `test`                                                                                                                  | `ubicloud-standard-2` on a developer event, `ubuntu-latest` on `schedule`                     |
+| Docker, event-dependent                | `test.yml` `docker-build`                                                                                                         | `ubicloud-standard-4` on a pull request or dispatch, `ubuntu-latest` on `push` and `schedule` |
+| Windows                                | `code_style.yml` `clippy-windows`, `test.yml` `windows-build`                                                                     | `windows-latest`                                                                              |
+| Release                                | `release-plz.yml` `release-plz-release`, `release-plz.yml` `release-plz-pr`                                                       | `ubuntu-latest`                                                                               |
+| Label and classify, utility            | `pr-label-scope.yml` `scope`, `pr-label-classify.yml` `classify`                                                                  | `ubicloud-standard-2-arm`                                                                     |
+| Roll-up and report                     | `code_style.yml` `code-style`, `test.yml` `run-tests`, `coverage.yml` `coverage-gate`, `e2e.yml` `e2e`                            | `ubuntu-latest`                                                                               |
+| Metadata, utility, fork-dependent      | `regression-test-check.yml` `regression-test`                                                                                     | `ubicloud-standard-2-arm` on a branch pull request, `ubuntu-latest` on a fork's               |
+| Scheduled and metadata                 | `audit.yml` `audit`, `test.yml` `audit`, `test.yml` `version-check`, `mutation-testing.yml` `tests`, `mutation-testing.yml` `e2e` | `ubuntu-latest`                                                                               |
 
 The placement rule is therefore: a job may run on an Ubicloud runner only when
 it compiles or executes the product, or when it is a short utility job that the
@@ -396,6 +396,13 @@ once the pipeline was. The review workflow only ever fired on a
 `staging-promotion` label that the removed promotion job applied, and had been
 skipped or cancelled in all 567 of its runs.
 
+The mutants job in `mutation-testing.yml` runs on `ubuntu-24.04`, not
+`ubuntu-latest`: the pinned PostgreSQL 17.11.0 build needs `libxml2.so.2`,
+which Ubuntu 26.04 no longer ships. The scheduled runs of `audit.yml`,
+`formal-verification.yml`, `mutation-testing.yml` and `rust-boundaries.yml`
+each end in a `report-failure` job, which holds `issues: write` and records a
+failed or cancelled run as an issue.
+
 `tests/workflow_contracts/staging_removal_test.py` keeps all three removed.
 That is worth a contract because none of it fails loudly on its own: a workflow
 filtered on a branch that does not exist, or a job guarded by a label nobody
@@ -421,7 +428,7 @@ with a fixed label, so the label follows the event:
 
 `e2e.yml` uses this for its `build` and `test` jobs: Ubicloud on the
 path-filtered pull-request run, where the wall time is felt, and GitHub-hosted
-for the Monday cron, where it is not.
+when the daily schedule of `mutation-testing.yml` calls it, where it is not.
 
 #### The fork fallback
 
@@ -609,7 +616,18 @@ the root workspace and would otherwise be unreadable to the dependency-family
 rule. Workspace members are read through their workspace root and are not
 declared. A nested manifest is judged as a project root by the build rules only
 when it carries a `[profile]` table of its own. Declare a new standalone crate
-here when it is added.
+here when it is added. `enrolled: true` places the repository in the scope of
+the Concordat estate rules.
+
+### Audit exceptions
+
+The `Makefile` lists each ignored advisory with its reason.
+`scripts/verify_audit_ignore_paths.py` refuses a path-scoped ignore when its
+crate gains another dependency path. Two of them end on 31 March 2027:
+RUSTSEC-2026-0709 (`rquickjs-sys` through `readability-js`, issue 881) and
+RUSTSEC-2026-0733 (`eventsource-stream` through `rig-core`, issue 882). For
+those two crates the script also refuses any unreviewed, unpatched version. The
+`rig-core` exception must be removed if Axinite starts to stream through Rig.
 
 ### Development build footprint
 
@@ -794,13 +812,14 @@ alone. GitHub-hosted jobs may not demand the proxy.
 `e2e.yml`'s `build` job is the one lane with a low hit rate, and it is left
 that way deliberately. It compiles
 `cargo build --no-default-features --features libsql` only on path-filtered
-pull requests and dispatches, and its weekly schedule runs on a GitHub-hosted
-runner, so nothing on `main` compiles that shape and each fresh branch starts
-cold: about 7 % hits and 10 to 11 minutes on `ubicloud-standard-8`. Its 117 to
-134 write errors occur only on misses and are consistent with concurrent cold
-writers racing for the same keys. At about three runs a week the cold build
-costs about 20 minutes a week, less than an unfiltered trunk writer would
-spend, so no trunk writer compiles it (ruling of 2026-09-25).
+pull requests and dispatches, and the daily scheduled run calls it on a
+GitHub-hosted runner, so nothing on `main` compiles that shape and each fresh
+branch starts cold: about 7 % hits and 10 to 11 minutes on
+`ubicloud-standard-8`. Its 117 to 134 write errors occur only on misses and are
+consistent with concurrent cold writers racing for the same keys. At about
+three runs a week the cold build costs about 20 minutes a week, less than an
+unfiltered trunk writer would spend, so no trunk writer compiles it (ruling of
+2026-09-25).
 
 ### One suite, one run per trigger
 
