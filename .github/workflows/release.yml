@@ -287,7 +287,7 @@ jobs:
       - name: Install Rust toolchain + wasm target
         run: rustup toolchain install --profile minimal
       - name: Install cargo-binstall
-        uses: leynos/shared-actions/.github/actions/install-binstall@0724d40faefa28df83bb1228408b744d910ffe0a
+        uses: leynos/shared-actions/.github/actions/install-binstall@2db760517e882ca44cf8fdaafd9c1eaff528e7f2
 
       - name: Install cargo-component
         env:
