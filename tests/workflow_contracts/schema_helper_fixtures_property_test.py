@@ -7,7 +7,7 @@ from pathlib import Path
 from string import ascii_letters, ascii_lowercase, digits
 from tempfile import TemporaryDirectory
 
-from hypothesis import given, strategies as st
+from hypothesis import given, settings, strategies as st
 
 from schema_helper_fixtures import (
     _rust_lexical_spans,
@@ -195,6 +195,8 @@ def test_generated_rust_views_preserve_lexical_geometry(
 
 
 @given(case=_generated_harness())
+# No deadline: a 200 ms limit times the machine, not the code.
+@settings(deadline=None)
 def test_generated_lexical_decoys_do_not_change_fixture_inventory(
     case: tuple[str, tuple[str, ...]],
 ) -> None:

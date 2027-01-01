@@ -46,6 +46,9 @@ jobs:
         uses: leynos/shared-actions/.github/actions/install-prover-tools@9ed445010fe26a7facb708d7a9ba4d5bd0fa57ca
         with:
           tools: kani
+          # Pin the installer to the revision that carries the republished
+          # Kani 0.67.0 frontend digest, whatever the action's default is.
+          prover-tools-sha: b7e3c3e1b42f74b0b4742367f2972f813f66d69c
           runner-image: ubuntu2404
           kani-install-dir: .cache/kani/bin
       - name: Probe Kani
@@ -78,7 +81,34 @@ jobs:
           z3-install-dir: .cache/z3/4.16.0
       - name: Run Verus proofs
         run: make verus
+      # The endpoint-setup model is a second, file-scoped proof run; the
+      # contract above pins the shared smoke step's name and command.
+      - name: Verify endpoint setup model
+        run: make verus VERUS_PROOF_FILE=verus/endpoint_setup.rs
       - name: Install development build tools
         run: make install-build-tools
       - name: Check Monty proof negative controls
         run: make test-monty-proof-mutations
+
+  # Raise an issue when a scheduled run fails, and comment on that issue while
+  # it stays open. Only failed runs join the concurrency group: GitHub cancels
+  # an older waiting job, so a passing run could displace the only report.
+  report-failure:
+    needs: [kani-smoke, verus-proofs]
+    if: >-
+      ${{ always() && github.event_name == 'schedule'
+      && (contains(needs.*.result, 'failure')
+      || contains(needs.*.result, 'cancelled')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    concurrency:
+      group: report-failure-formal-verification
+      cancel-in-progress: false
+    steps:
+      - uses: leynos/shared-actions/.github/actions/report-scheduled-failure@705e71b7d83d14971184cd0184cc3e3eccf904b6
+        with:
+          lane: formal-verification
+          needs: ${{ toJSON(needs) }}
+          include-cancelled: "true"

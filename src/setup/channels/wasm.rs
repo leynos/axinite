@@ -2,6 +2,7 @@
 
 use secrecy::{ExposeSecret, SecretString};
 
+use crate::channels::wasm::MAX_AUTO_GENERATE_SECRET_BYTES;
 use crate::setup::prompts::{
     confirm, optional_input, print_error, print_info, print_success, secret_input,
 };
@@ -107,12 +108,31 @@ fn auto_generate_secret(
     secret_config: &crate::channels::wasm::SecretSetupSchema,
 ) -> Option<SecretString> {
     let auto_gen = secret_config.auto_generate.as_ref()?;
+    // The same bound the manager path applies. An unchecked length reaches
+    // `vec![0u8; length]`, so a manifest could otherwise request an
+    // allocation that aborts the process, or a zero-length secret that
+    // satisfies nothing.
+    if !valid_generated_length(auto_gen.length) {
+        print_error(&format!(
+            "Ignoring out-of-range auto_generate length for {}",
+            secret_config.name
+        ));
+        return None;
+    }
     let generated = generate_secret_with_length(auto_gen.length);
     print_info(&format!(
         "Auto-generated {} ({} bytes)",
         secret_config.name, auto_gen.length
     ));
     Some(SecretString::from(generated))
+}
+
+/// Whether a manifest-declared generated-secret length is usable.
+///
+/// Mirrors `ExtensionManager`'s manager-path bound so both setup entry points
+/// accept exactly the same declarations.
+fn valid_generated_length(length: usize) -> bool {
+    (1..=MAX_AUTO_GENERATE_SECRET_BYTES).contains(&length)
 }
 
 /// Prompt for a required secret and check it against the schema's

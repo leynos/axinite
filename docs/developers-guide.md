@@ -184,22 +184,22 @@ so. The affected rows are marked. Every row that a `pull_request` can dispatch
 also falls back to `ubuntu-latest` for a pull request from a fork, which cannot
 obtain an Ubicloud runner at all; see "The fork fallback" below.
 
-| Class                                  | Jobs                                                                                                                                                                 | Runner                                                                                        |
-| -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| Build and test                         | `coverage.yml` `coverage` (two matrix legs), `coverage.yml` `coverage-libsql`, `coverage.yml` `e2e-coverage`                                                         | `ubicloud-standard-4`                                                                         |
-| Build and test, fork-dependent         | `code_style.yml` `clippy`, `codescene-coverage.yml` `coverage-check`                                                                                                 | `ubicloud-standard-4` on a branch pull request, `ubuntu-latest` on a fork's                   |
-| Build and test, fork-dependent, small  | `code_style.yml` `format`                                                                                                                                            | `ubicloud-standard-2` on a branch pull request, `ubuntu-latest` on a fork's                   |
-| Build and test, event-dependent        | `test.yml` `tests` (not on `push`), `test.yml` `wasm-wit-compat`                                                                                                     | `ubicloud-standard-4` on a developer event, `ubuntu-latest` on `schedule`                     |
-| Build and test, event-dependent, small | `test.yml` `telegram-tests`, `test.yml` `github-tool-tests`                                                                                                          | `ubicloud-standard-2` on a developer event, `ubuntu-latest` on `schedule`                     |
-| Build and test, event-dependent        | `e2e.yml` `build`                                                                                                                                                    | `ubicloud-standard-4` on a developer event, `ubuntu-latest` on `schedule`                     |
-| Test only, event-dependent, small      | `e2e.yml` `test`                                                                                                                                                     | `ubicloud-standard-2` on a developer event, `ubuntu-latest` on `schedule`                     |
-| Docker, event-dependent                | `test.yml` `docker-build`                                                                                                                                            | `ubicloud-standard-4` on a pull request or dispatch, `ubuntu-latest` on `push` and `schedule` |
-| Windows                                | `code_style.yml` `clippy-windows`, `test.yml` `windows-build`                                                                                                        | `windows-latest`                                                                              |
-| Release                                | `release-plz.yml` `release-plz-release`, `release-plz.yml` `release-plz-pr`                                                                                          | `ubuntu-latest`                                                                               |
-| Label and classify, utility            | `pr-label-scope.yml` `scope`, `pr-label-classify.yml` `classify`                                                                                                     | `ubicloud-standard-2-arm`                                                                     |
-| Roll-up and report                     | `code_style.yml` `code-style`, `test.yml` `run-tests`, `coverage.yml` `coverage-gate`, `e2e.yml` `e2e`                                                               | `ubuntu-latest`                                                                               |
-| Metadata, utility, fork-dependent      | `regression-test-check.yml` `regression-test`                                                                                                                        | `ubicloud-standard-2-arm` on a branch pull request, `ubuntu-latest` on a fork's               |
-| Scheduled and metadata                 | `audit.yml` `audit`, `test.yml` `audit`, `test.yml` `version-check`, `mutation-testing.yml` `mutation`, `mutation-testing.yml` `tests`, `mutation-testing.yml` `e2e` | `ubuntu-latest`                                                                               |
+| Class                                  | Jobs                                                                                                                              | Runner                                                                                        |
+| -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| Build and test                         | `coverage.yml` `coverage` (two matrix legs), `coverage.yml` `coverage-libsql`, `coverage.yml` `e2e-coverage`                      | `ubicloud-standard-4`                                                                         |
+| Build and test, fork-dependent         | `code_style.yml` `clippy`, `codescene-coverage.yml` `coverage-check`                                                              | `ubicloud-standard-4` on a branch pull request, `ubuntu-latest` on a fork's                   |
+| Build and test, fork-dependent, small  | `code_style.yml` `format`                                                                                                         | `ubicloud-standard-2` on a branch pull request, `ubuntu-latest` on a fork's                   |
+| Build and test, event-dependent        | `test.yml` `tests` (not on `push`), `test.yml` `wasm-wit-compat`                                                                  | `ubicloud-standard-4` on a developer event, `ubuntu-latest` on `schedule`                     |
+| Build and test, event-dependent, small | `test.yml` `telegram-tests`, `test.yml` `github-tool-tests`                                                                       | `ubicloud-standard-2` on a developer event, `ubuntu-latest` on `schedule`                     |
+| Build and test, event-dependent        | `e2e.yml` `build`                                                                                                                 | `ubicloud-standard-4` on a developer event, `ubuntu-latest` on `schedule`                     |
+| Test only, event-dependent, small      | `e2e.yml` `test`                                                                                                                  | `ubicloud-standard-2` on a developer event, `ubuntu-latest` on `schedule`                     |
+| Docker, event-dependent                | `test.yml` `docker-build`                                                                                                         | `ubicloud-standard-4` on a pull request or dispatch, `ubuntu-latest` on `push` and `schedule` |
+| Windows                                | `code_style.yml` `clippy-windows`, `test.yml` `windows-build`                                                                     | `windows-latest`                                                                              |
+| Release                                | `release-plz.yml` `release-plz-release`, `release-plz.yml` `release-plz-pr`                                                       | `ubuntu-latest`                                                                               |
+| Label and classify, utility            | `pr-label-scope.yml` `scope`, `pr-label-classify.yml` `classify`                                                                  | `ubicloud-standard-2-arm`                                                                     |
+| Roll-up and report                     | `code_style.yml` `code-style`, `test.yml` `run-tests`, `coverage.yml` `coverage-gate`, `e2e.yml` `e2e`                            | `ubuntu-latest`                                                                               |
+| Metadata, utility, fork-dependent      | `regression-test-check.yml` `regression-test`                                                                                     | `ubicloud-standard-2-arm` on a branch pull request, `ubuntu-latest` on a fork's               |
+| Scheduled and metadata                 | `audit.yml` `audit`, `test.yml` `audit`, `test.yml` `version-check`, `mutation-testing.yml` `tests`, `mutation-testing.yml` `e2e` | `ubuntu-latest`                                                                               |
 
 The placement rule is therefore: a job may run on an Ubicloud runner only when
 it compiles or executes the product, or when it is a short utility job that the
@@ -433,6 +433,13 @@ once the pipeline was. The review workflow only ever fired on a
 `staging-promotion` label that the removed promotion job applied, and had been
 skipped or cancelled in all 567 of its runs.
 
+The mutants job in `mutation-testing.yml` runs on `ubuntu-24.04`, not
+`ubuntu-latest`: the pinned PostgreSQL 17.11.0 build needs `libxml2.so.2`,
+which Ubuntu 26.04 no longer ships. The scheduled runs of `audit.yml`,
+`formal-verification.yml`, `mutation-testing.yml` and `rust-boundaries.yml`
+each end in a `report-failure` job, which holds `issues: write` and records a
+failed or cancelled run as an issue.
+
 `tests/workflow_contracts/staging_removal_test.py` keeps all three removed.
 That is worth a contract because none of it fails loudly on its own: a workflow
 filtered on a branch that does not exist, or a job guarded by a label nobody
@@ -458,7 +465,7 @@ with a fixed label, so the label follows the event:
 
 `e2e.yml` uses this for its `build` and `test` jobs: Ubicloud on the
 path-filtered pull-request run, where the wall time is felt, and GitHub-hosted
-for the Monday cron, where it is not.
+when the daily schedule of `mutation-testing.yml` calls it, where it is not.
 
 #### The fork fallback
 
@@ -646,7 +653,18 @@ the root workspace and would otherwise be unreadable to the dependency-family
 rule. Workspace members are read through their workspace root and are not
 declared. A nested manifest is judged as a project root by the build rules only
 when it carries a `[profile]` table of its own. Declare a new standalone crate
-here when it is added.
+here when it is added. `enrolled: true` places the repository in the scope of
+the Concordat estate rules.
+
+### Audit exceptions
+
+The `Makefile` lists each ignored advisory with its reason.
+`scripts/verify_audit_ignore_paths.py` refuses a path-scoped ignore when its
+crate gains another dependency path. Two of them end on 31 March 2027:
+RUSTSEC-2026-0709 (`rquickjs-sys` through `readability-js`, issue 881) and
+RUSTSEC-2026-0733 (`eventsource-stream` through `rig-core`, issue 882). For
+those two crates the script also refuses any unreviewed, unpatched version. The
+`rig-core` exception must be removed if Axinite starts to stream through Rig.
 
 ### Development build footprint
 
@@ -835,13 +853,14 @@ alone. GitHub-hosted jobs may not demand the proxy.
 `e2e.yml`'s `build` job is the one lane with a low hit rate, and it is left
 that way deliberately. It compiles
 `cargo build --no-default-features --features libsql` only on path-filtered
-pull requests and dispatches, and its weekly schedule runs on a GitHub-hosted
-runner, so nothing on `main` compiles that shape and each fresh branch starts
-cold: about 7 % hits and 10 to 11 minutes on `ubicloud-standard-8`. Its 117 to
-134 write errors occur only on misses and are consistent with concurrent cold
-writers racing for the same keys. At about three runs a week the cold build
-costs about 20 minutes a week, less than an unfiltered trunk writer would
-spend, so no trunk writer compiles it (ruling of 2026-09-25).
+pull requests and dispatches, and the daily scheduled run calls it on a
+GitHub-hosted runner, so nothing on `main` compiles that shape and each fresh
+branch starts cold: about 7 % hits and 10 to 11 minutes on
+`ubicloud-standard-8`. Its 117 to 134 write errors occur only on misses and are
+consistent with concurrent cold writers racing for the same keys. At about
+three runs a week the cold build costs about 20 minutes a week, less than an
+unfiltered trunk writer would spend, so no trunk writer compiles it (ruling of
+2026-09-25).
 
 ### One suite, one run per trigger
 
@@ -1743,12 +1762,14 @@ build without a commit and leave Dependabot nothing to move.
   nightly-only. Issue #396 asked whether stable is the right toolchain for
   development; the answer is that it is not, and the earlier proposal to pin
   stable `1.99.0` (#427) could not carry either flag.
-- **Who moves it.** Dependabot's `rust-toolchain` ecosystem raises a daily
-  minor-and-patch pull request for `/`. The estate's audit requires a dated
-  nightly to be at most 56 days old, so a stale pin is a finding rather than a
-  preference. A bump is an ordinary pull request: the suite must pass on the
-  new date, and `make install-build-tools` installs it. Update the date-stamped
-  `baseline-rust-file` value in both `.github/workflows/coverage.yml` and
+- **Who moves it.** Dependabot's `rust-toolchain` ecosystem raises a weekly
+  (Thursday, 09:00 UTC) minor-and-patch pull request for `/`; merge it only
+  when its date is a Thursday and CI is green. The estate's audit requires a
+  dated nightly to be at most 56 days old, so a stale pin is a finding rather
+  than a preference. A bump is an ordinary pull request: the suite must pass on
+  the new date, and `make install-build-tools` installs it. Update the
+  date-stamped `baseline-rust-file` value in both
+  `.github/workflows/coverage.yml` and
   `.github/workflows/codescene-coverage.yml`, plus the expected values in
   `tests/workflow_contracts/coverage_parity_test.py` and
   `tests/workflow_contracts/codescene_coverage_test.py`, in the same pull
@@ -1866,6 +1887,12 @@ OpenSSL-generated signature, plus altered body and fresh-timestamp cases, so
 interoperability is checked independently of Dalek's signer. These application
 tests complement the upstream arithmetic fix; they do not claim exhaustive
 coverage of every CPU backend.
+
+`make audit` ignores RUSTSEC-2026-0371, which marks `zbus_names` unmaintained.
+The crate is pulled in only by the Linux D-Bus credential-store path (`zbus` →
+`secret-service`), no patched release exists, and it is not on the
+endpoint-setup path. Removing the exception therefore means dropping that
+integration; revisit it when `zbus_names` is replaced.
 
 ## 9. Repository bootstrap
 
@@ -2989,13 +3016,15 @@ Migration guidance:
 
 ## 23. End-to-end (E2E) prerequisites
 
-For browser-based tests:
+For browser-based tests, build the virtualenv outside the worktree because
+`make interrogate` scans `tests/`:
 
 ```bash
-python3 --version
 cd tests/e2e
-pip install -e .
-playwright install --with-deps chromium
+uv venv --python 3.12 /tmp/axinite-e2e-venv
+uv pip install --python /tmp/axinite-e2e-venv/bin/python -e .
+/tmp/axinite-e2e-venv/bin/playwright install --with-deps chromium
+/tmp/axinite-e2e-venv/bin/python -m pytest scenarios/
 ```
 
 The CI E2E workflow currently builds the binary once, uploads it, and fans test
@@ -5360,6 +5389,159 @@ it must match the verifier release, rather than an independently moving crate
 version. A verifier upgrade must update the macro revision and lockfile
 alongside the pin, then run the bridge and mutation tests. Keep the Rust 1.95
 MSRV check: the macro must erase annotations on that compiler too.
+
+## 43. Typed extension setup and endpoint bindings
+
+Setup is split into a pure planner, a sealing service, and a store port, so
+policy stays testable without I/O and both database backends share one contract.
+
+| Layer            | Location                                                                                                     | Responsibility                                                                                                 |
+| ---------------- | ------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------- |
+| Domain values    | `src/extensions/setup/model.rs`                                                                              | Declarations, operations, validated URLs. No `Debug` or `Serialize` path prints a value.                       |
+| Validation       | `src/extensions/setup/endpoint.rs`                                                                           | Offline HTTPS URL policy; no DNS and no provider call.                                                         |
+| Planner          | `src/extensions/setup/policy.rs`                                                                             | `plan_setup(declarations, operations)` → ordered effects; rejects an invalid batch before any write.           |
+| Manifests        | `src/extensions/manager/setup_manifest.rs`                                                                   | `normalize_tool_setup`/`normalize_channel_setup` translate legacy and typed declarations; rejects mixing both. |
+| Records and port | `src/extensions/setup/binding.rs`                                                                            | Scoped ciphertext records plus the dyn/native repository pair.                                                 |
+| Provider port    | `src/extensions/setup/provider.rs`                                                                           | `SetupProviderValidator`: validates planned effects after planning and before any write; never writes.         |
+| Provider adapter | `src/extensions/adapters/telegram_provider.rs`                                                               | Telegram token normalization and validation; the only setup path that makes an outbound provider request.      |
+| Sealing port     | `src/extensions/setup/service_crypto.rs`                                                                     | `BindingCrypto` trait: seal and authenticate bytes without owning record policy.                               |
+| Service          | `src/extensions/setup/service.rs`                                                                            | Seals with associated data, deletes, and derives `Configured`/`Missing`/`Stale`/`Corrupt`.                     |
+| Adapters         | `src/db/endpoint_bindings/`                                                                                  | PostgreSQL and libSQL implementations selected by the `Database::endpoint_binding_repository` methods.         |
+| Manager          | `src/extensions/manager/setup_{schema,readiness,planning,apply,effects,grant,result,activation,generate}.rs` | Reads declarations, executes effects, reports per-field outcomes, and gates activation.                        |
+
+### Provider validation boundary
+
+`SetupProviderValidator` has two phases. `normalize` runs before planning and
+receives the submitted operations, including endpoint `set` operations that
+carry a URL; it may rewrite only fields owned by the named extension, so an
+adapter for one provider cannot alter another extension's value that happens to
+share a field name. `validate` runs after `plan_setup` and before the first
+effect, and receives the complete ordered effect list, including
+`ReplaceEndpoint` effects that carry the validated URL. The shipped Telegram
+validator inspects only the `telegram_bot_token` `WriteSecret` effect and does
+not use endpoint values. Adapters live under `src/extensions/adapters/` and are
+the only setup path that makes an outbound provider request; they must not log,
+return, or persist endpoint values. An `Unavailable` error stops the submission
+before any write, and a definitive refusal is reported with the value-free
+`TOKEN_REJECTED_CATEGORY`.
+
+To add a provider validator, implement the port in a new adapter module, keep
+its field names, constants, HTTP client and status mapping inside that module,
+and inject it through `ExtensionManagerConfig::provider_validator`.
+Configuration also requires `env_context`; test fixtures use
+`NoopProviderValidator` and an isolated `EnvContext`.
+
+`ExtensionManager::apply_setup` returns `SetupApplication`, whose outcomes are
+`Stored`, `Kept`, `Cleared`, `Failed`, `Indeterminate`, or `Skipped`, alongside
+a snapshot re-read from the stores. When that re-read (or the later readiness
+recomputation) fails, the response sets `readiness_known: false` instead of
+presenting `ready: false` as a definite answer. A completed submission carries
+a value-free `CompletedOutcome`; the web handler renders its user-facing
+sentence, as it does for the rejected and partial kinds. The transport never
+echoes an endpoint value: `ExtensionSetupSubmitResponse` has no field for one,
+and the status types carry only names and states.
+
+Each record is sealed with AES-256-GCM under a per-record HKDF-SHA256 salt. The
+associated data is length-prefixed over the domain tag, user, extension,
+endpoint name, kind, envelope version, and validation policy version, so a row
+cannot be transplanted between scopes, kinds, or policies. Bumping the envelope
+or policy version reports the stored row as stale rather than silently
+reinterpreting it.
+
+### Reusing the service for a new endpoint kind
+
+1. Declare the field in the manifest with
+   `{"type": "endpoint", "name": …, "kind": …}`; `kind` stays declarative and
+   must not trigger discovery.
+2. Keep validation offline in `endpoint.rs`; a new rule that changes accepted
+   URLs must bump `ENDPOINT_VALIDATION_POLICY_VERSION`.
+3. Reuse `EndpointBindingService` unchanged. The scope, associated data, and
+   status derivation are not per-kind.
+4. Add cases to `src/extensions/setup/binding_contract.rs` so both backends
+   execute the same assertions.
+
+### Wiring satellite stores from the database port
+
+`Database::secrets_store` and `Database::endpoint_binding_repository` build a
+backend's satellite ports — the encrypted secrets store and the confidential
+binding repository — from the connection the backend already owns. The app
+builder does not capture a pool or shared handle: `init_secrets` asks the
+connected or injected `Arc<dyn Database>` for both, and a deployment without a
+database degrades explicitly (no secrets store, no endpoint service) rather
+than panic. Every `Database` wrapper that should expose these stores must
+forward both methods to the database it wraps; the blanket dyn/native adapter in
+`src/db/forwarders.rs` does, and `src/app/tests.rs` covers the
+injected-database path.
+
+### Setup serialization is process-local
+
+`apply_setup` and removal cleanup share a per-(user, extension)
+`tokio::sync::Mutex`. That lock serializes only the current process: a second
+application instance can still race the same scope. Multi-instance deployments
+need database-level serialization (a row lock, advisory lock, or equivalent)
+around setup writes and scope cleanup before they can rely on the same
+guarantee.
+
+### Conditional credential creation
+
+`SecretsStore::create_if_absent` writes a credential only when its key has no
+live row, and returns `None` when an existing row was left untouched. The
+default implementation is a check-then-create for simple stores; the PostgreSQL
+and libSQL stores override it with one conditional statement
+(`ON CONFLICT … DO NOTHING`, or an expiry-aware `DO UPDATE … WHERE`) so the
+presence check and the write cannot interleave with a concurrent writer. A row
+whose expiry has passed is not live and is replaced. Auto-generated setup
+credentials depend on this contract: re-applying setup must not rotate a value
+the user already has, but must replace an expired one. A new backend
+implementation must satisfy the same three rules, which
+`src/secrets/store/conditional_tests.rs` runs against both persistent backends.
+
+### Source-drift digests and line endings
+
+`verus/bridge/endpoint_setup.bridge.json` records SHA-256 digests of the
+production files its refinement mapping names, and
+`mapped_sources_match_the_reviewed_bridge_record` fails when a digest no longer
+matches. Regenerate the digests in the same commit as any mapped-file change,
+after reviewing the representation mapping in `verus/README.md` and re-running
+the proof; a refreshed digest on its own is not refinement evidence, which is
+why the record also names the mapping each digest belongs to. The mapped files
+are pinned to LF in `.gitattributes` because the digest is computed over the
+checked-out bytes: a CRLF checkout would change every digest and fail the drift
+check for a reason unrelated to the change. Add a mapped path to
+`.gitattributes` whenever it is added to `MAPPED_FILES`.
+
+### Tests and fixtures
+
+- `src/extensions/manager/setup_tests.rs` installs a synthetic tool manifest
+  with one credential and two endpoints and never contacts the endpoint.
+- `src/channels/web/server/tests/extensions_setup.rs` drives the HTTP contract
+  through a real router and asserts nothing echoes a submitted URL.
+- `tests/e2e/scenarios/test_endpoint_setup.py` runs the real handlers and a
+  real database, including a restart, for both UI variants. Build its
+  virtualenv outside the worktree (see `tests/e2e/CLAUDE.md`), because
+  `make interrogate` scans `tests/`.
+- `.config/nextest.toml`'s `db_surface_compile_contracts` bound can expire
+  under a saturated compile-admission queue; treat that as a scheduling
+  outcome, not a contract failure.
+
+### Endpoint setup proofs
+
+`verus/endpoint_setup.rs` models three bridge properties, recorded in
+`verus/bridge/endpoint_setup.bridge.json`:
+
+- **P1 — planner partition and conservation:** every accepted operation
+  produces exactly one effect in submission order, and a rejected batch
+  produces none.
+- **P2 — application locality:** applying an effect changes only its own key,
+  and clearing an absent binding is idempotent.
+- **P3 — readiness projection:** readiness combines the auth requirement and
+  the declarations; endpoints are always checked and the reported status never
+  depends on a payload.
+
+Run the proof with `make verus VERUS_PROOF_FILE=verus/endpoint_setup.rs`; the
+shared smoke proofs stay under `make verus`. A change to any file named in the
+record's `mapped_files` must update the refinement mapping in `verus/README.md`
+and the recorded digests in the same commit; the drift test fails otherwise.
 
 [shared-actions-coverage]: https://github.com/leynos/shared-actions/blob/main/.github/actions/generate-coverage/README.md
 [actions/runner-images#13518]: https://github.com/actions/runner-images/issues/13518

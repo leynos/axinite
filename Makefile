@@ -76,7 +76,7 @@ TYPOS_CONFIG_BUILDER = $(UV_ENV) $(UV) tool run --python 3.14 --from \
 	"git+https://github.com/leynos/typos-config-builder.git@$(TYPOS_CONFIG_BUILDER_REVISION)" \
 	typos-config-builder
 # Provers are developer tools, isolated from the application's Cargo graph.
-PROVER_TOOLS_SOURCE ?= git+https://github.com/leynos/rust-prover-tools@592558f7183b554fc749696246984c5d7300d029
+PROVER_TOOLS_SOURCE ?= git+https://github.com/leynos/rust-prover-tools@b7e3c3e1b42f74b0b4742367f2972f813f66d69c
 PROVER_TOOLS ?= $(UV) tool run --python 3.14 --from $(PROVER_TOOLS_SOURCE) prover-tools
 KANI_VERSION_FILE ?= tools/kani/VERSION
 KANI_HOME ?= $(CURDIR)/.cache/kani/home
@@ -154,19 +154,40 @@ GITHUB_TOOL_WASM_TARGET := wasm32-wasip2
 # kuchikikiki 0.9.2 is yanked via readabilityrs. cargo-audit exposes no
 # advisory ID to ignore for this warning; track removal in
 # https://github.com/leynos/axinite/issues/214.
+# RUSTSEC-2026-0371 marks zbus_names unmaintained. It is pulled in only by the
+# Linux D-Bus credential-store path (zbus -> secret-service); the advisory has
+# no patched release, so removal means dropping that integration. The crate is
+# not on the endpoint-setup path. Revisit when zbus_names is replaced.
+# RUSTSEC-2026-0709: rquickjs-sys 0.9.0 vendors a quickjs-ng with
+# use-after-free bugs, via readability-js (the newest, 0.1.6, still needs
+# rquickjs 0.9). Page HTML is passed to its bundled parser as a string
+# argument; axinite does not evaluate page scripts. Ignored only through
+# readability-js, until 31 March 2027:
+# https://github.com/leynos/axinite/issues/881.
+# RUSTSEC-2026-0733: eventsource-stream 0.2.3 panics on a leading byte order
+# mark, via rig-core 0.39; no release fixes it. axinite calls only
+# CompletionModel::completion (src/llm/rig_adapter/request.rs), and rig-core
+# 0.39 uses the parser only in its streaming modules, so this ignore MUST go if
+# axinite starts to stream through rig. Ignored only through rig-core, until
+# 31 March 2027: https://github.com/leynos/axinite/issues/882.
 AUDIT_FLAGS ?= \
 	--ignore RUSTSEC-2025-0141 \
 	--ignore RUSTSEC-2024-0370 \
 	--ignore RUSTSEC-2026-0391 \
 	--ignore RUSTSEC-2026-0398 \
 	--ignore RUSTSEC-2026-0403 \
-	--ignore RUSTSEC-2026-0410
+	--ignore RUSTSEC-2026-0410 \
+	--ignore RUSTSEC-2026-0371
 RUST_DECIMAL_AUDIT_FLAGS := \
 	--ignore RUSTSEC-2026-0235
 LIBSQL_AUDIT_FLAGS := \
 	--ignore RUSTSEC-2026-0258
 PDF_EXTRACT_AUDIT_FLAGS := \
 	--ignore RUSTSEC-2026-0192
+RQUICKJS_AUDIT_FLAGS := \
+	--ignore RUSTSEC-2026-0709
+EVENTSOURCE_AUDIT_FLAGS := \
+	--ignore RUSTSEC-2026-0733
 
 .PHONY: all build install-build-tools check-build-tools install install-monty-helper install-with-overrides sync-local-wasm-overrides build-github-tool-wasm fmt check-fmt typecheck lint lint-clippy lint-whitaker markdownlint spelling nixie audit rust-audit test test-workspace test-github-tool test-libsql-transport lint-libsql-transport test-cargo test-matrix test-matrix-cargo test-workflow-contracts test-monty-helper test-monty-e2e test-monty-bdd test-monty-release release-monty clean frontend-install frontend-build frontend-verify frontend-check frontend-test frontend-full frontend-stub
 
@@ -383,7 +404,7 @@ rust-audit:
 			printf "Auditing Rust manifest %s\n" "$$manifest"; \
 			if [ -f "$$manifest_dir/Cargo.lock" ]; then \
 				python3 scripts/verify_audit_ignore_paths.py "$$manifest_dir/Cargo.lock"; \
-				(cd "$$manifest_dir" && eval "$$audit_command" $(AUDIT_FLAGS) $(RUST_DECIMAL_AUDIT_FLAGS) $(LIBSQL_AUDIT_FLAGS) $(PDF_EXTRACT_AUDIT_FLAGS)); \
+				(cd "$$manifest_dir" && eval "$$audit_command" $(AUDIT_FLAGS) $(RUST_DECIMAL_AUDIT_FLAGS) $(LIBSQL_AUDIT_FLAGS) $(PDF_EXTRACT_AUDIT_FLAGS) $(RQUICKJS_AUDIT_FLAGS) $(EVENTSOURCE_AUDIT_FLAGS)); \
 			else \
 				(cd "$$manifest_dir" && eval "$$audit_command" $(AUDIT_FLAGS)); \
 			fi; \
@@ -435,7 +456,7 @@ test-matrix-cargo: check-build-tools
 # Validate the mutation-testing caller workflow contract.
 test-workflow-contracts:
 	$(CV005_CONTRACTS) check --repository .
-	uv run --python '>=3.12' --with 'pytest>=8' --with 'pyyaml>=6' --with 'hypothesis>=6' pytest tests/workflow_contracts -q
+	uv run --python '>=3.12' --with 'pytest>=8' --with 'pyyaml>=6' --with 'hypothesis>=6' --with 'pytest-xdist==3.8.0' pytest tests/workflow_contracts -q -n auto
 
 test-monty-helper: check-build-tools
 	$(MONTY_HELPER_CARGO) nextest run -p axinite-monty-helper --profile $(NEXTEST_PROFILE)

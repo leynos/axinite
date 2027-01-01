@@ -27,6 +27,15 @@ pub trait SecretsStore: Send + Sync {
         params: CreateSecretParams,
     ) -> SecretsStoreFuture<'a, Result<Secret, SecretError>>;
 
+    /// Store a new secret only when the key has no live row.
+    ///
+    /// Returns `None` when a row already existed and was left untouched.
+    fn create_if_absent<'a>(
+        &'a self,
+        user_id: &'a str,
+        params: CreateSecretParams,
+    ) -> SecretsStoreFuture<'a, Result<Option<Secret>, SecretError>>;
+
     /// Get a secret by name (encrypted form).
     fn get<'a>(
         &'a self,
@@ -84,6 +93,32 @@ pub trait NativeSecretsStore: Send + Sync {
         user_id: &'a str,
         params: CreateSecretParams,
     ) -> impl Future<Output = Result<Secret, SecretError>> + Send + 'a;
+
+    /// See [`SecretsStore::create_if_absent`].
+    ///
+    /// The default is a check-then-create for simple implementations. The
+    /// persistent stores override it with a single conditional statement so
+    /// the presence check and the write cannot interleave.
+    fn create_if_absent<'a>(
+        &'a self,
+        user_id: &'a str,
+        params: CreateSecretParams,
+    ) -> impl Future<Output = Result<Option<Secret>, SecretError>> + Send + 'a
+    where
+        Self: Sized,
+    {
+        async move {
+            // Ask for the value rather than mere existence: an expired row
+            // must not block creation, matching the persistent stores'
+            // expiry-aware conditional writes.
+            match self.get(user_id, &params.name).await {
+                Ok(_) => return Ok(None),
+                Err(SecretError::NotFound(_) | SecretError::Expired) => {}
+                Err(error) => return Err(error),
+            }
+            self.create(user_id, params).await.map(Some)
+        }
+    }
 
     /// See [`SecretsStore::get`].
     fn get<'a>(
@@ -144,6 +179,14 @@ where
         params: CreateSecretParams,
     ) -> SecretsStoreFuture<'a, Result<Secret, SecretError>> {
         Box::pin(NativeSecretsStore::create(self, user_id, params))
+    }
+
+    fn create_if_absent<'a>(
+        &'a self,
+        user_id: &'a str,
+        params: CreateSecretParams,
+    ) -> SecretsStoreFuture<'a, Result<Option<Secret>, SecretError>> {
+        Box::pin(NativeSecretsStore::create_if_absent(self, user_id, params))
     }
 
     fn get<'a>(
@@ -230,5 +273,7 @@ pub use self::libsql::LibSqlSecretsStore;
 /// works, but stored secrets won't survive a restart).
 pub mod in_memory;
 
+#[cfg(test)]
+mod conditional_tests;
 #[cfg(test)]
 mod tests;
