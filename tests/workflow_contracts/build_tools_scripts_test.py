@@ -222,6 +222,18 @@ def test_toolchain_matching_handles_a_large_toolchain_list(sandbox: Sandbox) -> 
     assert result.returncode == 0, result.stderr
 
 
+def test_component_and_target_matching_handle_large_lists(sandbox: Sandbox) -> None:
+    """A present component or target is found when it heads a long listing."""
+    padding = [f"unused-{index}-{HOST_TRIPLE}" for index in range(2500)]
+    components = [f"{c.removesuffix('-preview')}-{HOST_TRIPLE}" for c in COMPONENTS]
+    result = sandbox.run(
+        CHECK,
+        STUB_COMPONENTS="\n".join((*components, *padding)),
+        STUB_TARGETS="\n".join((HOST_TRIPLE, "wasm32-wasip2", *padding)),
+    )
+    assert result.returncode == 0, result.stderr
+
+
 def test_the_check_refuses_when_rustup_cannot_report_its_host(sandbox: Sandbox) -> None:
     """An unavailable rustup host report fails with an actionable message."""
     result = sandbox.run(CHECK, STUB_RUSTUP_SHOW_STATUS="1")

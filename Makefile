@@ -423,11 +423,17 @@ rust-audit:
 # libSQL TLS suites on separate lanes.
 test: test-workspace test-github-tool test-libsql-transport
 
+# Set when the nextest profile runs trybuild, which `default` and `coverage`
+# leave out. Those runs need no nested preparation.
+NESTED_PROFILE = $(filter-out default coverage,$(NEXTEST_PROFILE))
+MATRIX_NO_DEFAULT_FEATURES = --no-default-features --features libsql-test-helpers
+MATRIX_ALL_FEATURES = --features postgres,libsql-test-helpers,html-to-markdown,embedded-postgres
+
 # The workspace suite alone. `tools-src/github` is excluded from the workspace,
 # so `--workspace` does not reach it; the WASM build is needed by schema tests.
 test-workspace: check-build-tools
 	$(MAKE) build-github-tool-wasm
-	$(if $(filter-out default,$(NEXTEST_PROFILE)),$(MAKE) prepare-nested-tests)
+	$(if $(NESTED_PROFILE),$(MAKE) prepare-nested-tests)
 	$(NEXTEST) run --workspace $(TEST_FEATURES) --profile $(NEXTEST_PROFILE)
 
 # trybuild's generated project compiles the whole dependency tree on a cold
@@ -454,9 +460,12 @@ test-cargo: check-build-tools
 
 test-matrix: check-build-tools
 	$(MAKE) build-github-tool-wasm
+	$(if $(NESTED_PROFILE),$(MAKE) prepare-nested-tests TEST_FEATURES="$(TEST_FEATURES)")
 	$(NEXTEST) run --workspace $(TEST_FEATURES) --profile $(NEXTEST_PROFILE)
-	$(NEXTEST) run --workspace --no-default-features --features libsql-test-helpers --profile $(NEXTEST_PROFILE)
-	$(NEXTEST) run --workspace --features postgres,libsql-test-helpers,html-to-markdown,embedded-postgres --profile $(NEXTEST_PROFILE)
+	$(if $(NESTED_PROFILE),$(MAKE) prepare-nested-tests TEST_FEATURES="$(MATRIX_NO_DEFAULT_FEATURES)")
+	$(NEXTEST) run --workspace $(MATRIX_NO_DEFAULT_FEATURES) --profile $(NEXTEST_PROFILE)
+	$(if $(NESTED_PROFILE),$(MAKE) prepare-nested-tests TEST_FEATURES="$(MATRIX_ALL_FEATURES)")
+	$(NEXTEST) run --workspace $(MATRIX_ALL_FEATURES) --profile $(NEXTEST_PROFILE)
 	$(CARGO_COMMAND) test --manifest-path $(GITHUB_TOOL_MANIFEST) -- --nocapture
 
 test-matrix-cargo: check-build-tools

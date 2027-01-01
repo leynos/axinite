@@ -58,7 +58,7 @@ WORKSPACE_RECIPE = (
 #: Builds trybuild's generated project before nextest starts a per-test timer.
 #: It runs the preparation test alone, not the suite a second time.
 PREPARE_RECIPE = (
-    "$(if $(filter-out default,$(NEXTEST_PROFILE)),$(MAKE) prepare-nested-tests)"
+    "$(if $(NESTED_PROFILE),$(MAKE) prepare-nested-tests)"
 )
 WORKSPACE_RECIPE_LINES: tuple[str, ...] = (
     WASM_PREREQUISITE,
