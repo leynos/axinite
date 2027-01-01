@@ -312,7 +312,7 @@ typecheck: check-build-tools
 	$(CARGO_COMMAND) check --all --benches --tests --examples --all-features $(TEST_FEATURES)
 	$(CARGO_COMMAND) check --manifest-path $(GITHUB_TOOL_MANIFEST) --tests
 
-lint: lint-clippy lint-whitaker
+lint: lint-clippy lint-whitaker yamllint actionlint
 
 # Interrogate scans each target recursively, subject to its default exclusions.
 INTERROGATE_VERSION ?= 1.7.0
@@ -618,3 +618,16 @@ test-libsql-transport: check-build-tools
 	$(CARGO_COMMAND) test --target-dir $(call shell_quote,$(LIBSQL_TRANSPORT_TARGET_DIR)) --locked --package hyper-rustls@0.25.0 --all-features --doc
 	$(CARGO_COMMAND) test --target-dir $(call shell_quote,$(LIBSQL_TRANSPORT_TARGET_DIR)) --locked --package hyper-rustls@0.25.0 --doc
 	$(CARGO_COMMAND) test --target-dir $(call shell_quote,$(LIBSQL_TRANSPORT_TARGET_DIR)) --locked --package hyper-rustls@0.25.0 --no-default-features --features rustls-native-certs,tokio-runtime,http1 --doc
+
+YAMLLINT ?= yamllint
+ACTIONLINT ?= actionlint
+
+# yamllint reads `.yamllint.yml`, which extends `.yamllint-estate.yml`, and
+# resolves that path against the working directory, so it runs from the root.
+.PHONY: yamllint actionlint
+yamllint: ## Lint every tracked YAML file strictly
+	git ls-files --cached -- '*.yml' '*.yaml' >/dev/null
+	git ls-files -z '*.yml' '*.yaml' | xargs -0 -r $(YAMLLINT) --strict --
+
+actionlint: ## Lint the GitHub Actions workflows, including their shell scripts
+	$(ACTIONLINT)

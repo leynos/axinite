@@ -240,9 +240,11 @@ jobs:
         id: cargo-dist
         shell: bash
         run: |
-          echo 'paths<<EOF' >> "$GITHUB_OUTPUT"
-          dist print-upload-files-from-manifest --manifest dist-manifest.json >> "$GITHUB_OUTPUT"
-          echo 'EOF' >> "$GITHUB_OUTPUT"
+          {
+            echo 'paths<<EOF'
+            dist print-upload-files-from-manifest --manifest dist-manifest.json
+            echo 'EOF'
+          } >> "$GITHUB_OUTPUT"
           cp dist-manifest.json "$BUILD_MANIFEST_NAME"
       - name: Upload local artefacts
         uses: actions/upload-artifact@v7
@@ -337,9 +339,11 @@ jobs:
         id: cargo-dist
         shell: bash
         run: |
-          echo 'paths<<EOF' >> "$GITHUB_OUTPUT"
-          dist print-upload-files-from-manifest --manifest dist-manifest.json >> "$GITHUB_OUTPUT"
-          echo 'EOF' >> "$GITHUB_OUTPUT"
+          {
+            echo 'paths<<EOF'
+            dist print-upload-files-from-manifest --manifest dist-manifest.json
+            echo 'EOF'
+          } >> "$GITHUB_OUTPUT"
           cp dist-manifest.json target/distrib/global-dist-manifest.json
       - name: Upload global artefacts
         uses: actions/upload-artifact@v7

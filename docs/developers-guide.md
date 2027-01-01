@@ -795,10 +795,10 @@ Each call passes four inputs besides the pin, and each is load-bearing:
 - `install-binstall: 'false'`, because the jobs that need `cargo-binstall`
   install their pinned release through `taiki-e/install-action`.
 - `expect-cache`, from the job's placement. A job that can land on a
-  GitHub-hosted runner, through a schedule arm or a fork fallback, passes
-  `any`, and there the action picks local disk. A job that runs only on
-  Ubicloud passes `ubicloud`, so a missing proxy fails it rather than letting
-  it compile unnoticed against local disk.
+  GitHub-hosted runner, through a schedule arm, a fork fallback or the runner
+  switch, passes `any`, and there the action picks local disk. A job that runs
+  only on Ubicloud passes `ubicloud`, so a missing proxy fails it rather than
+  letting it compile unnoticed against local disk.
 
 `tests/workflow_contracts/sccache_test.py` holds every compiling Ubicloud job
 to this. It requires one pinned `setup-rust` call with sccache on, the id
@@ -1898,6 +1898,18 @@ caller-supplied full-command override. When it is unset, the Makefile invokes
 the resolved Cargo executable with `CARGO_AUDIT_SUBCOMMAND`, which defaults to
 `audit`; set that variable to change only the audit subcommand.
 
+### YAML and workflow linting
+
+`make lint` runs `make yamllint`, which lints every tracked YAML file strictly,
+and `make actionlint`. `.yamllint.yml` extends the estate base in
+`.yamllint-estate.yml`. CI installs both tools with the shared
+`install-yaml-lint` action.
+
+### The runner switch
+
+Setting the repository variable `UBICLOUD_RUNNERS` to `off` moves every
+Ubicloud job to a GitHub-hosted runner. Unset, jobs stay on Ubicloud.
+
 ### Whitaker linting
 
 `make lint` runs both `make lint-clippy` and `make lint-whitaker`. The latter
@@ -1906,19 +1918,19 @@ version before running the complete lint gate. When `cargo-binstall` is
 available, use:
 
 ```bash
-cargo binstall --no-confirm --locked whitaker-installer@0.2.12
+cargo binstall --no-confirm --locked whitaker-installer@0.4.1
 ```
 
 Otherwise, install the same release from crates.io:
 
 ```bash
-cargo install --locked whitaker-installer --version 0.2.12
+cargo install --locked whitaker-installer --version 0.4.1
 ```
 
 Run `whitaker-installer` once after installation to provision the suite, then
 run `make lint` or `make lint-whitaker`. CI installs Whitaker through the shared
-`install-whitaker` action and passes `installer-version: '0.2.12'`, so the
-tool's behaviour remains reproducible across workflow runs.
+`install-whitaker` action, which pins the installer release that goes with its
+commit.
 
 Cognitive complexity is gated by Whitaker, not by Clippy. Clippy's
 `cognitive_complexity` scores code after macro expansion, so it counts

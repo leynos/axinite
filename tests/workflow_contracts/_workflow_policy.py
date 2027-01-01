@@ -38,8 +38,14 @@ FORK_CONDITION = "github.event.pull_request.head.repo.fork"
 #: pull requests take the hosted arm as a fork's do.
 DEPENDABOT_CONDITION = "github.event.pull_request.user.login == 'dependabot[bot]'"
 
-#: The exact condition of the hosted arm: a fork, or Dependabot.
-HOSTED_CONDITION = f"({FORK_CONDITION} || {DEPENDABOT_CONDITION})"
+#: The estate's runner switch: setting the variable to `off` moves every paid
+#: lane to a hosted runner.
+SWITCH_CONDITION = "vars.UBICLOUD_RUNNERS == 'off'"
+
+#: The exact condition of the hosted arm: the switch, a fork, or Dependabot.
+HOSTED_CONDITION = (
+    f"({SWITCH_CONDITION} || {FORK_CONDITION} || {DEPENDABOT_CONDITION})"
+)
 
 #: Prefix shared by every Ubicloud runner label. Match on the prefix, not on
 #: one exact label: the migration wave introduces `ubicloud-standard-2`, and a
