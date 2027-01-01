@@ -118,6 +118,10 @@ jobs:
         # resolve them while holding the shared package-cache lock.
         run: cargo fetch --locked
 
+      - name: Prepare the nested compile-contract fixtures
+        # trybuild's generated project compiles the dependency tree. Build it
+        # here, outside nextest's per-test timer, with the features below.
+        run: make prepare-nested-tests TEST_FEATURES="${{ matrix.flags }}"
       - name: Run compile-contract tests
         run: >-
           cargo nextest run --workspace ${{ matrix.flags }} --profile ci
@@ -145,7 +149,10 @@ jobs:
           - name: default
             flags: "--features embedded-postgres"
     steps:
+      # Ubicloud images have the disk room and clang already; only the hosted
+      # fallback needs these two steps.
       - name: Free disk space
+        if: runner.environment == 'github-hosted'
         uses: jlumbroso/free-disk-space@ceedf095f4ec1a097402bc6bd80831f2e1a6fde6
         with:
           tool-cache: false
@@ -170,6 +177,7 @@ jobs:
       # including the clang `.cargo/config.toml` names as the Linux linker.
       # Reinstall it (as test.yml does) so the host build scripts link.
       - name: Install clang
+        if: runner.environment == 'github-hosted'
         run: sudo apt-get update && sudo apt-get install -y clang
 
       # sccache belongs to setup-rust: it exports Ubicloud's cache-proxy
@@ -313,6 +321,16 @@ jobs:
             printf '%s\n' "$stats"
             printf '```\n'
           } >> "${GITHUB_STEP_SUMMARY}"
+      # `tests` does not run on a push, so nothing else on main writes its
+      # build to the Ubicloud compiler cache and every new pull request
+      # compiled it cold. The default leg has the same features.
+      - name: Warm the Tests lane's compiler cache
+        if: matrix.name == 'default'
+        continue-on-error: true
+        timeout-minutes: 20
+        run: >-
+          make warm-test-cache NEXTEST_PROFILE=ci
+          TEST_FEATURES="--features embedded-postgres --features test-helpers"
       - name: Report resource peaks
         if: always()
         run: ./scripts/ci-resource-sampler.sh report
@@ -351,7 +369,10 @@ jobs:
       # sccache cannot cache incremental compilation.
       CARGO_INCREMENTAL: "0"
     steps:
+      # Ubicloud images have the disk room and clang already; only the hosted
+      # fallback needs these two steps.
       - name: Free disk space
+        if: runner.environment == 'github-hosted'
         uses: jlumbroso/free-disk-space@ceedf095f4ec1a097402bc6bd80831f2e1a6fde6
         with:
           tool-cache: false
@@ -376,6 +397,7 @@ jobs:
       # including the clang `.cargo/config.toml` names as the Linux linker.
       # Reinstall it (as test.yml does) so the host build scripts link.
       - name: Install clang
+        if: runner.environment == 'github-hosted'
         run: sudo apt-get update && sudo apt-get install -y clang
 
       # sccache belongs to setup-rust: it exports Ubicloud's cache-proxy
@@ -472,7 +494,7 @@ jobs:
           # `.cargo/config.toml`, so coverage keeps neither `-Zthreads=8` nor
           # `mold`; the instrumentation flags are added on top of it.
           RUSTFLAGS: ''
-        uses: leynos/shared-actions/.github/actions/generate-coverage@dbe2e22ceaf498d85512679ccded38be9dbe7777
+        uses: leynos/shared-actions/.github/actions/generate-coverage@1b303411d7a667fb0e0054bdc97cb19a9ccc15da
         with:
           features: libsql,test-helpers
           with-default-features: 'false'
@@ -491,6 +513,11 @@ jobs:
           baseline-rust-file: .coverage-baseline.rust.nightly-2026-10-16
           publish-artefact: 'false'
           cache-provider: external
+          # The pull-request ratchet runs GitHub-hosted and reads GitHub's
+          # cache, which this Ubicloud job cannot write. Hand the figure to
+          # `coverage-baseline` instead of saving it here.
+          publish-baseline: never
+          baseline-artefact-name: coverage-baseline-handover
 
       # Whether the token exists, decided without putting it in any step's
       # environment. The expression is evaluated to `true` or `false` before
@@ -519,7 +546,7 @@ jobs:
         if: >-
           steps.codescene-token.outputs.available == 'true' &&
           github.ref == 'refs/heads/main'
-        uses: leynos/shared-actions/.github/actions/upload-codescene-coverage@dbe2e22ceaf498d85512679ccded38be9dbe7777
+        uses: leynos/shared-actions/.github/actions/upload-codescene-coverage@1b303411d7a667fb0e0054bdc97cb19a9ccc15da
         with:
           format: lcov
           mode: upload
@@ -557,6 +584,19 @@ jobs:
       - name: Report resource peaks
         if: always()
         run: ./scripts/ci-resource-sampler.sh report
+  coverage-baseline:
+    name: Coverage ratchet baseline
+    needs: [coverage-libsql]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Publish the ratchet baseline
+        uses: leynos/shared-actions/.github/actions/publish-coverage-baseline@1b303411d7a667fb0e0054bdc97cb19a9ccc15da
+        with:
+          artefact-name: coverage-baseline-handover
+          baseline-rust-file: .coverage-baseline.rust.nightly-2026-10-16
   codecov-libsql:
     name: Codecov (libsql-only)
     runs-on: ubuntu-latest
@@ -793,6 +833,7 @@ jobs:
     needs:
       - coverage
       - coverage-libsql
+      - coverage-baseline
       - codecov-libsql
       - e2e-coverage
       - compile-contracts
@@ -800,6 +841,7 @@ jobs:
       - run: |
           if [[ "${{ needs.coverage.result }}" != "success" || \
             "${{ needs.coverage-libsql.result }}" != "success" || \
+            "${{ needs.coverage-baseline.result }}" != "success" || \
             "${{ needs.codecov-libsql.result }}" != "success" || \
             "${{ needs.e2e-coverage.result }}" != "success" || \
             "${{ needs.compile-contracts.result }}" != "success" ]]; then

@@ -7,13 +7,14 @@
 #   docker run --env-file .env -p 3000:3000 axinite:latest
 
 # Stage 1: Build
+# The `builder` and `monty` stages below must stay identical, instruction for
+# instruction, in Dockerfile and Dockerfile.worker, so that one build reuses the
+# other's layers instead of compiling the release binaries twice.
 FROM rust:1.95-slim-bookworm AS builder
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     pkg-config libssl-dev cmake gcc g++ \
-    && rm -rf /var/lib/apt/lists/* \
-    && rustup target add wasm32-wasip2 \
-    && cargo install wasm-tools
+    && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 
