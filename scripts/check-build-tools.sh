@@ -63,7 +63,7 @@ component_installed() {
   local toolchain=$1 component=$2 installed
   installed=$(rustup component list --toolchain "$toolchain" --installed 2>/dev/null) ||
     return 1
-  printf '%s\n' "$installed" | grep -q "^${component%-preview}-"
+  grep -q "^${component%-preview}-" <<<"$installed"
 }
 
 # Report on the toolchain half of the prerequisites: rustup itself, the pinned
@@ -118,7 +118,7 @@ check_toolchain() {
     installed_targets=
   while IFS= read -r target; do
     [ -n "$target" ] || continue
-    if ! printf '%s\n' "$installed_targets" | grep -qx "$target"; then
+    if ! grep -qx "$target" <<<"$installed_targets"; then
       note "target $target is missing from toolchain $toolchain"
       note 'install it with: make install-build-tools'
       status=1
