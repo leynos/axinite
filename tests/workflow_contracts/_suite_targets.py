@@ -63,6 +63,7 @@ PREPARE_RECIPE = (
 WORKSPACE_RECIPE_LINES: tuple[str, ...] = (
     WASM_PREREQUISITE,
     PREPARE_RECIPE,
+    "$(MAKE) prepare-wasm-cache",
     WORKSPACE_RECIPE,
 )
 GITHUB_TOOL_RECIPE = "$(CARGO_COMMAND) test --manifest-path $(GITHUB_TOOL_MANIFEST)"
