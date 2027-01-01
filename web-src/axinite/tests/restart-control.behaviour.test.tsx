@@ -113,8 +113,9 @@ describe("restart control", () => {
       expect(sendRestart).toHaveBeenCalledTimes(1);
     });
     expect(screen.getByText("Restarting the gateway…")).toBeVisible();
+    // The page behind the closing dialog stays aria-hidden for a moment.
     expect(
-      screen.getByRole("button", { name: "Restart gateway" })
+      await screen.findByRole("button", { name: "Restart gateway" })
     ).toBeDisabled();
 
     handlers?.onEvent({
