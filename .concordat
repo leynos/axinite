@@ -5,3 +5,4 @@ language:
     surfaces:
       - path: Cargo.toml
       - path: tools-src/telegram/patches/grammers-crypto/Cargo.toml
+enrolled: true

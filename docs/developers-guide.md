@@ -793,13 +793,14 @@ alone. GitHub-hosted jobs may not demand the proxy.
 `e2e.yml`'s `build` job is the one lane with a low hit rate, and it is left
 that way deliberately. It compiles
 `cargo build --no-default-features --features libsql` only on path-filtered
-pull requests and dispatches, and its weekly schedule runs on a GitHub-hosted
-runner, so nothing on `main` compiles that shape and each fresh branch starts
-cold: about 7 % hits and 10 to 11 minutes on `ubicloud-standard-8`. Its 117 to
-134 write errors occur only on misses and are consistent with concurrent cold
-writers racing for the same keys. At about three runs a week the cold build
-costs about 20 minutes a week, less than an unfiltered trunk writer would
-spend, so no trunk writer compiles it (ruling of 2026-09-25).
+pull requests and dispatches, and the daily scheduled run calls it on a
+GitHub-hosted runner, so nothing on `main` compiles that shape and each fresh
+branch starts cold: about 7 % hits and 10 to 11 minutes on
+`ubicloud-standard-8`. Its 117 to 134 write errors occur only on misses and are
+consistent with concurrent cold writers racing for the same keys. At about
+three runs a week the cold build costs about 20 minutes a week, less than an
+unfiltered trunk writer would spend, so no trunk writer compiles it (ruling of
+2026-09-25).
 
 ### One suite, one run per trigger
 

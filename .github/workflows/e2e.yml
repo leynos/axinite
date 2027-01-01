@@ -2,8 +2,6 @@
 name: E2E Tests
 "on":
   workflow_call:
-  schedule:
-    - cron: "0 6 * * 1"  # Weekly Monday 6 AM UTC
   workflow_dispatch:
   pull_request:
     paths:
@@ -26,9 +24,10 @@ jobs:
   build:
     name: Build axinite (libsql)
     # Scheduled work does not run on paid runners. This workflow is both a
-    # path-filtered pull-request gate and a weekly cron, so the label follows
+    # path-filtered pull-request gate and part of the daily scheduled run in
+    # `mutation-testing.yml`, which calls it, so the label follows
     # the event rather than the job: Ubicloud on the developer path, where the
-    # wall time is felt, GitHub-hosted for the Monday run, where it is not.
+    # wall time is felt, GitHub-hosted for the scheduled run, where it is not.
     #
     # The shape is `-4` because the sampler measured a cold compile peaking at
     # 6,797 MiB, which leaves no headroom in the 7,940 MiB a `-2` presents.

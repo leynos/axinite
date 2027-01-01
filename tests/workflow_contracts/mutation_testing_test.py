@@ -86,7 +86,7 @@ def _triggers(workflow: dict[str, object]) -> dict[str, object]:
 #: Jobs this workflow declares. `mutation` is the caller these contracts
 #: describe; `tests` and `e2e` carry the daily full-suite run that replaced the
 #: hourly staging pipeline, and are asserted separately below.
-EXPECTED_JOBS = ["mutation", "tests", "e2e"]
+EXPECTED_JOBS = ["mutation", "tests", "e2e", "report-failure"]
 
 
 def _mutation_job(workflow: dict[str, object]) -> dict[str, object]:
