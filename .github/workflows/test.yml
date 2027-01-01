@@ -94,11 +94,14 @@ jobs:
     # Dependabot pull requests run on the hosted pool too (free on a public
     # repository). The author is tested, not the actor, which changes when
     # someone else pushes to the branch.
+    # The hosted arms name ubuntu-24.04: on 26.04, which `ubuntu-latest` now
+    # is, the embedded PostgreSQL cannot load libxml2.so.2. Return to
+    # `ubuntu-latest` once the PostgreSQL archive runs there.
     runs-on: >-
-      ${{ github.event_name == 'schedule' && 'ubuntu-latest'
+      ${{ github.event_name == 'schedule' && 'ubuntu-24.04'
       || (github.event.pull_request.head.repo.fork
       || github.event.pull_request.user.login == 'dependabot[bot]')
-      && 'ubuntu-latest' || 'ubicloud-standard-4' }}
+      && 'ubuntu-24.04' || 'ubicloud-standard-4' }}
     timeout-minutes: 90
     env:
       # sccache is the sole owner of compiler output: no cache step archives a
