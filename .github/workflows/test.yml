@@ -59,7 +59,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Start CI telemetry
-        uses: leynos/shared-actions/.github/actions/ci-telemetry-start@81374b6f183e59f0570ad36217ded90d3240fda6
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-start@2db760517e882ca44cf8fdaafd9c1eaff528e7f2
       - name: Checkout repository
         uses: actions/checkout@v6
       # The toolchain is the dated nightly in `rust-toolchain.toml`; rustup
@@ -77,7 +77,7 @@ jobs:
         run: make audit
       - name: Report CI telemetry
         if: always()
-        uses: leynos/shared-actions/.github/actions/ci-telemetry-finish@81374b6f183e59f0570ad36217ded90d3240fda6
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-finish@2db760517e882ca44cf8fdaafd9c1eaff528e7f2
 
   tests:
     name: Tests (${{ matrix.name }})
@@ -160,7 +160,7 @@ jobs:
       # sampler runs alongside the build and prints one record at the end,
       # with `if: always()` so a job that fails on resources still says so.
       - name: Start CI telemetry
-        uses: leynos/shared-actions/.github/actions/ci-telemetry-start@81374b6f183e59f0570ad36217ded90d3240fda6
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-start@2db760517e882ca44cf8fdaafd9c1eaff528e7f2
 
       - name: Install clang
         run: sudo apt-get update && sudo apt-get install -y clang
@@ -247,13 +247,13 @@ jobs:
       - name: Report sccache statistics
         id: sccache
         if: always()
-        uses: leynos/shared-actions/.github/actions/sccache-report@81374b6f183e59f0570ad36217ded90d3240fda6
+        uses: leynos/shared-actions/.github/actions/sccache-report@2db760517e882ca44cf8fdaafd9c1eaff528e7f2
         with:
           status: ${{ steps.setup-rust.outputs.sccache-status }}
           backend: ${{ steps.setup-rust.outputs.cache-backend }}
       - name: Report CI telemetry
         if: always()
-        uses: leynos/shared-actions/.github/actions/ci-telemetry-finish@81374b6f183e59f0570ad36217ded90d3240fda6
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-finish@2db760517e882ca44cf8fdaafd9c1eaff528e7f2
         with:
           sccache-status: ${{ steps.setup-rust.outputs.sccache-status }}
 
@@ -287,7 +287,7 @@ jobs:
       # sampler runs alongside the build and prints one record at the end,
       # with `if: always()` so a job that fails on resources still says so.
       - name: Start CI telemetry
-        uses: leynos/shared-actions/.github/actions/ci-telemetry-start@81374b6f183e59f0570ad36217ded90d3240fda6
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-start@2db760517e882ca44cf8fdaafd9c1eaff528e7f2
 
       # sccache belongs to setup-rust: it exports Ubicloud's cache-proxy
       # credentials, clears the v2 cache-service flag the proxy does not
@@ -336,13 +336,13 @@ jobs:
       - name: Report sccache statistics
         id: sccache
         if: always()
-        uses: leynos/shared-actions/.github/actions/sccache-report@81374b6f183e59f0570ad36217ded90d3240fda6
+        uses: leynos/shared-actions/.github/actions/sccache-report@2db760517e882ca44cf8fdaafd9c1eaff528e7f2
         with:
           status: ${{ steps.setup-rust.outputs.sccache-status }}
           backend: ${{ steps.setup-rust.outputs.cache-backend }}
       - name: Report CI telemetry
         if: always()
-        uses: leynos/shared-actions/.github/actions/ci-telemetry-finish@81374b6f183e59f0570ad36217ded90d3240fda6
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-finish@2db760517e882ca44cf8fdaafd9c1eaff528e7f2
         with:
           sccache-status: ${{ steps.setup-rust.outputs.sccache-status }}
   github-tool-tests:
@@ -386,7 +386,7 @@ jobs:
       # sampler runs alongside the build and prints one record at the end,
       # with `if: always()` so a job that fails on resources still says so.
       - name: Start CI telemetry
-        uses: leynos/shared-actions/.github/actions/ci-telemetry-start@81374b6f183e59f0570ad36217ded90d3240fda6
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-start@2db760517e882ca44cf8fdaafd9c1eaff528e7f2
 
       # sccache belongs to setup-rust: it exports Ubicloud's cache-proxy
       # credentials, clears the v2 cache-service flag the proxy does not
@@ -432,13 +432,13 @@ jobs:
       - name: Report sccache statistics
         id: sccache
         if: always()
-        uses: leynos/shared-actions/.github/actions/sccache-report@81374b6f183e59f0570ad36217ded90d3240fda6
+        uses: leynos/shared-actions/.github/actions/sccache-report@2db760517e882ca44cf8fdaafd9c1eaff528e7f2
         with:
           status: ${{ steps.setup-rust.outputs.sccache-status }}
           backend: ${{ steps.setup-rust.outputs.cache-backend }}
       - name: Report CI telemetry
         if: always()
-        uses: leynos/shared-actions/.github/actions/ci-telemetry-finish@81374b6f183e59f0570ad36217ded90d3240fda6
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-finish@2db760517e882ca44cf8fdaafd9c1eaff528e7f2
         with:
           sccache-status: ${{ steps.setup-rust.outputs.sccache-status }}
   libsql-transport-tests:
@@ -470,7 +470,7 @@ jobs:
       # the build and reports both at the end, with `if: always()` so a job
       # that fails on resources still says so.
       - name: Start CI telemetry
-        uses: leynos/shared-actions/.github/actions/ci-telemetry-start@81374b6f183e59f0570ad36217ded90d3240fda6
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-start@2db760517e882ca44cf8fdaafd9c1eaff528e7f2
 
       # sccache belongs to setup-rust: it exports Ubicloud's cache-proxy
       # credentials, clears the v2 cache-service flag the proxy does not
@@ -518,13 +518,13 @@ jobs:
       - name: Report sccache statistics
         id: sccache
         if: always()
-        uses: leynos/shared-actions/.github/actions/sccache-report@81374b6f183e59f0570ad36217ded90d3240fda6
+        uses: leynos/shared-actions/.github/actions/sccache-report@2db760517e882ca44cf8fdaafd9c1eaff528e7f2
         with:
           status: ${{ steps.setup-rust.outputs.sccache-status }}
           backend: ${{ steps.setup-rust.outputs.cache-backend }}
       - name: Report CI telemetry
         if: always()
-        uses: leynos/shared-actions/.github/actions/ci-telemetry-finish@81374b6f183e59f0570ad36217ded90d3240fda6
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-finish@2db760517e882ca44cf8fdaafd9c1eaff528e7f2
         with:
           sccache-status: ${{ steps.setup-rust.outputs.sccache-status }}
   monty-helper-tests:
@@ -559,7 +559,7 @@ jobs:
       # sampler runs alongside the build and prints one record at the end,
       # with `if: always()` so a job that fails on resources still says so.
       - name: Start CI telemetry
-        uses: leynos/shared-actions/.github/actions/ci-telemetry-start@81374b6f183e59f0570ad36217ded90d3240fda6
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-start@2db760517e882ca44cf8fdaafd9c1eaff528e7f2
       - name: Setup Rust
         id: setup-rust
         uses: leynos/shared-actions/.github/actions/setup-rust@6cec89bac47a21cf756d68d638a9a510998e57f8
@@ -601,13 +601,13 @@ jobs:
       - name: Report sccache statistics
         id: sccache
         if: always()
-        uses: leynos/shared-actions/.github/actions/sccache-report@81374b6f183e59f0570ad36217ded90d3240fda6
+        uses: leynos/shared-actions/.github/actions/sccache-report@2db760517e882ca44cf8fdaafd9c1eaff528e7f2
         with:
           status: ${{ steps.setup-rust.outputs.sccache-status }}
           backend: ${{ steps.setup-rust.outputs.cache-backend }}
       - name: Report CI telemetry
         if: always()
-        uses: leynos/shared-actions/.github/actions/ci-telemetry-finish@81374b6f183e59f0570ad36217ded90d3240fda6
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-finish@2db760517e882ca44cf8fdaafd9c1eaff528e7f2
         with:
           sccache-status: ${{ steps.setup-rust.outputs.sccache-status }}
 
@@ -628,7 +628,7 @@ jobs:
             flags: "--no-default-features --features libsql"
     steps:
       - name: Start CI telemetry
-        uses: leynos/shared-actions/.github/actions/ci-telemetry-start@81374b6f183e59f0570ad36217ded90d3240fda6
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-start@2db760517e882ca44cf8fdaafd9c1eaff528e7f2
       - name: Checkout repository
         uses: actions/checkout@v6
       # The toolchain is the dated nightly in `rust-toolchain.toml`; rustup
@@ -675,7 +675,7 @@ jobs:
             }}-${{ hashFiles('**/Cargo.lock') }}
       - name: Report CI telemetry
         if: always()
-        uses: leynos/shared-actions/.github/actions/ci-telemetry-finish@81374b6f183e59f0570ad36217ded90d3240fda6
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-finish@2db760517e882ca44cf8fdaafd9c1eaff528e7f2
 
   wasm-wit-compat:
     name: WASM WIT Compatibility
@@ -707,7 +707,7 @@ jobs:
       # sampler runs alongside the build and prints one record at the end,
       # with `if: always()` so a job that fails on resources still says so.
       - name: Start CI telemetry
-        uses: leynos/shared-actions/.github/actions/ci-telemetry-start@81374b6f183e59f0570ad36217ded90d3240fda6
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-start@2db760517e882ca44cf8fdaafd9c1eaff528e7f2
 
       # sccache belongs to setup-rust: it exports Ubicloud's cache-proxy
       # credentials, clears the v2 cache-service flag the proxy does not
@@ -770,13 +770,13 @@ jobs:
       - name: Report sccache statistics
         id: sccache
         if: always()
-        uses: leynos/shared-actions/.github/actions/sccache-report@81374b6f183e59f0570ad36217ded90d3240fda6
+        uses: leynos/shared-actions/.github/actions/sccache-report@2db760517e882ca44cf8fdaafd9c1eaff528e7f2
         with:
           status: ${{ steps.setup-rust.outputs.sccache-status }}
           backend: ${{ steps.setup-rust.outputs.cache-backend }}
       - name: Report CI telemetry
         if: always()
-        uses: leynos/shared-actions/.github/actions/ci-telemetry-finish@81374b6f183e59f0570ad36217ded90d3240fda6
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-finish@2db760517e882ca44cf8fdaafd9c1eaff528e7f2
         with:
           sccache-status: ${{ steps.setup-rust.outputs.sccache-status }}
   # The published promise. `rust-version` in Cargo.toml (1.95) names the oldest
@@ -825,7 +825,7 @@ jobs:
       # sampler runs alongside the build and prints one record at the end,
       # with `if: always()` so a job that fails on resources still says so.
       - name: Start CI telemetry
-        uses: leynos/shared-actions/.github/actions/ci-telemetry-start@81374b6f183e59f0570ad36217ded90d3240fda6
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-start@2db760517e882ca44cf8fdaafd9c1eaff528e7f2
 
       # sccache belongs to setup-rust: it exports Ubicloud's cache-proxy
       # credentials, clears the v2 cache-service flag the proxy does not
@@ -867,13 +867,13 @@ jobs:
       - name: Report sccache statistics
         id: sccache
         if: always()
-        uses: leynos/shared-actions/.github/actions/sccache-report@81374b6f183e59f0570ad36217ded90d3240fda6
+        uses: leynos/shared-actions/.github/actions/sccache-report@2db760517e882ca44cf8fdaafd9c1eaff528e7f2
         with:
           status: ${{ steps.setup-rust.outputs.sccache-status }}
           backend: ${{ steps.setup-rust.outputs.cache-backend }}
       - name: Report CI telemetry
         if: always()
-        uses: leynos/shared-actions/.github/actions/ci-telemetry-finish@81374b6f183e59f0570ad36217ded90d3240fda6
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-finish@2db760517e882ca44cf8fdaafd9c1eaff528e7f2
         with:
           sccache-status: ${{ steps.setup-rust.outputs.sccache-status }}
   docker-build:
@@ -909,7 +909,7 @@ jobs:
       # sampler runs alongside the build and prints one record at the end,
       # with `if: always()` so a job that fails on resources still says so.
       - name: Start CI telemetry
-        uses: leynos/shared-actions/.github/actions/ci-telemetry-start@81374b6f183e59f0570ad36217ded90d3240fda6
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-start@2db760517e882ca44cf8fdaafd9c1eaff528e7f2
 
       # Fail in seconds, with the cause named, on a runner that cannot do
       # the build, rather than minutes into `docker build`. The build needs
@@ -969,7 +969,7 @@ jobs:
           grep -q '\[pass\] Monty helper' worker-doctor.log
       - name: Report CI telemetry
         if: always()
-        uses: leynos/shared-actions/.github/actions/ci-telemetry-finish@81374b6f183e59f0570ad36217ded90d3240fda6
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-finish@2db760517e882ca44cf8fdaafd9c1eaff528e7f2
 
   version-check:
     name: Version Bump Check
@@ -980,7 +980,7 @@ jobs:
     if: github.event_name == 'pull_request'
     steps:
       - name: Start CI telemetry
-        uses: leynos/shared-actions/.github/actions/ci-telemetry-start@81374b6f183e59f0570ad36217ded90d3240fda6
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-start@2db760517e882ca44cf8fdaafd9c1eaff528e7f2
       - name: Checkout repository
         uses: actions/checkout@v6
         with:
@@ -991,7 +991,7 @@ jobs:
         run: ./scripts/check-version-bumps.sh
       - name: Report CI telemetry
         if: always()
-        uses: leynos/shared-actions/.github/actions/ci-telemetry-finish@81374b6f183e59f0570ad36217ded90d3240fda6
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-finish@2db760517e882ca44cf8fdaafd9c1eaff528e7f2
 
   # Roll-up job for branch protection. Compares upstream results only.
   run-tests:

@@ -25,7 +25,7 @@ INSTRUMENTED_WORKFLOWS: tuple[str, ...] = (
 #: The shared-actions commit every telemetry call pins. It carries
 #: `ci-telemetry-start`, `ci-telemetry-finish` (with its sccache fields) and
 #: `sccache-report`.
-PIN: typ.Final[str] = "81374b6f183e59f0570ad36217ded90d3240fda6"
+PIN: typ.Final[str] = "2db760517e882ca44cf8fdaafd9c1eaff528e7f2"
 ACTIONS: typ.Final[str] = "leynos/shared-actions/.github/actions"
 START: typ.Final[str] = f"{ACTIONS}/ci-telemetry-start@{PIN}"
 FINISH: typ.Final[str] = f"{ACTIONS}/ci-telemetry-finish@{PIN}"

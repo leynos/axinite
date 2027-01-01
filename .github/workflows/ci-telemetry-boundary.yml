@@ -52,7 +52,7 @@ jobs:
         uses: actions/checkout@v6
       # A one-second interval guarantees several samples before finish runs.
       - name: Start CI telemetry
-        uses: leynos/shared-actions/.github/actions/ci-telemetry-start@81374b6f183e59f0570ad36217ded90d3240fda6
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-start@2db760517e882ca44cf8fdaafd9c1eaff528e7f2
         with:
           interval-seconds: '1'
       - name: Let the sampler take samples
@@ -73,11 +73,11 @@ jobs:
       - name: Report sccache statistics
         id: sccache
         if: always()
-        uses: leynos/shared-actions/.github/actions/sccache-report@81374b6f183e59f0570ad36217ded90d3240fda6
+        uses: leynos/shared-actions/.github/actions/sccache-report@2db760517e882ca44cf8fdaafd9c1eaff528e7f2
       - name: Report CI telemetry
         id: finish
         if: always()
-        uses: leynos/shared-actions/.github/actions/ci-telemetry-finish@81374b6f183e59f0570ad36217ded90d3240fda6
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-finish@2db760517e882ca44cf8fdaafd9c1eaff528e7f2
       - name: Assert the telemetry record
         if: always()
         env:
