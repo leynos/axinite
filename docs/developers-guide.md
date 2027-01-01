@@ -183,12 +183,15 @@ contributor sees; on `schedule` those jobs run on `ubuntu-latest` instead, and
 `tests/workflow_contracts/scheduled_placement_test.py` fails if they stop doing
 so. The affected rows are marked. Every row that a `pull_request` can dispatch
 also falls back to `ubuntu-latest` for a pull request from a fork, which cannot
-obtain an Ubicloud runner at all; see "The fork fallback" below.
+obtain an Ubicloud runner at all; see "The fork fallback" below. With the
+`UBICLOUD_RUNNERS` variable set to `off`, every row runs GitHub-hosted.
+`codescene-coverage.yml` `coverage-check` is not in the table: it always runs on
+`ubuntu-latest`.
 
 | Class                                  | Jobs                                                                                                                              | Runner                                                                                        |
 | -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
 | Build and test                         | `coverage.yml` `coverage` (two matrix legs), `coverage.yml` `coverage-libsql`, `coverage.yml` `e2e-coverage`                      | `ubicloud-standard-4`                                                                         |
-| Build and test, fork-dependent         | `code_style.yml` `clippy`, `codescene-coverage.yml` `coverage-check`                                                              | `ubicloud-standard-4` on a branch pull request, `ubuntu-latest` on a fork's                   |
+| Build and test, fork-dependent         | `code_style.yml` `clippy`                                                                                                         | `ubicloud-standard-4` on a branch pull request, `ubuntu-latest` on a fork's                   |
 | Build and test, fork-dependent, small  | `code_style.yml` `format`                                                                                                         | `ubicloud-standard-2` on a branch pull request, `ubuntu-latest` on a fork's                   |
 | Build and test, event-dependent        | `test.yml` `tests` (not on `push`), `test.yml` `wasm-wit-compat`                                                                  | `ubicloud-standard-4` on a developer event, `ubuntu-latest` on `schedule`                     |
 | Build and test, event-dependent, small | `test.yml` `telegram-tests`, `test.yml` `github-tool-tests`                                                                       | `ubicloud-standard-2` on a developer event, `ubuntu-latest` on `schedule`                     |
@@ -1645,8 +1648,8 @@ removes `.cargo/config.toml` before its first compile.
 
 Docker images use the stable `rust:` base images specified by their Dockerfiles
 and do not use the nightly toolchain or the development standard.
-`.dockerignore` excludes `.cargo/` and `rust-toolchain.toml` so that
-`Dockerfile.worker`'s `COPY . .` cannot hand them to the build.
+`.dockerignore` excludes `.cargo/` and `rust-toolchain.toml`, and both
+Dockerfiles copy an explicit list of paths, so neither file reaches the build.
 
 ### Cranelift
 
