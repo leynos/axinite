@@ -188,9 +188,10 @@ def test_with_block_carries_the_caller_configuration() -> None:
         "extra-args",
         "shard-count",
         "setup-commands",
+        "runner",
     }, (
         "jobs.mutation.with must set exactly paths, exclude-globs, "
-        f"extra-args, shard-count and setup-commands, got {sorted(with_block)}"
+        f"extra-args, shard-count, setup-commands and runner, got {sorted(with_block)}"
     )
     assert with_block.get("paths") == "src/", (
         "with.paths must scope mutation to the root crate only, keeping "

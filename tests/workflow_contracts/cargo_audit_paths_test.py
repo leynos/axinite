@@ -23,6 +23,7 @@ def write_lockfile(
     """Write the minimum lock graph containing all documented audit paths."""
     root_dependencies = (
         ' "rust_decimal", "libsql", "pdf-extract", "wasmtime-internal-cache",'
+        ' "readability-js", "rig-core",'
     )
     if unrelated_dependency is not None:
         root_dependencies += f' "{unrelated_dependency}",'
@@ -67,6 +68,25 @@ dependencies = ["ttf-parser"]
 [[package]]
 name = "ttf-parser"
 version = "0.25.1"
+
+[[package]]
+name = "readability-js"
+version = "0.1.5"
+dependencies = ["rquickjs-sys"]
+
+[[package]]
+name = "rquickjs-sys"
+version = "0.9.0"
+
+[[package]]
+name = "rig-core"
+version = "0.39.0"
+dependencies = ["eventsource-stream"]
+
+[[package]]
+name = "eventsource-stream"
+version = "0.2.3"
+
 [[package]]
 name = "wasmtime-internal-cache"
 version = "48.0.7"
@@ -143,7 +163,16 @@ def test_audit_ignores_accept_fixed_h2_version_outside_libsql(
 
 @pytest.mark.parametrize(
     "unrelated_dependency",
-    ["rkyv", "h2", "ttf-parser", "zstd", "zstd-safe", "zstd-sys"],
+    [
+        "rkyv",
+        "h2",
+        "ttf-parser",
+        "zstd",
+        "zstd-safe",
+        "zstd-sys",
+        "rquickjs-sys",
+        "eventsource-stream",
+    ],
 )
 def test_audit_ignores_reject_unrelated_dependency_paths(
     tmp_path: Path,
