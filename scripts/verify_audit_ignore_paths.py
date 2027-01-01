@@ -12,9 +12,19 @@ EXPECTED_PATHS = {
     ("rkyv", "0.7.46"): "rust_decimal",
     ("h2", "0.3.27"): "libsql",
     ("ttf-parser", "0.25.1"): "pdf-extract",
+    ("rquickjs-sys", "0.9.0"): "readability-js",
+    ("eventsource-stream", "0.2.3"): "rig-core",
     ("zstd", "0.13.3"): "wasmtime-internal-cache",
     ("zstd-safe", "7.2.4"): "wasmtime-internal-cache",
     ("zstd-sys", "2.0.16+zstd.1.5.7"): "wasmtime-internal-cache",
+}
+
+# An ignore names an advisory, not a version. For these crates every locked
+# version must therefore be the reviewed one in EXPECTED_PATHS or a release at
+# or above the patched version given here (None: no release is patched).
+PATCHED_FROM: dict[str, tuple[int, ...] | None] = {
+    "rquickjs-sys": (0, 15, 0),
+    "eventsource-stream": None,
 }
 
 PackageKey = tuple[str, str]
@@ -128,6 +138,20 @@ def has_only_expected_dependency_paths(
     )
 
 
+def is_unreviewed_version(package: PackageKey) -> bool:
+    """Check for a version the ignore would hide without a dependency-path check."""
+    name, version = package
+    if name not in PATCHED_FROM or package in EXPECTED_PATHS:
+        return False
+
+    patched = PATCHED_FROM[name]
+    # A pre-release sorts below its release, so none counts as patched.
+    release, _, prerelease = version.split("+")[0].partition("-")
+    if patched is None or prerelease:
+        return True
+    return tuple(int(part) for part in release.split(".")) < patched
+
+
 def verify(lockfile: Path) -> list[str]:
     """Return messages describing invalid path-scoped audit-ignore assumptions."""
     contents = tomllib.loads(lockfile.read_text())
@@ -135,7 +159,13 @@ def verify(lockfile: Path) -> list[str]:
     if not isinstance(packages, list):
         return [f"{lockfile}: Cargo.lock has no package list"]
 
-    return [
+    unreviewed = [
+        f"{lockfile}: {name} {version} is not the reviewed version; "
+        "refusing its RustSec ignore"
+        for name, version in filter(None, map(package_key, packages))
+        if is_unreviewed_version((name, version))
+    ]
+    return unreviewed + [
         (
             f"{lockfile}: {package[0]} is not exclusively reachable through "
             f"{expected_ancestor}; refusing its RustSec ignore"

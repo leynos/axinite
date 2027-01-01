@@ -59,11 +59,12 @@ def test_formal_jobs_run_for_reviews_main_and_weekly_dispatch(
 
 
 def test_formal_jobs_are_read_only_and_separate(workflow: dict[str, object]) -> None:
-    """The workflow has only the two bounded proof jobs and read permission."""
+    """The workflow has two bounded proof jobs, read permission and a reporter."""
     assert workflow.get("permissions") == {"contents": "read"}
     jobs = _mapping(workflow.get("jobs"), "workflow jobs")
-    assert set(jobs) == {"kani-smoke", "verus-proofs"}
-    for name in jobs:
+    proofs = {"kani-smoke", "verus-proofs"}
+    assert set(jobs) == proofs | {"report-failure"}
+    for name in proofs:
         job = _job(workflow, name)
         assert job.get("runs-on") == "ubuntu-latest"
         assert job.get("timeout-minutes") == 30
