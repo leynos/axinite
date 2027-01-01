@@ -1917,9 +1917,8 @@ Ubicloud job to a GitHub-hosted runner. Unset, jobs stay on Ubicloud.
 `make lint` runs both `make lint-clippy` and `make lint-whitaker`. The latter
 uses the Whitaker Dylint suite, so install `whitaker-installer` before running
 the complete lint gate. Release 0.4.1 is published on GitHub and not on
-crates.io, so take the local installer from
-<https://github.com/leynos/whitaker/releases/tag/v0.4.1>. To install from
-crates.io instead, take the newest version published there. When
+crates.io, so take the local installer from its release page.[^1] To install
+from crates.io instead, take the newest version published there. When
 `cargo-binstall` is available, use:
 
 ```bash
@@ -5532,3 +5531,6 @@ and the recorded digests in the same commit; the drift test fails otherwise.
 [actions/runner-images#13518]: https://github.com/actions/runner-images/issues/13518
 [actions/runner-images#13045]: https://github.com/actions/runner-images/issues/13045
 [macos-26 changelog]: https://github.blog/changelog/2026-02-26-macos-26-is-now-generally-available-for-github-hosted-runners/
+
+[^1]: Whitaker 0.4.1 release:
+      <https://github.com/leynos/whitaker/releases/tag/v0.4.1>.
