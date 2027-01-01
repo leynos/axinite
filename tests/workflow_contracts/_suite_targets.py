@@ -55,7 +55,16 @@ WORKSPACE_RECIPE = (
 #: searched: a nested `$(MAKE) test-github-tool` would run the tool suite once
 #: per leg again, which is the duplication this split removed, and it would
 #: satisfy any check that merely refused a `--manifest-path` line.
-WORKSPACE_RECIPE_LINES: tuple[str, ...] = (WASM_PREREQUISITE, WORKSPACE_RECIPE)
+#: Builds trybuild's generated project before nextest starts a per-test timer.
+#: It runs the preparation test alone, not the suite a second time.
+PREPARE_RECIPE = (
+    "$(if $(filter-out default,$(NEXTEST_PROFILE)),$(MAKE) prepare-nested-tests)"
+)
+WORKSPACE_RECIPE_LINES: tuple[str, ...] = (
+    WASM_PREREQUISITE,
+    PREPARE_RECIPE,
+    WORKSPACE_RECIPE,
+)
 GITHUB_TOOL_RECIPE = "$(CARGO_COMMAND) test --manifest-path $(GITHUB_TOOL_MANIFEST)"
 #: The variable a workflow step uses to hand feature flags to a Make target.
 #: The flags arrive as one shell word, `TEST_FEATURES="--features x"`, so the

@@ -68,7 +68,7 @@ TYPOS_CONFIG_BUILDER_REVISION ?= c8a4f95d7cf7f6a1b7517f2775d122d47d5721eb
 # The CV-005 CodeScene contracts live in shared-actions and run from a full
 # commit, so a fix is a pin bump. `.github/cv005.toml` holds this repository's
 # only parameters.
-CV005_CONTRACTS_REF ?= a38feb9be25755c30eca5bda96bd3786a5b89c6b
+CV005_CONTRACTS_REF ?= 1b303411d7a667fb0e0054bdc97cb19a9ccc15da
 CV005_CONTRACTS = $(UV_ENV) $(UV) tool run --python 3.13 \
 	--from 'git+https://github.com/leynos/shared-actions@$(CV005_CONTRACTS_REF)\#subdirectory=packages/cv005-contracts' \
 	cv005-contracts
@@ -173,7 +173,7 @@ LIBSQL_AUDIT_FLAGS := \
 PDF_EXTRACT_AUDIT_FLAGS := \
 	--ignore RUSTSEC-2026-0192
 
-.PHONY: all build install-build-tools check-build-tools install install-monty-helper install-with-overrides sync-local-wasm-overrides build-github-tool-wasm fmt check-fmt typecheck lint lint-clippy lint-whitaker markdownlint spelling nixie audit rust-audit test test-workspace test-github-tool test-libsql-transport lint-libsql-transport test-cargo test-matrix test-matrix-cargo test-workflow-contracts test-monty-helper test-monty-e2e test-monty-bdd test-monty-release release-monty clean frontend-install frontend-build frontend-verify frontend-check frontend-test frontend-full frontend-stub
+.PHONY: prepare-nested-tests warm-test-cache all build install-build-tools check-build-tools install install-monty-helper install-with-overrides sync-local-wasm-overrides build-github-tool-wasm fmt check-fmt typecheck lint lint-clippy lint-whitaker markdownlint spelling nixie audit rust-audit test test-workspace test-github-tool test-libsql-transport lint-libsql-transport test-cargo test-matrix test-matrix-cargo test-workflow-contracts test-monty-helper test-monty-e2e test-monty-bdd test-monty-release release-monty clean frontend-install frontend-build frontend-verify frontend-check frontend-test frontend-full frontend-stub
 
 # `make fmt` and `make check-fmt` call mdtablefix directly. `--git` selects the
 # Markdown files Git tracks and `--include-untracked` adds the untracked files
@@ -411,7 +411,20 @@ test: test-workspace test-github-tool test-libsql-transport
 # so `--workspace` does not reach it; the WASM build is needed by schema tests.
 test-workspace: check-build-tools
 	$(MAKE) build-github-tool-wasm
+	$(if $(filter-out default,$(NEXTEST_PROFILE)),$(MAKE) prepare-nested-tests)
 	$(NEXTEST) run --workspace $(TEST_FEATURES) --profile $(NEXTEST_PROFILE)
+
+# trybuild's generated project compiles the whole dependency tree on a cold
+# target directory. Build it before nextest starts any per-test timer, with the
+# same features as the run that follows, so nothing compiles twice.
+prepare-nested-tests: check-build-tools
+	$(CARGO_COMMAND) test --workspace $(TEST_FEATURES) --test trybuild -- --exact a_nested_fixture_preparation
+
+# What `coverage.yml` compiles on main for the Tests lane. It builds the test
+# binaries and the nested project and runs no other test.
+warm-test-cache: check-build-tools
+	$(NEXTEST) run --workspace $(TEST_FEATURES) --profile $(NEXTEST_PROFILE) --no-run
+	$(MAKE) prepare-nested-tests
 
 # The GitHub tool crate's own suite is outside the workspace, so CI gives it a
 # separate lane rather than repeating it in each workspace matrix leg.

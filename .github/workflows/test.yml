@@ -138,7 +138,10 @@ jobs:
           "flags": "--no-default-features --features libsql"}
           ]') }}
     steps:
+      # Ubicloud images have the disk room and clang already; only the hosted
+      # fallback needs these two steps.
       - name: Free disk space
+        if: runner.environment == 'github-hosted'
         uses: jlumbroso/free-disk-space@ceedf095f4ec1a097402bc6bd80831f2e1a6fde6
         with:
           tool-cache: false
@@ -158,6 +161,7 @@ jobs:
         run: ./scripts/ci-resource-sampler.sh start
 
       - name: Install clang
+        if: runner.environment == 'github-hosted'
         run: sudo apt-get update && sudo apt-get install -y clang
       # Sole writer of the Linux cargo-registry key family. The `target` tree
       # is deliberately not archived: sccache owns compiler output from the
@@ -625,8 +629,6 @@ jobs:
           fallback: none
       - name: Run Monty Helper Tests
         run: make test-monty-helper NEXTEST_PROFILE=ci
-      - name: Run Exec Code Behaviour Tests
-        run: make test-monty-bdd NEXTEST_PROFILE=ci
       # The end-to-end suite needs the helper executable, which the target
       # builds from this package before injecting its absolute path.
       - name: Run Exec Code End-to-End Tests

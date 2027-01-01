@@ -123,10 +123,11 @@ so disabling them keeps the action cache compact and prevents "No space left on
 device" failures on hosted runners.
 
 Disk space is also managed explicitly before each build with the
-`jlumbroso/free-disk-space` action. That action removes large optional packages
-(Android SDK, .NET, and Haskell toolchains) before the compile step begins. CI
-no longer trims `target` before saving a cache, because CI no longer archives
-`target` at all; see "Cache ownership" below.
+`jlumbroso/free-disk-space` action on GitHub-hosted runners only; Ubicloud
+images have the room. That action removes large optional packages (Android SDK,
+.NET, and Haskell toolchains) before the compile step begins. CI no longer trims
+`target` before saving a cache, because CI no longer archives `target` at all;
+see "Cache ownership" below.
 
 The `gag` crate appears as a `[dev-dependencies]` entry in `Cargo.toml`. It
 provides `gag::BufferRedirect::stdout()` to capture standard output in tests
@@ -924,8 +925,11 @@ ratchet.
   `with-ratchet: 'true'` and `publish-artefact: 'false'`. It fails when
   coverage falls below the stored baseline, and it holds no token. The file
   keeps its old name so the contracts and this guide stay stable.
+- The ratchet runs on a GitHub-hosted runner, which reads GitHub's cache, not
+  Ubicloud's. So `coverage-libsql` hands its figure to the hosted
+  `coverage-baseline` job, which saves the baseline there.
 - `coverage.yml` is the one publisher and `coverage-libsql` is its one
-  baseline writer. It runs `generate-coverage` with exactly the lane's
+  baseline measurer. It runs `generate-coverage` with exactly the lane's
   selection, so the baseline it saves on a push to `main` measures what the
   pull requests are compared on, and only that job uploads to CodeScene. It is
   a job of its own, not a matrix leg of `coverage`, because the CV-005 library
@@ -964,7 +968,7 @@ ratchet.
   neither the upload nor the baseline: the Dependabot merge commits on `main`
   have no `coverage.yml` push run. That is a known exception. A dispatch on
   `main` re-runs the upload, but `generate-coverage` saves the baseline only
-  for a push to `main` (`publish-baseline: auto`), so a dispatch leaves the
+  for a push to `main` (`publish-coverage-baseline`), so a dispatch leaves the
   baseline where the last push put it. No schedule is added, and no trigger
   exists to close the gap.
 - Both shared actions are pinned to a full commit SHA (the CV-005 library for
@@ -4462,16 +4466,18 @@ integration target before nextest starts the test process.
 
 `tests/trybuild.rs` also holds `a_nested_fixture_preparation`, the preparation
 test the concordat NC-010 rule looks for (the name ends in
-`nested_fixture_preparation`). It runs one small fixture so that trybuild's
-cold dependency build lands in a test of its own, and the contract sessions
-start from a built tree. Under nextest the leading `a_` makes it sort first,
-and the serial group runs the tests one at a time; plain `cargo test` runs them
-in parallel and gives no ordering guarantee, so there the first session to take
-trybuild's lock pays the cold build. Because it pays what the database-surface
-session used to pay, it shares that session's 2,400-second override. A cold run
-measured 527 s for it and about 36 s for each contract session; a warm run
-measured 11 s for it. It runs under the same features as the sessions because
-trybuild reads the features from the build that produced the test binary.
+`nested_fixture_preparation`). It runs one small fixture, which pays for
+trybuild's cold dependency build. `make prepare-nested-tests` runs it alone with
+`cargo test`, which has no per-test timer, under the features of the nextest
+run that follows. `make test-workspace` does so under every profile but
+`default`, and both `compile-contracts` jobs do so before their nextest step.
+The test runs again under nextest, warm, with the shared allowance. A cold
+preparation has taken 1,496 seconds and a warm one 233 seconds.
+
+`tests` does not run on a push, so the default leg of `coverage.yml` `coverage`
+ends with `make warm-test-cache`, which compiles that lane's test binaries and
+the nested project into main's Ubicloud compiler cache. The step may fail, and
+stops after 20 minutes.
 
 The `compile-contracts` test group sets `max-threads = 1`. The `default` and
 `ci` overrides assign both required binaries to this group, and `coverage`
@@ -5244,14 +5250,14 @@ an override. It also runs the staged `axinite --no-db doctor`, which must report
 timings under the tool limit.
 
 Two hosted lanes cover the pair. The `monty-helper-tests` job in
-`.github/workflows/test.yml` runs `make test-monty-helper`, `test-monty-bdd`,
-and `test-monty-e2e`; it takes `ubicloud-standard-4` for a branch pull request
-and `ubuntu-latest` for a scheduled run, a fork pull request, or Dependabot,
-matching the repository's runner-placement rule. The `docker-build` job builds
-`Dockerfile.worker`, runs the image's own `axinite --no-db doctor`, and
-requires the same pass line, which exercises a permitted tool round trip and
-parent-mediated callback mediation inside the shipped image rather than process
-startup alone.
+`.github/workflows/test.yml` runs `make test-monty-helper` and `test-monty-e2e`
+(the `tests` job already runs the behaviour scenarios); it takes
+`ubicloud-standard-4` for a branch pull request and `ubuntu-latest` for a
+scheduled run, a fork pull request, or Dependabot, matching the repository's
+runner-placement rule. The `docker-build` job builds `Dockerfile.worker`, runs
+the image's own `axinite --no-db doctor`, and requires the same pass line,
+which exercises a permitted tool round trip and parent-mediated callback
+mediation inside the shipped image rather than process startup alone.
 
 The five `exec_code` integration crates and the `drift` bridge test are listed
 in `dylint.toml`'s `[no_std_fs_operations] excluded_crates`. The integration
