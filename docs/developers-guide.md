@@ -798,7 +798,9 @@ Each call passes four inputs besides the pin, and each is load-bearing:
   GitHub-hosted runner, through a schedule arm, a fork fallback or the runner
   switch, passes `any`, and there the action picks local disk. A job that runs
   only on Ubicloud passes `ubicloud`, so a missing proxy fails it rather than
-  letting it compile unnoticed against local disk.
+  letting it compile unnoticed against local disk. A job that leaves Ubicloud
+  only by the runner switch passes `ubicloud` while the switch is on and `any`
+  when it is off.
 
 `tests/workflow_contracts/sccache_test.py` holds every compiling Ubicloud job
 to this. It requires one pinned `setup-rust` call with sccache on, the id
@@ -1913,18 +1915,21 @@ Ubicloud job to a GitHub-hosted runner. Unset, jobs stay on Ubicloud.
 ### Whitaker linting
 
 `make lint` runs both `make lint-clippy` and `make lint-whitaker`. The latter
-uses the Whitaker Dylint suite, so install the pinned `whitaker-installer`
-version before running the complete lint gate. When `cargo-binstall` is
-available, use:
+uses the Whitaker Dylint suite, so install `whitaker-installer` before running
+the complete lint gate. Release 0.4.1 is published on GitHub and not on
+crates.io, so take the local installer from
+<https://github.com/leynos/whitaker/releases/tag/v0.4.1>. To install from
+crates.io instead, take the newest version published there. When
+`cargo-binstall` is available, use:
 
 ```bash
-cargo binstall --no-confirm --locked whitaker-installer@0.4.1
+cargo binstall --no-confirm --locked whitaker-installer
 ```
 
-Otherwise, install the same release from crates.io:
+Otherwise, build it:
 
 ```bash
-cargo install --locked whitaker-installer --version 0.4.1
+cargo install --locked whitaker-installer
 ```
 
 Run `whitaker-installer` once after installation to provision the suite, then

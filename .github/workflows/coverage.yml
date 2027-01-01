@@ -198,8 +198,9 @@ jobs:
           rustflags: ''
           cache-provider: external
           install-binstall: 'false'
-          # Ubicloud normally, hosted when the runner switch is off.
-          expect-cache: any
+          # Ubicloud normally, so a missing cache proxy fails the job. Hosted,
+          # with no proxy, when the runner switch is off.
+          expect-cache: ${{ vars.UBICLOUD_RUNNERS == 'off' && 'any' || 'ubicloud' }}
       # The pinned `mold` (tools/mold/VERSION, verified against
       # tools/mold/SHA256SUMS) and the toolchain's components and targets,
       # before anything compiles. Unconditional: `.cargo/config.toml` names
@@ -419,8 +420,9 @@ jobs:
           rustflags: ''
           cache-provider: external
           install-binstall: 'false'
-          # Ubicloud normally, hosted when the runner switch is off.
-          expect-cache: any
+          # Ubicloud normally, so a missing cache proxy fails the job. Hosted,
+          # with no proxy, when the runner switch is off.
+          expect-cache: ${{ vars.UBICLOUD_RUNNERS == 'off' && 'any' || 'ubicloud' }}
       # The pinned `mold` (tools/mold/VERSION, verified against
       # tools/mold/SHA256SUMS) and the toolchain's components and targets,
       # before anything compiles. Unconditional: `.cargo/config.toml` names
@@ -666,8 +668,9 @@ jobs:
           rustflags: ''
           cache-provider: external
           install-binstall: 'false'
-          # Ubicloud normally, hosted when the runner switch is off.
-          expect-cache: any
+          # Ubicloud normally, so a missing cache proxy fails the job. Hosted,
+          # with no proxy, when the runner switch is off.
+          expect-cache: ${{ vars.UBICLOUD_RUNNERS == 'off' && 'any' || 'ubicloud' }}
       # The pinned `mold` (tools/mold/VERSION, verified against
       # tools/mold/SHA256SUMS) and the toolchain's components and targets,
       # before anything compiles. Unconditional: `.cargo/config.toml` names
