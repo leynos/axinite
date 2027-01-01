@@ -19,6 +19,14 @@ EXPECTED_PATHS = {
     ("zstd-sys", "2.0.16+zstd.1.5.7"): "wasmtime-internal-cache",
 }
 
+# An ignore names an advisory, not a version. For these crates every locked
+# version must therefore be the reviewed one in EXPECTED_PATHS or a release at
+# or above the patched version given here (None: no release is patched).
+PATCHED_FROM: dict[str, tuple[int, ...] | None] = {
+    "rquickjs-sys": (0, 15, 0),
+    "eventsource-stream": None,
+}
+
 PackageKey = tuple[str, str]
 
 
@@ -130,6 +138,17 @@ def has_only_expected_dependency_paths(
     )
 
 
+def is_unreviewed_version(package: PackageKey) -> bool:
+    """Check for a version the ignore would hide without a dependency-path check."""
+    name, version = package
+    if name not in PATCHED_FROM or package in EXPECTED_PATHS:
+        return False
+
+    patched = PATCHED_FROM[name]
+    release = tuple(int(part) for part in version.split("+")[0].split("-")[0].split("."))
+    return patched is None or release < patched
+
+
 def verify(lockfile: Path) -> list[str]:
     """Return messages describing invalid path-scoped audit-ignore assumptions."""
     contents = tomllib.loads(lockfile.read_text())
@@ -137,7 +156,13 @@ def verify(lockfile: Path) -> list[str]:
     if not isinstance(packages, list):
         return [f"{lockfile}: Cargo.lock has no package list"]
 
-    return [
+    unreviewed = [
+        f"{lockfile}: {name} {version} is not the reviewed version; "
+        "refusing its RustSec ignore"
+        for name, version in filter(None, map(package_key, packages))
+        if is_unreviewed_version((name, version))
+    ]
+    return unreviewed + [
         (
             f"{lockfile}: {package[0]} is not exclusively reachable through "
             f"{expected_ancestor}; refusing its RustSec ignore"

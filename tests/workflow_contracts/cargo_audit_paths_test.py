@@ -188,6 +188,32 @@ def test_audit_ignores_reject_unrelated_dependency_paths(
     assert f"{unrelated_dependency} is not exclusively reachable" in result.stderr
 
 
+@pytest.mark.parametrize(
+    ("name", "version", "accepted"),
+    [
+        ("rquickjs-sys", "0.14.0", False),
+        ("rquickjs-sys", "0.15.0", True),
+        ("eventsource-stream", "0.2.4", False),
+    ],
+)
+def test_audit_ignores_reject_unreviewed_versions(
+    tmp_path: Path,
+    name: str,
+    version: str,
+    accepted: bool,
+) -> None:
+    """Refuse an affected version the advisory ignore would otherwise hide."""
+    lockfile = tmp_path / "Cargo.lock"
+    write_lockfile(
+        lockfile,
+        additional_packages=f'\n[[package]]\nname = "{name}"\nversion = "{version}"\n',
+    )
+
+    result = verify(lockfile)
+
+    assert (result.returncode == 0) == accepted, result.stderr
+
+
 def test_audit_ignores_accept_cyclic_paths_to_expected_ancestor(
     tmp_path: Path,
 ) -> None:
