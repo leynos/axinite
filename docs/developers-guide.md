@@ -4519,8 +4519,8 @@ stops after 20 minutes.
 
 Every test rig loads the dev WASM tools built under `tools-src/`, and an empty
 wasmtime cache makes it compile them inside a timed test. `make test-workspace`
-therefore runs `make prepare-wasm-cache` first, which compiles them once with
-the rig's engine settings.
+and `make test-matrix` therefore run `make prepare-wasm-cache` first, which
+compiles them once with the rig's engine settings.
 
 The `compile-contracts` test group sets `max-threads = 1`. The `default` and
 `ci` overrides assign both required binaries to this group, and `coverage`

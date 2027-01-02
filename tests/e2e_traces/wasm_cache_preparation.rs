@@ -1,4 +1,10 @@
 //! Warms wasmtime's on-disk compilation cache for the dev WASM tools.
+//!
+//! Every end-to-end trace rig loads the tools built under `tools-src/`. This
+//! module holds one preparation test, which `make prepare-wasm-cache` runs
+//! alone before the timed suite so that no test pays for a cold compile. It
+//! fails if any discovered tool does not load, since the cache would then be
+//! left cold for that tool.
 
 use std::sync::Arc;
 
@@ -17,7 +23,13 @@ async fn a_dev_wasm_cache_preparation() -> anyhow::Result<()> {
     let loader = WasmToolLoader::new(Arc::new(runtime), Arc::new(ToolRegistry::new()));
     // An empty install directory, so that every built artefact is loaded.
     let install_dir = tempfile::tempdir()?;
-    load_dev_tools(&loader, install_dir.path()).await?;
+    let results = load_dev_tools(&loader, install_dir.path()).await?;
+    // Individual load failures do not fail the call itself.
+    anyhow::ensure!(
+        results.errors.is_empty(),
+        "dev WASM tools failed to load: {:?}",
+        results.errors
+    );
     // The schema-exposure tests use other engine settings, so wasmtime keys
     // their compiled module separately.
     github_wasm_wrapper().await?;
