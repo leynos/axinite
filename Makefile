@@ -467,6 +467,7 @@ test-cargo: check-build-tools
 
 test-matrix: check-build-tools
 	$(MAKE) build-github-tool-wasm
+	$(MAKE) prepare-wasm-cache
 	$(if $(NESTED_PROFILE),$(MAKE) prepare-nested-tests TEST_FEATURES="$(TEST_FEATURES)")
 	$(NEXTEST) run --workspace $(TEST_FEATURES) --profile $(NEXTEST_PROFILE)
 	$(if $(NESTED_PROFILE),$(MAKE) prepare-nested-tests TEST_FEATURES="$(MATRIX_NO_DEFAULT_FEATURES)")
