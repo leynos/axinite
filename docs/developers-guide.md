@@ -337,48 +337,16 @@ the compiler" sizes both wrongly. Changing a shape means changing a reviewed
 line in the same pull request, and the contract fails in both directions if the
 table and the workflows disagree.
 
-Every job in `code_style.yml`, `coverage.yml`, `codescene-coverage.yml`,
-`e2e.yml` and `test.yml` carries the shared `ci-telemetry-start` and
-`ci-telemetry-finish` actions from leynos/shared-actions, pinned to one commit.
-Start runs before the job's ordinary work. The checkout and the disk clean-up
-may precede it, and in the small jobs (the Windows jobs, `audit`,
-`version-check` and the compile-contract jobs) it is the first step and the
-checkout follows. Finish runs after the job's work with `if: always()`, and
-only a cache save may follow it. Together they record the busy cores (average,
-95th percentile and maximum), the peak memory in use and the low-water free
-disk mark, and print one `DF12_CI_TELEMETRY` line that the central CI
-observability collector reads from the job log; the same numbers appear in the
-job summary. The only jobs without the pair are the four roll-ups that run one
-step over `needs` (`ROLL_UPS` in `tests/workflow_contracts/_telemetry.py`),
-which the collector excuses by name. A job added later without the pair is not
-excused: the collector reads it as a missing record. A job with `setup-rust`
-also passes its `sccache-status` to finish and reports the statistics through
-`sccache-report`, so the record carries the hit ratio and a fallback never
-reads as a healthy cache. `ci_telemetry_test.py` holds all of this, including
-the pin. That suite parses the workflows, so it proves the wiring without
-running it. `ci-telemetry-boundary.yml` is the workflow that runs the pinned
-actions end to end. Its first job fails a step on purpose and
-`scripts/assert_telemetry_boundary.py` checks the record file the finish action
-publishes, including the presence and nullness of every documented sccache
-field. A step cannot read another step's log, so its second job downloads the
-completed log and `scripts/verify_telemetry_marker.py` checks that exactly one
-`DF12_CI_TELEMETRY` line, carrying the expected record, appeared in the
-completed job log and was available to the collector. Both scripts share the
-pure checks in `scripts/telemetry_record_checks.py`.
-
-The verifier reads the attempt-scoped job listing, because the run-level jobs
-endpoint reports only each job's latest attempt: re-running just the verifier
-raises its attempt while the boundary job keeps the attempt it succeeded in.
-`scripts/select_boundary_job.py` picks the earliest-started job with the
-boundary job's name, which skips the placeholder a skipped job echoes at every
-attempt, and refuses a listing that holds no such job or two executions it
-cannot tell apart. The expected attempt comes from the boundary job's output,
-never from the verifier's own `GITHUB_RUN_ATTEMPT`, which GitHub does not let a
-step override. `boundary_job_selection_test.py` holds the selector's behaviour
-and its generated listings, `ci_telemetry_boundary_test.py` holds the workflow
-and record contracts, and `ci_telemetry_properties_test.py` generates the
-telemetry step faults. Two rules make the measurement necessary rather than
-decorative:
+The jobs in `code_style.yml`, `coverage.yml`, `codescene-coverage.yml`,
+`e2e.yml` and `test.yml` carry the shared `ci-telemetry-start` and
+`ci-telemetry-finish` actions from leynos/shared-actions. The roll-up jobs do
+not, since they only aggregate `needs`. Start runs before the job's ordinary
+work, and finish runs after it with `if: always()`. Together they record the
+busy cores, the peak memory in use and the low-water free disk mark, print one
+`DF12_CI_TELEMETRY` line for the central CI observability collector, and write
+the same numbers to the job summary. A job with `setup-rust` also passes its
+`sccache-status` to finish and reports the statistics through `sccache-report`.
+Two rules make the measurement necessary rather than decorative:
 
 - **Peaks belong to the shape, not the workload.** Cargo scales parallelism with
   the processor count, so a peak measured on one shape does not transfer to
@@ -1095,23 +1063,22 @@ The suite requires Node.js: some Make command-contract tests run
 The helpers divide by question, and a contract should reach for the narrowest
 one that answers its own:
 
-| Module                 | Answers                                                                                         |
-| ---------------------- | ----------------------------------------------------------------------------------------------- |
-| `_sources.py`          | What a file on disk says. The only module that touches one                                      |
-| `_shell.py`            | Where one shell command in a step's `run:` block ends and the next begins                       |
-| `_estate.py`           | What workflows this repository declares, read and parsed once                                   |
-| `_workflow_files.py`   | How workflow text becomes documents and jobs, and the thin file-reading edge                    |
-| `_workflow_policy.py`  | What a job declares: its runners and steps, and whether it builds or tests                      |
-| `_telemetry.py`        | What the telemetry and sccache checks require of one job's steps, and which roll-ups are exempt |
-| `_trigger_reading.py`  | Which events a workflow and a job admit, and which matrix legs an event expands to              |
-| `_runs_on.py`          | What one chained `runs-on` expression resolves to for an event                                  |
-| `_suite_targets.py`    | What a Make target runs, and what features the root manifest enables by default                 |
-| `_suite_keys.py`       | What one command selects: its feature set, as a set, and its nextest profile                    |
-| `_suite_reader.py`     | What each lane actually executes, leg by leg, keyed by the work it does                         |
-| `_cache_conditions.py` | Whether a cache save step's `if` expression is the approved predicate                           |
-| `_cache_policy.py`     | What a cache step archives under which key, and whether its job can write on `main`             |
-| `_push_filters.py`     | Whether a workflow's push trigger admits a branch, glob by glob                                 |
-| `_fork_lanes.py`       | What a pull-request lane's `runs-on` gives a fork, arm by arm                                   |
+| Module                 | Answers                                                                             |
+| ---------------------- | ----------------------------------------------------------------------------------- |
+| `_sources.py`          | What a file on disk says. The only module that touches one                          |
+| `_shell.py`            | Where one shell command in a step's `run:` block ends and the next begins           |
+| `_estate.py`           | What workflows this repository declares, read and parsed once                       |
+| `_workflow_files.py`   | How workflow text becomes documents and jobs, and the thin file-reading edge        |
+| `_workflow_policy.py`  | What a job declares: its runners and steps, and whether it builds or tests          |
+| `_trigger_reading.py`  | Which events a workflow and a job admit, and which matrix legs an event expands to  |
+| `_runs_on.py`          | What one chained `runs-on` expression resolves to for an event                      |
+| `_suite_targets.py`    | What a Make target runs, and what features the root manifest enables by default     |
+| `_suite_keys.py`       | What one command selects: its feature set, as a set, and its nextest profile        |
+| `_suite_reader.py`     | What each lane actually executes, leg by leg, keyed by the work it does             |
+| `_cache_conditions.py` | Whether a cache save step's `if` expression is the approved predicate               |
+| `_cache_policy.py`     | What a cache step archives under which key, and whether its job can write on `main` |
+| `_push_filters.py`     | Whether a workflow's push trigger admits a branch, glob by glob                     |
+| `_fork_lanes.py`       | What a pull-request lane's `runs-on` gives a fork, arm by arm                       |
 
 Each of these is pure in what it is handed. The public readers take parsed
 documents, command text or Makefile text and return values; none of them opens

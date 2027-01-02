@@ -33,7 +33,7 @@ jobs:
       CARGO_NEXTEST_VERSION: '0.9.140'
     steps:
       - name: Start CI telemetry
-        uses: leynos/shared-actions/.github/actions/ci-telemetry-start@2db760517e882ca44cf8fdaafd9c1eaff528e7f2
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-start@66f936f1cafbddc24cb19587aebdc7f4c8dbd555
       - uses: actions/checkout@v6
 
       # The pinned `mold` (tools/mold/VERSION, verified against
@@ -70,7 +70,7 @@ jobs:
           -E 'binary(trybuild) | binary(schema_helpers_ui)'
       - name: Report CI telemetry
         if: always()
-        uses: leynos/shared-actions/.github/actions/ci-telemetry-finish@2db760517e882ca44cf8fdaafd9c1eaff528e7f2
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-finish@66f936f1cafbddc24cb19587aebdc7f4c8dbd555
 
   coverage-check:
     name: Coverage Ratchet
@@ -106,7 +106,7 @@ jobs:
       # sampler runs alongside the build and prints one record at the end,
       # with `if: always()` so a job that fails on resources still says so.
       - name: Start CI telemetry
-        uses: leynos/shared-actions/.github/actions/ci-telemetry-start@2db760517e882ca44cf8fdaafd9c1eaff528e7f2
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-start@66f936f1cafbddc24cb19587aebdc7f4c8dbd555
 
       - name: Install clang
         run: sudo apt-get update && sudo apt-get install -y clang
@@ -219,12 +219,12 @@ jobs:
       - name: Report sccache statistics
         id: sccache
         if: always()
-        uses: leynos/shared-actions/.github/actions/sccache-report@2db760517e882ca44cf8fdaafd9c1eaff528e7f2
+        uses: leynos/shared-actions/.github/actions/sccache-report@66f936f1cafbddc24cb19587aebdc7f4c8dbd555
         with:
           status: ${{ steps.setup-rust.outputs.sccache-status }}
           backend: ${{ steps.setup-rust.outputs.cache-backend }}
       - name: Report CI telemetry
         if: always()
-        uses: leynos/shared-actions/.github/actions/ci-telemetry-finish@2db760517e882ca44cf8fdaafd9c1eaff528e7f2
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-finish@66f936f1cafbddc24cb19587aebdc7f4c8dbd555
         with:
           sccache-status: ${{ steps.setup-rust.outputs.sccache-status }}
