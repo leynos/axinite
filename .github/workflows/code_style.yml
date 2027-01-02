@@ -48,7 +48,8 @@ jobs:
     # repository). The author is tested, not the actor, which changes when
     # someone else pushes to the branch.
     runs-on: >-
-      ${{ (github.event.pull_request.head.repo.fork
+      ${{ (vars.UBICLOUD_RUNNERS == 'off'
+      || github.event.pull_request.head.repo.fork
       || github.event.pull_request.user.login == 'dependabot[bot]')
       && 'ubuntu-latest' || 'ubicloud-standard-2' }}
     timeout-minutes: 30
@@ -124,6 +125,10 @@ jobs:
           fallback: none
       - name: Workflow contract tests
         run: make test-workflow-contracts
+      - name: Install the YAML lint tools
+        uses: leynos/shared-actions/.github/actions/install-yaml-lint@1b303411d7a667fb0e0054bdc97cb19a9ccc15da
+      - name: Lint YAML and workflows
+        run: make yamllint actionlint
       - name: Enforce Python docstring coverage
         run: make interrogate
       - name: Report resource peaks
@@ -138,7 +143,8 @@ jobs:
     # pull requests, which are the ones a maintainer waits on,
     # keep the paid shape.
     runs-on: >-
-      ${{ (github.event.pull_request.head.repo.fork
+      ${{ (vars.UBICLOUD_RUNNERS == 'off'
+      || github.event.pull_request.head.repo.fork
       || github.event.pull_request.user.login == 'dependabot[bot]')
       && 'ubuntu-latest' || 'ubicloud-standard-4' }}
     timeout-minutes: 75
@@ -215,15 +221,13 @@ jobs:
         run: >-
           cargo clippy --all --benches --tests --examples ${{ matrix.flags }}
           -- -D warnings
-      # Installs the pinned whitaker-installer release archive, verifies its
+      # Installs the whitaker-installer release the action pins, verifies its
       # published SHA-256 against the action's digest manifest, and owns the
-      # installer and suite cache. This replaces the previous cargo-binstall
-      # attempt with a `cargo install` source-build fallback.
+      # installer and suite cache.
       - name: Install Whitaker
         if: matrix.whitaker
-        uses: leynos/shared-actions/.github/actions/install-whitaker@0eabb6bc07148981de5da395e30cd78d83f5c7c2 # shared-actions 0eabb6bc (whitaker-installer 0.2.12)
+        uses: leynos/shared-actions/.github/actions/install-whitaker@66f936f1cafbddc24cb19587aebdc7f4c8dbd555 # whitaker-installer 0.4.1
         with:
-          installer-version: '0.2.12'
           cache-provider: github
       - name: Probe Whitaker
         if: matrix.whitaker
@@ -231,12 +235,6 @@ jobs:
           set -euo pipefail
           command -v whitaker >/dev/null
           whitaker --version
-          # The action records the installer version it installed in a marker
-          # beside the binary. Read that rather than running the installer, so
-          # a stale or wrong installer fails here instead of somewhere far from
-          # the cause, and the workflow still never invokes it by hand.
-          read -r installed _ < "${HOME}/.cargo/bin/.whitaker-installer-version"
-          test "${installed}" = "0.2.12"
       - name: Whitaker Dylint suite
         if: matrix.whitaker
         run: make lint-whitaker

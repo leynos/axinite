@@ -129,7 +129,9 @@ jobs:
 
   coverage:
     name: Coverage (${{ matrix.name }})
-    runs-on: ubicloud-standard-4
+    # ubuntu-24.04, not -latest: on 26.04 the embedded PostgreSQL cannot load
+    # libxml2.so.2.
+    runs-on: ${{ vars.UBICLOUD_RUNNERS == 'off' && 'ubuntu-24.04' || 'ubicloud-standard-4' }}
     timeout-minutes: 90
     permissions:
       contents: read
@@ -196,9 +198,9 @@ jobs:
           rustflags: ''
           cache-provider: external
           install-binstall: 'false'
-          # Ubicloud only, so a missing cache proxy fails the job rather
-          # than letting it compile against local disk unnoticed.
-          expect-cache: ubicloud
+          # Ubicloud normally, so a missing cache proxy fails the job. Hosted,
+          # with no proxy, when the runner switch is off.
+          expect-cache: ${{ vars.UBICLOUD_RUNNERS == 'off' && 'any' || 'ubicloud' }}
       # The pinned `mold` (tools/mold/VERSION, verified against
       # tools/mold/SHA256SUMS) and the toolchain's components and targets,
       # before anything compiles. Unconditional: `.cargo/config.toml` names
@@ -353,7 +355,9 @@ jobs:
             }}-${{ hashFiles('**/Cargo.lock') }}
   coverage-libsql:
     name: Coverage (libsql-only)
-    runs-on: ubicloud-standard-4
+    # ubuntu-24.04, not -latest: on 26.04 the embedded PostgreSQL cannot load
+    # libxml2.so.2.
+    runs-on: ${{ vars.UBICLOUD_RUNNERS == 'off' && 'ubuntu-24.04' || 'ubicloud-standard-4' }}
     timeout-minutes: 90
     # The one job that reaches CodeScene, so the one that declares the
     # environment holding the token: its branch policy admits `main` alone.
@@ -416,9 +420,9 @@ jobs:
           rustflags: ''
           cache-provider: external
           install-binstall: 'false'
-          # Ubicloud only, so a missing cache proxy fails the job rather
-          # than letting it compile against local disk unnoticed.
-          expect-cache: ubicloud
+          # Ubicloud normally, so a missing cache proxy fails the job. Hosted,
+          # with no proxy, when the runner switch is off.
+          expect-cache: ${{ vars.UBICLOUD_RUNNERS == 'off' && 'any' || 'ubicloud' }}
       # The pinned `mold` (tools/mold/VERSION, verified against
       # tools/mold/SHA256SUMS) and the toolchain's components and targets,
       # before anything compiles. Unconditional: `.cargo/config.toml` names
@@ -623,7 +627,9 @@ jobs:
           fail_ci_if_error: true
   e2e-coverage:
     name: E2E Coverage
-    runs-on: ubicloud-standard-4
+    # ubuntu-24.04, not -latest: on 26.04 the embedded PostgreSQL cannot load
+    # libxml2.so.2.
+    runs-on: ${{ vars.UBICLOUD_RUNNERS == 'off' && 'ubuntu-24.04' || 'ubicloud-standard-4' }}
     timeout-minutes: 60
     permissions:
       contents: read
@@ -662,9 +668,9 @@ jobs:
           rustflags: ''
           cache-provider: external
           install-binstall: 'false'
-          # Ubicloud only, so a missing cache proxy fails the job rather
-          # than letting it compile against local disk unnoticed.
-          expect-cache: ubicloud
+          # Ubicloud normally, so a missing cache proxy fails the job. Hosted,
+          # with no proxy, when the runner switch is off.
+          expect-cache: ${{ vars.UBICLOUD_RUNNERS == 'off' && 'any' || 'ubicloud' }}
       # The pinned `mold` (tools/mold/VERSION, verified against
       # tools/mold/SHA256SUMS) and the toolchain's components and targets,
       # before anything compiles. Unconditional: `.cargo/config.toml` names
