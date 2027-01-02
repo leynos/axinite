@@ -12,19 +12,65 @@ the tool's own tests (in rust-prover-tools) cover ordered multi-file runs and
 exit-status preservation. `make all` remains independent of prover installation.
 
 These examples establish that the selected tools and runners work. The Kani
-proof checks an exact four-entry projection over an 8-bit mask; the Verus
-proofs check mathematical set-intersection properties. Neither model is linked
-to Axinite runtime code or proves Monty's helper behaviour. Production proofs
-must establish a mechanically checked relationship between the proof model and
-the compiled implementation, and must reject stale generated artefacts. The
-candidate targets below remain future work unless explicitly marked as
-implemented.
+smoke proof checks an exact four-entry projection over an 8-bit mask and is not
+linked to runtime code. The Verus proofs in `verus/monty_capabilities.rs` are
+different: they prove the capability-projection kernel that `exec_code` ships.
+Production and the Verus entrypoint include the same annotated
+`crates/monty-capabilities/src/kernel.rs`. Cargo uses the official
+`verus_builtin_macros::verus` ghost-erasing macro from the verifier's exact Git
+revision. There is no handwritten executable mirror or custom text erasure. The
+parser-backed contracts in `crates/monty-capabilities/tests/drift.rs` check the
+complete includes, surrounding items, macro pin, and absence of trust escapes
+or conditional substitutions.
 
-The Monty helper plan owns `verus/monty_capabilities.rs`. That file must prove
-the exact numeric capability projection against the production implementation,
-show how the proof-visible source corresponds to what Axinite compiles, and
-reject stale generated files. Importing these tools or passing the standalone
-smoke model does not discharge any of those requirements.
+The proof covers bitmask intersection, non-widening, admission consistency, and
+out-of-table rejection, plus ordered selection for every representable slice
+length without a 64-entry bound. A processed-prefix loop invariant and
+inductive lemmas establish soundness, completeness, strict order, and
+empty-denies-all. The kernel reports 27 verified, 0 errors. The parent still
+rejects tables larger than 64 entries and invalid requests before projection.
+Authority and schema fact construction, pinned-object mapping, approval, hooks,
+redaction, framing, and process lifecycle remain Rust-test and
+real-process-test obligations. `make test-monty-proof-mutations` checks a
+positive baseline and seven executable mutations against the actual verifier;
+formal CI runs it separately from ordinary Cargo tests.
+
+The remaining candidate targets below stay future work unless explicitly marked
+as implemented, and other production proofs still owe a mechanically checked
+relationship between the proof model and the compiled implementation that
+rejects stale artefacts.
+
+### Typed setup and endpoint bindings (roadmap 2.1.1)
+
+`verus/endpoint_setup.rs` is the first proof in this repository that is tied to
+production policy rather than to a standalone toy. It models the setup planner
+and proves three groups of obligations:
+
+1. **P1 partition and conservation.** Every accepted operation produces exactly
+   one effect in the matching destination, in submission order, no effect is
+   invented, and a rejected plan produces no effects. A plan therefore cannot
+   contain two effects for the same field key.
+2. **P2 scope preservation.** Applying a plan changes only its own scoped keys;
+   clearing is idempotent and replacement preserves every non-target value.
+3. **P3 readiness projection.** The public summary is independent of payload
+   atoms, and readiness follows the required/optional/auth rules, including
+   that a valid token cannot bypass a missing endpoint and an optional error
+   blocks readiness.
+
+Run it with `make verus VERUS_PROOF_FILE=verus/endpoint_setup.rs`; `make verus`
+still runs only the shared smoke proofs. Its verification result is 28
+verified, 0 errors.
+
+The production counterpart is `plan_setup` in `src/extensions/setup/policy.rs`.
+`verus/README.md` records the refinement mapping between the proof's operations
+and the production `SetupOperation` and `PlannedEffect` types, so changing
+either side must update the mapping in the same commit. The proof deliberately
+says nothing about the AEAD, the SQL adapters, the URL parser, or information
+flow; the shared backend contract (`src/extensions/setup/binding_contract.rs`),
+the HTTP contract tests, and `tests/e2e/scenarios/test_endpoint_setup.py` cover
+those boundaries. Status projections are payload-independent by construction —
+no status type has a field for a value — and `service.rs` tests that associated
+data cannot collide across scopes.
 
 ## Executive summary
 
@@ -97,8 +143,9 @@ build-side checks, `coverage.yml` handles coverage-specific instrumentation, and
 
 That means Axinite does **not** need a new testing culture. It already has one.
 It now has initial infrastructure for **proof-oriented** and **model-checking**
-workflows. It still lacks proofs over production Axinite behaviour and the
-production bridge required by Monty's helper plan.
+workflows, and the Monty capability kernel is the first production proof with a
+deterministic bridge to shipped code. Proofs over the wider orchestration
+surface remain future work.
 
 Two existing testing investments matter especially here.
 

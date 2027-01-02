@@ -11,6 +11,7 @@ use crate::bootstrap::axinite_base_dir;
 use crate::secrets::SecretsStore;
 
 mod auth;
+mod grant_purge;
 mod install;
 mod listing;
 mod printing;

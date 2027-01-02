@@ -19,12 +19,21 @@ use super::auth::AuthInterceptParams;
 use super::context::{ApprovalParams, MsgEnv, TurnScope};
 use super::deferred_flow::DeferredFlow;
 
+mod execute;
+
 /// Whether an approval request settles at once or proceeds to execution.
 enum ApprovalClaim {
     /// The request was settled (nothing pending, a stale request ID, or a rejection).
     Finished(SubmissionResult),
     /// The pending tool call was approved and should now run.
     Approved(PendingApproval),
+}
+
+/// The state one primary tool's continuation needs.
+struct PrimaryOutcome<'a> {
+    pending: &'a PendingApproval,
+    job_ctx: &'a JobContext,
+    tool_result: &'a Result<String, Error>,
 }
 
 impl Agent {
@@ -133,98 +142,6 @@ impl Agent {
         }
     }
 
-    /// Build JobContext for approval execution.
-    fn build_job_context_for_approval(
-        &self,
-        env: &MsgEnv,
-        pending: &PendingApproval,
-    ) -> JobContext {
-        let mut job_ctx = JobContext::with_user(&env.user_id, "chat", "Interactive chat session");
-        job_ctx.http_interceptor = self.deps.http_interceptor.clone();
-        // Prefer a valid timezone from the approval message, fall back to the
-        // resolved timezone stored when the approval was originally requested.
-        let tz_candidate = env
-            .timezone
-            .as_deref()
-            .filter(|tz| crate::timezone::parse_timezone(tz).is_some())
-            .or(pending.user_timezone.as_deref());
-        if let Some(tz) = tz_candidate {
-            job_ctx.user_timezone = tz.to_string();
-        }
-        job_ctx
-    }
-
-    /// Execute primary tool and send notifications.
-    async fn execute_primary_tool_and_notify(
-        &self,
-        env: &MsgEnv,
-        pending: &PendingApproval,
-        job_ctx: &JobContext,
-    ) -> (Result<String, Error>, Option<Arc<dyn crate::tools::Tool>>) {
-        let _ = self
-            .channels
-            .send_status(
-                &env.channel,
-                StatusUpdate::ToolStarted {
-                    name: pending.tool_name.clone(),
-                },
-                &env.metadata,
-            )
-            .await;
-
-        let tool_result = self
-            .execute_chat_tool(&pending.tool_name, &pending.parameters, job_ctx)
-            .await;
-
-        let tool_ref = self.tools().get(&pending.tool_name).await;
-        let _ = self
-            .channels
-            .send_status(
-                &env.channel,
-                StatusUpdate::tool_completed(
-                    pending.tool_name.clone(),
-                    &tool_result,
-                    &pending.display_parameters,
-                    tool_ref.as_deref(),
-                ),
-                &env.metadata,
-            )
-            .await;
-
-        // Process tool result through safety pipeline for preview
-        let processed_preview = if let Ok(ref _output) = tool_result {
-            let (processed, _) = crate::tools::execute::process_tool_result(
-                self.safety(),
-                &pending.tool_name,
-                &pending.tool_call_id,
-                &tool_result,
-            );
-            processed
-        } else {
-            String::new()
-        };
-
-        if !processed_preview.is_empty() {
-            let preview = crate::agent::dispatcher::truncate_for_preview(
-                &processed_preview,
-                crate::agent::dispatcher::PREVIEW_MAX_CHARS,
-            );
-            let _ = self
-                .channels
-                .send_status(
-                    &env.channel,
-                    StatusUpdate::ToolResult {
-                        name: pending.tool_name.clone(),
-                        preview,
-                    },
-                    &env.metadata,
-                )
-                .await;
-        }
-
-        (tool_result, tool_ref)
-    }
-
     /// Record sanitized primary tool result and return content with error flag.
     async fn record_sanitized_primary_result(
         &self,
@@ -329,19 +246,61 @@ impl Agent {
         // d) Auto-approve (thread already transitioned to Processing in take_pending_approval_if_awaiting)
         self.auto_approve_if_always(&scope.session, params.always, &pending.tool_name)
             .await;
+        // The advertised snapshot lives until this continuation returns: the
+        // primary and every deferred call build their authority from it.
+        let _snapshot = self.advertised().forget_on_drop(pending.request_id);
 
         // e) Build context and execute primary tool
-        let job_ctx = self.build_job_context_for_approval(&scope.env, &pending);
+        let job_ctx = match self
+            .build_job_context_for_approval(&scope.env, &pending)
+            .await
+        {
+            Ok(job_ctx) => job_ctx,
+            Err(error) => {
+                // The pending approval is already taken and the thread is in
+                // `Processing`; without this the turn would stay blocked.
+                self.advertised().forget(pending.request_id);
+                return self
+                    .fail_turn_and_error(
+                        &scope,
+                        format!("could not start the approved tool: {error}"),
+                    )
+                    .await;
+            }
+        };
         let (tool_result, _) = self
             .execute_primary_tool_and_notify(&scope.env, &pending, &job_ctx)
             .await;
 
+        self.complete_primary_tool(
+            scope,
+            PrimaryOutcome {
+                pending: &pending,
+                job_ctx: &job_ctx,
+                tool_result: &tool_result,
+            },
+        )
+        .await
+    }
+
+    /// Record the primary result, handle auth and deferred calls, and continue
+    /// the agentic loop.
+    async fn complete_primary_tool(
+        &self,
+        scope: TurnScope,
+        outcome: PrimaryOutcome<'_>,
+    ) -> Result<SubmissionResult, Error> {
+        let PrimaryOutcome {
+            pending,
+            job_ctx,
+            tool_result,
+        } = outcome;
         // f) Record result and check for auth intercept
         let (result_content, _) = self
-            .record_sanitized_primary_result(&scope, &pending, &tool_result)
+            .record_sanitized_primary_result(&scope, pending, tool_result)
             .await;
         if let Some(res) = self
-            .maybe_auth_intercept_after_primary(&scope, &pending, &tool_result)
+            .maybe_auth_intercept_after_primary(&scope, pending, tool_result)
             .await
         {
             return Ok(res);
@@ -349,15 +308,15 @@ impl Agent {
 
         // g) Build context messages and process deferred tools
         let (context_messages, deferred_tool_calls) = self
-            .build_context_and_notify_for_deferred(&scope.env, &pending, result_content)
+            .build_context_and_notify_for_deferred(&scope.env, pending, result_content)
             .await;
 
         // Handle deferred tools flow
         let (context_messages, maybe_outcome) = self
             .handle_deferred_tools_flow(DeferredFlow {
                 scope: &scope,
-                job_ctx: &job_ctx,
-                pending: &pending,
+                job_ctx,
+                pending,
                 context_messages,
                 deferred_tool_calls,
             })

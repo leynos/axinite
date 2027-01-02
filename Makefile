@@ -68,7 +68,7 @@ TYPOS_CONFIG_BUILDER_REVISION ?= c8a4f95d7cf7f6a1b7517f2775d122d47d5721eb
 # The CV-005 CodeScene contracts live in shared-actions and run from a full
 # commit, so a fix is a pin bump. `.github/cv005.toml` holds this repository's
 # only parameters.
-CV005_CONTRACTS_REF ?= a38feb9be25755c30eca5bda96bd3786a5b89c6b
+CV005_CONTRACTS_REF ?= 1b303411d7a667fb0e0054bdc97cb19a9ccc15da
 CV005_CONTRACTS = $(UV_ENV) $(UV) tool run --python 3.13 \
 	--from 'git+https://github.com/leynos/shared-actions@$(CV005_CONTRACTS_REF)\#subdirectory=packages/cv005-contracts' \
 	cv005-contracts
@@ -76,7 +76,7 @@ TYPOS_CONFIG_BUILDER = $(UV_ENV) $(UV) tool run --python 3.14 --from \
 	"git+https://github.com/leynos/typos-config-builder.git@$(TYPOS_CONFIG_BUILDER_REVISION)" \
 	typos-config-builder
 # Provers are developer tools, isolated from the application's Cargo graph.
-PROVER_TOOLS_SOURCE ?= git+https://github.com/leynos/rust-prover-tools@592558f7183b554fc749696246984c5d7300d029
+PROVER_TOOLS_SOURCE ?= git+https://github.com/leynos/rust-prover-tools@b7e3c3e1b42f74b0b4742367f2972f813f66d69c
 PROVER_TOOLS ?= $(UV) tool run --python 3.14 --from $(PROVER_TOOLS_SOURCE) prover-tools
 KANI_VERSION_FILE ?= tools/kani/VERSION
 KANI_HOME ?= $(CURDIR)/.cache/kani/home
@@ -89,8 +89,16 @@ KANI_INSTALLATION ?=
 KANI_PROOF_DIR ?= $(CURDIR)/tests/verification/kani-smoke
 VERUS_VERSION_FILE ?= tools/verus/VERSION
 VERUS_CHECKSUM_FILE ?= tools/verus/SHA256SUMS
-VERUS_PROOF_FILE ?= verus/tooling_smoke/main.rs
-VERUS_FLAGS ?=
+# One entry point proves the shared tooling contracts; the other proves the
+# capability projection production ships. Set VERUS_PROOF_FILE to a single
+# path, or VERUS_FLAGS to a full selection, to override the list.
+VERUS_PROOF_FILE ?=
+VERUS_PROOF_FILES ?= verus/tooling_smoke/main.rs verus/monty_capabilities.rs
+# `VERUS_FLAGS` is a shell-quoted list: the prover CLI splits it as one would a
+# command line. A configured path is one argument whatever spaces it holds, so
+# it is quoted as a whole rather than expanded as a Make word list. Iterating
+# the default list is safe because those paths contain no spaces.
+VERUS_FLAGS ?= $(if $(strip $(VERUS_PROOF_FILE)),--proof-file $(call shell_quote,$(VERUS_PROOF_FILE)),$(foreach proof,$(VERUS_PROOF_FILES),--proof-file $(call shell_quote,$(proof))))
 Z3_INSTALL_DIR ?= $(CURDIR)/.cache/z3/4.16.0
 export PROVER_TOOLS KANI_VERSION_FILE KANI_HOME KANI_BIN_DIR KANI_CACHE_DIR KANI_INSTALLATION KANI_PROOF_DIR
 export VERUS_VERSION_FILE VERUS_CHECKSUM_FILE VERUS_PROOF_FILE VERUS_FLAGS Z3_INSTALL_DIR
@@ -99,6 +107,22 @@ WASM_SHARED_TARGET_DIR ?= $(if $(CARGO_TARGET_DIR),$(CARGO_TARGET_DIR),target/wa
 LIBSQL_TRANSPORT_TARGET_DIR := $(if $(CARGO_TARGET_DIR),$(CARGO_TARGET_DIR),target)
 GITHUB_TOOL_MANIFEST := tools-src/github/Cargo.toml
 KANI_SMOKE_MANIFEST := tests/verification/kani-smoke/Cargo.toml
+# The Monty helper is an out-of-workspace package: Monty 1.6.0 needs Rust 1.98
+# while the workspace MSRV lane checks 1.95. Cargo discovers
+# `crates/monty-helper/.cargo/config.toml` from the working directory, not from
+# `--manifest-path`. Running from the package directory is therefore required,
+# not stylistic: `nextest` does not forward a global `--config` to the Cargo it
+# runs, so a `--config` form would compile Monty without its recursion floor.
+# `tests/workflow_contracts/build_standard_make_test.py` parses this form.
+MONTY_HELPER_DIR := crates/monty-helper
+MONTY_HELPER_MANIFEST := $(MONTY_HELPER_DIR)/Cargo.toml
+MONTY_HELPER_CARGO := cd $(MONTY_HELPER_DIR) && $(CARGO_COMMAND)
+# The recursion floor is a property of compiling Monty, not of the profile, so
+# a release-profile helper build still needs it. Assigning `RUSTFLAGS` is how a
+# release build excludes the development standard (see the comment above), and
+# the assignment carries the floor for this package alone.
+MONTY_HELPER_RELEASE_RUSTFLAGS = RUSTFLAGS="-Zmin-recursion-limit=1024 $${RUSTFLAGS-}"
+
 GITHUB_TOOL_WASM_TARGET := wasm32-wasip2
 # Keep audit ignores centralized and remove each one as soon as the triggering
 # transitive dependency is upgraded.
@@ -130,21 +154,42 @@ GITHUB_TOOL_WASM_TARGET := wasm32-wasip2
 # kuchikikiki 0.9.2 is yanked via readabilityrs. cargo-audit exposes no
 # advisory ID to ignore for this warning; track removal in
 # https://github.com/leynos/axinite/issues/214.
+# RUSTSEC-2026-0371 marks zbus_names unmaintained. It is pulled in only by the
+# Linux D-Bus credential-store path (zbus -> secret-service); the advisory has
+# no patched release, so removal means dropping that integration. The crate is
+# not on the endpoint-setup path. Revisit when zbus_names is replaced.
+# RUSTSEC-2026-0709: rquickjs-sys 0.9.0 vendors a quickjs-ng with
+# use-after-free bugs, via readability-js (the newest, 0.1.6, still needs
+# rquickjs 0.9). Page HTML is passed to its bundled parser as a string
+# argument; axinite does not evaluate page scripts. Ignored only through
+# readability-js, until 31 March 2027:
+# https://github.com/leynos/axinite/issues/881.
+# RUSTSEC-2026-0733: eventsource-stream 0.2.3 panics on a leading byte order
+# mark, via rig-core 0.39; no release fixes it. axinite calls only
+# CompletionModel::completion (src/llm/rig_adapter/request.rs), and rig-core
+# 0.39 uses the parser only in its streaming modules, so this ignore MUST go if
+# axinite starts to stream through rig. Ignored only through rig-core, until
+# 31 March 2027: https://github.com/leynos/axinite/issues/882.
 AUDIT_FLAGS ?= \
 	--ignore RUSTSEC-2025-0141 \
 	--ignore RUSTSEC-2024-0370 \
 	--ignore RUSTSEC-2026-0391 \
 	--ignore RUSTSEC-2026-0398 \
 	--ignore RUSTSEC-2026-0403 \
-	--ignore RUSTSEC-2026-0410
+	--ignore RUSTSEC-2026-0410 \
+	--ignore RUSTSEC-2026-0371
 RUST_DECIMAL_AUDIT_FLAGS := \
 	--ignore RUSTSEC-2026-0235
 LIBSQL_AUDIT_FLAGS := \
 	--ignore RUSTSEC-2026-0258
 PDF_EXTRACT_AUDIT_FLAGS := \
 	--ignore RUSTSEC-2026-0192
+RQUICKJS_AUDIT_FLAGS := \
+	--ignore RUSTSEC-2026-0709
+EVENTSOURCE_AUDIT_FLAGS := \
+	--ignore RUSTSEC-2026-0733
 
-.PHONY: all build install-build-tools check-build-tools install install-with-overrides sync-local-wasm-overrides build-github-tool-wasm fmt check-fmt typecheck lint lint-clippy lint-whitaker markdownlint spelling nixie audit rust-audit test test-workspace test-github-tool test-libsql-transport lint-libsql-transport test-cargo test-matrix test-matrix-cargo test-workflow-contracts clean frontend-install frontend-build frontend-verify frontend-check frontend-test frontend-full frontend-stub
+.PHONY: prepare-nested-tests warm-test-cache all build install-build-tools check-build-tools install install-monty-helper install-with-overrides sync-local-wasm-overrides build-github-tool-wasm fmt check-fmt typecheck lint lint-clippy lint-whitaker markdownlint spelling nixie audit rust-audit test test-workspace test-github-tool test-libsql-transport lint-libsql-transport test-cargo test-matrix test-matrix-cargo test-workflow-contracts test-monty-helper test-monty-e2e test-monty-bdd test-monty-release release-monty clean frontend-install frontend-build frontend-verify frontend-check frontend-test frontend-full frontend-stub
 
 # `make fmt` and `make check-fmt` call mdtablefix directly. `--git` selects the
 # Markdown files Git tracks and `--include-untracked` adds the untracked files
@@ -165,6 +210,10 @@ install-kani kani-check install-verus install-z3 verus:
 
 kani kani-full: kani-check
 	@python3 scripts/prover_cli.py $@
+
+.PHONY: test-monty-proof-mutations
+test-monty-proof-mutations: check-build-tools
+	$(CARGO_COMMAND) test -p monty-capabilities --test proof_mutations -- --ignored --nocapture
 
 formal-pr:
 	@$(MAKE) kani
@@ -223,7 +272,13 @@ frontend-full: frontend-install
 frontend-stub: frontend-install
 	cd $(FRONTEND_DIR) && $(BUN) run dev
 
-install:
+# `exec_code` resolves the helper beside the parent executable, so an install
+# that omitted it would leave the tool unavailable. `MONTY_HELPER_CARGO`
+# names the helper's `.cargo/config.toml`, so the recursion floor applies.
+install-monty-helper:
+	$(MONTY_HELPER_RELEASE_RUSTFLAGS) $(MONTY_HELPER_CARGO) install --path . --locked
+
+install: install-monty-helper
 	./scripts/build-wasm-extensions.sh
 	$(RELEASE_RUSTFLAGS) $(CARGO_COMMAND) install --path .
 
@@ -240,6 +295,7 @@ fmt:
 	$(CARGO_COMMAND) fmt --all
 	$(CARGO_COMMAND) fmt --manifest-path $(GITHUB_TOOL_MANIFEST) --all
 	$(CARGO_COMMAND) fmt --manifest-path $(KANI_SMOKE_MANIFEST) --all
+	$(CARGO_COMMAND) fmt --manifest-path $(MONTY_HELPER_MANIFEST) --all
 	$(MDTABLEFIX) --in-place $(MDTABLEFIX_SELECT) $(MDTABLEFIX_RULES)
 	$(MDLINT) --fix "**/*.md"
 
@@ -247,6 +303,7 @@ check-fmt:
 	$(CARGO_COMMAND) fmt --all -- --check
 	$(CARGO_COMMAND) fmt --manifest-path $(GITHUB_TOOL_MANIFEST) --all -- --check
 	$(CARGO_COMMAND) fmt --manifest-path $(KANI_SMOKE_MANIFEST) --all -- --check
+	$(CARGO_COMMAND) fmt --manifest-path $(MONTY_HELPER_MANIFEST) --all -- --check
 	$(MDTABLEFIX) --check $(MDTABLEFIX_SELECT) $(MDTABLEFIX_RULES)
 
 typecheck: check-build-tools
@@ -255,7 +312,7 @@ typecheck: check-build-tools
 	$(CARGO_COMMAND) check --all --benches --tests --examples --all-features $(TEST_FEATURES)
 	$(CARGO_COMMAND) check --manifest-path $(GITHUB_TOOL_MANIFEST) --tests
 
-lint: lint-clippy lint-whitaker
+lint: lint-clippy lint-whitaker yamllint actionlint
 
 # Interrogate scans each target recursively, subject to its default exclusions.
 INTERROGATE_VERSION ?= 1.7.0
@@ -310,6 +367,8 @@ lint-clippy: check-build-tools
 	$(CARGO_COMMAND) clippy --all --benches --tests --examples --no-default-features --features libsql-test-helpers -- -D warnings
 	$(CARGO_COMMAND) clippy --all --benches --tests --examples --all-features $(TEST_FEATURES) -- -D warnings
 	$(CARGO_COMMAND) clippy --manifest-path $(GITHUB_TOOL_MANIFEST) --tests -- -D warnings
+	# Name the package config so Cargo reads its recursion floor.
+	$(MONTY_HELPER_CARGO) clippy --all-targets -- -D warnings
 
 # Cover the TLS member's additional feature configuration with strict lints.
 lint-libsql-transport: check-build-tools
@@ -345,21 +404,49 @@ rust-audit:
 			printf "Auditing Rust manifest %s\n" "$$manifest"; \
 			if [ -f "$$manifest_dir/Cargo.lock" ]; then \
 				python3 scripts/verify_audit_ignore_paths.py "$$manifest_dir/Cargo.lock"; \
-				(cd "$$manifest_dir" && eval "$$audit_command" $(AUDIT_FLAGS) $(RUST_DECIMAL_AUDIT_FLAGS) $(LIBSQL_AUDIT_FLAGS) $(PDF_EXTRACT_AUDIT_FLAGS)); \
+				(cd "$$manifest_dir" && eval "$$audit_command" $(AUDIT_FLAGS) $(RUST_DECIMAL_AUDIT_FLAGS) $(LIBSQL_AUDIT_FLAGS) $(PDF_EXTRACT_AUDIT_FLAGS) $(RQUICKJS_AUDIT_FLAGS) $(EVENTSOURCE_AUDIT_FLAGS)); \
 			else \
 				(cd "$$manifest_dir" && eval "$$audit_command" $(AUDIT_FLAGS)); \
 			fi; \
 		done' sh $(call shell_quote,$(value CARGO_AUDIT_COMMAND)) {} +
+	# The Monty helper is out of workspace and owns its lockfile, so the
+	# recursive scan above prunes it with the other `crates/` entries. It is
+	# audited here, when it is present, under its own lockfile's ignores.
+	@if [ -f $(MONTY_HELPER_MANIFEST) ]; then \
+		cd $(MONTY_HELPER_DIR) && \
+		printf 'Auditing Rust manifest %s\n' '$(MONTY_HELPER_MANIFEST)' && \
+		python3 ../../scripts/verify_audit_ignore_paths.py Cargo.lock && \
+		$(CARGO_AUDIT_COMMAND) $(AUDIT_FLAGS); \
+	fi
 
 # The whole suite, for a developer. CI runs the workspace, GitHub tool, and
 # libSQL TLS suites on separate lanes.
 test: test-workspace test-github-tool test-libsql-transport
 
+# Set when the nextest profile runs trybuild, which `default` and `coverage`
+# leave out. Those runs need no nested preparation.
+NESTED_PROFILE = $(filter-out default coverage,$(NEXTEST_PROFILE))
+MATRIX_NO_DEFAULT_FEATURES = --no-default-features --features libsql-test-helpers
+MATRIX_ALL_FEATURES = --features postgres,libsql-test-helpers,html-to-markdown,embedded-postgres
+
 # The workspace suite alone. `tools-src/github` is excluded from the workspace,
 # so `--workspace` does not reach it; the WASM build is needed by schema tests.
 test-workspace: check-build-tools
 	$(MAKE) build-github-tool-wasm
+	$(if $(NESTED_PROFILE),$(MAKE) prepare-nested-tests)
 	$(NEXTEST) run --workspace $(TEST_FEATURES) --profile $(NEXTEST_PROFILE)
+
+# trybuild's generated project compiles the whole dependency tree on a cold
+# target directory. Build it before nextest starts any per-test timer, with the
+# same features as the run that follows, so nothing compiles twice.
+prepare-nested-tests: check-build-tools
+	$(CARGO_COMMAND) test --workspace $(TEST_FEATURES) --test trybuild -- --exact a_nested_fixture_preparation
+
+# What `coverage.yml` compiles on main for the Tests lane. It builds the test
+# binaries and the nested project and runs no other test.
+warm-test-cache: check-build-tools
+	$(NEXTEST) run --workspace $(TEST_FEATURES) --profile $(NEXTEST_PROFILE) --no-run
+	$(MAKE) prepare-nested-tests
 
 # The GitHub tool crate's own suite is outside the workspace, so CI gives it a
 # separate lane rather than repeating it in each workspace matrix leg.
@@ -373,9 +460,12 @@ test-cargo: check-build-tools
 
 test-matrix: check-build-tools
 	$(MAKE) build-github-tool-wasm
+	$(if $(NESTED_PROFILE),$(MAKE) prepare-nested-tests TEST_FEATURES="$(TEST_FEATURES)")
 	$(NEXTEST) run --workspace $(TEST_FEATURES) --profile $(NEXTEST_PROFILE)
-	$(NEXTEST) run --workspace --no-default-features --features libsql-test-helpers --profile $(NEXTEST_PROFILE)
-	$(NEXTEST) run --workspace --features postgres,libsql-test-helpers,html-to-markdown,embedded-postgres --profile $(NEXTEST_PROFILE)
+	$(if $(NESTED_PROFILE),$(MAKE) prepare-nested-tests TEST_FEATURES="$(MATRIX_NO_DEFAULT_FEATURES)")
+	$(NEXTEST) run --workspace $(MATRIX_NO_DEFAULT_FEATURES) --profile $(NEXTEST_PROFILE)
+	$(if $(NESTED_PROFILE),$(MAKE) prepare-nested-tests TEST_FEATURES="$(MATRIX_ALL_FEATURES)")
+	$(NEXTEST) run --workspace $(MATRIX_ALL_FEATURES) --profile $(NEXTEST_PROFILE)
 	$(CARGO_COMMAND) test --manifest-path $(GITHUB_TOOL_MANIFEST) -- --nocapture
 
 test-matrix-cargo: check-build-tools
@@ -388,7 +478,77 @@ test-matrix-cargo: check-build-tools
 # Validate the mutation-testing caller workflow contract.
 test-workflow-contracts:
 	$(CV005_CONTRACTS) check --repository .
-	uv run --python '>=3.12' --with 'pytest>=8' --with 'pyyaml>=6' --with 'hypothesis>=6' pytest tests/workflow_contracts -q
+	uv run --python '>=3.12' --with 'pytest>=8' --with 'pyyaml>=6' --with 'hypothesis>=6' --with 'pytest-xdist==3.8.0' pytest tests/workflow_contracts -q -n auto
+
+test-monty-helper: check-build-tools
+	$(MONTY_HELPER_CARGO) nextest run -p axinite-monty-helper --profile $(NEXTEST_PROFILE)
+
+# The executable `exec_code` launches, built from the helper package.
+MONTY_HELPER_BIN := $(abspath $(CURDIR)/$(MONTY_HELPER_DIR)/target/debug/axinite-monty-helper)
+
+# Real-process tests for `exec_code`. The tests take the helper's absolute path
+# from `AXINITE_MONTY_HELPER`; nothing is discovered from PATH or from the test
+# runner's own directory. Building the helper first keeps them hermetic.
+test-monty-e2e: check-build-tools
+	$(MONTY_HELPER_CARGO) build -p axinite-monty-helper
+	AXINITE_MONTY_HELPER=$(MONTY_HELPER_BIN) $(NEXTEST) run -p axinite \
+		-E 'binary(monty_helper_e2e) | binary(monty_helper_limits) | binary(monty_supervisor_protocol)' \
+		$(TEST_FEATURES) --profile $(NEXTEST_PROFILE)
+
+# Release acceptance stages the parent and helper together in a directory that
+# is not the development build tree, then exercises that installation with no
+# `AXINITE_MONTY_HELPER` in the environment. The staged parent itself runs
+# `doctor`, whose Monty check resolves the helper beside itself and completes
+# one round trip; the test binaries are copied in afterwards so the
+# real-process suite also runs from the staged directory.
+MONTY_RELEASE_STAGE := $(abspath $(CURDIR)/target/monty-release)
+MONTY_RELEASE_BIN := $(MONTY_RELEASE_STAGE)/bin
+MONTY_RELEASE_TESTS := monty_helper_e2e monty_helper_limits monty_supervisor_protocol
+
+release-monty: check-build-tools
+	$(CARGO_COMMAND) build --release --bin axinite
+	$(MONTY_HELPER_RELEASE_RUSTFLAGS) $(MONTY_HELPER_CARGO) build --release -p axinite-monty-helper
+	rm -rf $(MONTY_RELEASE_BIN)
+	mkdir -p $(MONTY_RELEASE_BIN)
+	cp $(CURDIR)/target/release/axinite $(MONTY_RELEASE_BIN)/
+	cp $(CURDIR)/$(MONTY_HELPER_DIR)/target/release/axinite-monty-helper $(MONTY_RELEASE_BIN)/
+
+# Every stage here fails the target on its own: the compiler's message stream
+# is written to a file so a `jq` failure is not lost at the end of a pipeline, the copy
+# count is checked against the expected three, and a run loop that finds no
+# binary is an error rather than a silent pass. The binaries run single-
+# threaded because the helper's admission pool is process-wide: libtest's
+# default parallelism would have several tests competing for four permits.
+test-monty-release: release-monty
+	test -x $(MONTY_RELEASE_BIN)/axinite
+	test -x $(MONTY_RELEASE_BIN)/axinite-monty-helper
+	@set -e; \
+	$(CARGO_COMMAND) test -p axinite $(TEST_FEATURES) --no-run --message-format=json \
+		$(foreach test,$(MONTY_RELEASE_TESTS),--test $(test)) \
+		> $(MONTY_RELEASE_STAGE)/cargo-messages.json; \
+	jq -r 'select(.executable != null and (.target.kind | index("test"))) | .executable' \
+		$(MONTY_RELEASE_STAGE)/cargo-messages.json > $(MONTY_RELEASE_STAGE)/test-binaries.txt; \
+	while read -r exe; do cp "$$exe" $(MONTY_RELEASE_BIN)/; done \
+		< $(MONTY_RELEASE_STAGE)/test-binaries.txt; \
+	copied=$$(find $(MONTY_RELEASE_BIN) -maxdepth 1 -type f -perm -u+x \
+		-name 'monty_*' | wc -l); \
+	expected=$(words $(MONTY_RELEASE_TESTS)); \
+	test "$$copied" -eq "$$expected" \
+		|| { echo "staged $$copied test binaries, expected $$expected" >&2; exit 1; }; \
+	env -u AXINITE_MONTY_HELPER $(MONTY_RELEASE_BIN)/axinite --no-db doctor \
+		> $(MONTY_RELEASE_STAGE)/doctor.log 2>&1 || true; \
+	grep -q '\[pass\] Monty helper' $(MONTY_RELEASE_STAGE)/doctor.log \
+		|| { echo "the staged parent could not run the helper it ships with:" >&2; \
+		     cat $(MONTY_RELEASE_STAGE)/doctor.log >&2; exit 1; }; \
+	for exe in $(MONTY_RELEASE_BIN)/monty_*; do \
+		echo "running $$exe"; \
+		env -u AXINITE_MONTY_HELPER "$$exe" --test-threads 1; \
+	done
+
+# The behaviour tests use the same feature set as the workspace suite so they
+# reuse its build graph instead of compiling a second one.
+test-monty-bdd: check-build-tools
+	$(NEXTEST) run -p axinite --test monty_exec_code_bdd $(TEST_FEATURES) --profile $(NEXTEST_PROFILE)
 
 # Unsafe-boundary verification (docs/adrs/adr-0015-audited-unsafe-boundaries.md).
 #
@@ -458,3 +618,16 @@ test-libsql-transport: check-build-tools
 	$(CARGO_COMMAND) test --target-dir $(call shell_quote,$(LIBSQL_TRANSPORT_TARGET_DIR)) --locked --package hyper-rustls@0.25.0 --all-features --doc
 	$(CARGO_COMMAND) test --target-dir $(call shell_quote,$(LIBSQL_TRANSPORT_TARGET_DIR)) --locked --package hyper-rustls@0.25.0 --doc
 	$(CARGO_COMMAND) test --target-dir $(call shell_quote,$(LIBSQL_TRANSPORT_TARGET_DIR)) --locked --package hyper-rustls@0.25.0 --no-default-features --features rustls-native-certs,tokio-runtime,http1 --doc
+
+YAMLLINT ?= yamllint
+ACTIONLINT ?= actionlint
+
+# yamllint reads `.yamllint.yml`, which extends `.yamllint-estate.yml`, and
+# resolves that path against the working directory, so it runs from the root.
+.PHONY: yamllint actionlint
+yamllint: ## Lint every tracked YAML file strictly
+	git ls-files --cached -- '*.yml' '*.yaml' >/dev/null
+	git ls-files -z '*.yml' '*.yaml' | xargs -0 -r $(YAMLLINT) --strict --
+
+actionlint: ## Lint the GitHub Actions workflows, including their shell scripts
+	$(ACTIONLINT)

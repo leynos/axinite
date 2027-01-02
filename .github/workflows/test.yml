@@ -58,6 +58,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
+      - name: Start CI telemetry
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-start@66f936f1cafbddc24cb19587aebdc7f4c8dbd555
       - name: Checkout repository
         uses: actions/checkout@v6
       # The toolchain is the dated nightly in `rust-toolchain.toml`; rustup
@@ -73,6 +75,9 @@ jobs:
         run: cargo audit --version
       - name: Audit dependencies
         run: make audit
+      - name: Report CI telemetry
+        if: always()
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-finish@66f936f1cafbddc24cb19587aebdc7f4c8dbd555
 
   tests:
     name: Tests (${{ matrix.name }})
@@ -94,11 +99,15 @@ jobs:
     # Dependabot pull requests run on the hosted pool too (free on a public
     # repository). The author is tested, not the actor, which changes when
     # someone else pushes to the branch.
+    # The hosted arms name ubuntu-24.04: on 26.04, which `ubuntu-latest` now
+    # is, the embedded PostgreSQL cannot load libxml2.so.2. Return to
+    # `ubuntu-latest` once the PostgreSQL archive runs there.
     runs-on: >-
-      ${{ github.event_name == 'schedule' && 'ubuntu-latest'
-      || (github.event.pull_request.head.repo.fork
+      ${{ github.event_name == 'schedule' && 'ubuntu-24.04'
+      || (vars.UBICLOUD_RUNNERS == 'off'
+      || github.event.pull_request.head.repo.fork
       || github.event.pull_request.user.login == 'dependabot[bot]')
-      && 'ubuntu-latest' || 'ubicloud-standard-4' }}
+      && 'ubuntu-24.04' || 'ubicloud-standard-4' }}
     timeout-minutes: 90
     env:
       # sccache is the sole owner of compiler output: no cache step archives a
@@ -138,7 +147,10 @@ jobs:
           "flags": "--no-default-features --features libsql"}
           ]') }}
     steps:
+      # Ubicloud images have the disk room and clang already; only the hosted
+      # fallback needs these two steps.
       - name: Free disk space
+        if: runner.environment == 'github-hosted'
         uses: jlumbroso/free-disk-space@ceedf095f4ec1a097402bc6bd80831f2e1a6fde6
         with:
           tool-cache: false
@@ -150,14 +162,15 @@ jobs:
           swap-storage: false
       - name: Checkout repository
         uses: actions/checkout@v6
-      # Right-sizing needs the peak memory and the low-water disk mark, and
-      # neither is visible in a job's own output. The sampler runs alongside
-      # the build and reports both at the end, with `if: always()` so a job
-      # that fails on resources still says so.
-      - name: Start resource sampler
-        run: ./scripts/ci-resource-sampler.sh start
+      # Right-sizing needs the busy cores, the peak memory and the low-water
+      # disk mark, and none is visible in a job's own output. The telemetry
+      # sampler runs alongside the build and prints one record at the end,
+      # with `if: always()` so a job that fails on resources still says so.
+      - name: Start CI telemetry
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-start@66f936f1cafbddc24cb19587aebdc7f4c8dbd555
 
       - name: Install clang
+        if: runner.environment == 'github-hosted'
         run: sudo apt-get update && sudo apt-get install -y clang
       # Sole writer of the Linux cargo-registry key family. The `target` tree
       # is deliberately not archived: sccache owns compiler output from the
@@ -206,10 +219,7 @@ jobs:
           tool: cargo-nextest@${{ env.CARGO_NEXTEST_VERSION }}
           fallback: none
       - name: Install cargo-binstall
-        uses: taiki-e/install-action@1e29709c0ec63babbe8f266397a465f29a825f91  # v2.87.31
-        with:
-          tool: cargo-binstall@1.20.1
-          fallback: none
+        uses: leynos/shared-actions/.github/actions/install-binstall@0724d40faefa28df83bb1228408b744d910ffe0a
 
       - name: Install cargo-component
         env:
@@ -243,28 +253,17 @@ jobs:
       # Report the hit rate so a wrapper that is silently doing nothing shows
       # up in the job summary rather than only in the duration.
       - name: Report sccache statistics
+        id: sccache
         if: always()
-        env:
-          SCCACHE_BACKEND: ${{ steps.setup-rust.outputs.cache-backend }}
-        run: |
-          set -euo pipefail
-          # Print to the log as well as the job summary. The summary is not
-          # readable through the REST API, so the log copy is what lets anyone
-          # confirm the hit rate, or a read or write error, after the fact.
-          stats="$(sccache --show-stats)"
-          printf '%s\n' "$stats"
-          {
-            printf '### sccache statistics (%s)\n\n' "${GITHUB_JOB}"
-            # `Cache location` reads `ghac` for the proxy and GitHub alike, so
-            # name the backend setup-rust chose.
-            printf -- '- backend: %s\n\n' "${SCCACHE_BACKEND:-none}"
-            printf '```text\n'
-            printf '%s\n' "$stats"
-            printf '```\n'
-          } >> "${GITHUB_STEP_SUMMARY}"
-      - name: Report resource peaks
+        uses: leynos/shared-actions/.github/actions/sccache-report@66f936f1cafbddc24cb19587aebdc7f4c8dbd555
+        with:
+          status: ${{ steps.setup-rust.outputs.sccache-status }}
+          backend: ${{ steps.setup-rust.outputs.cache-backend }}
+      - name: Report CI telemetry
         if: always()
-        run: ./scripts/ci-resource-sampler.sh report
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-finish@66f936f1cafbddc24cb19587aebdc7f4c8dbd555
+        with:
+          sccache-status: ${{ steps.setup-rust.outputs.sccache-status }}
 
   telegram-tests:
     name: Telegram Channel Tests
@@ -278,7 +277,8 @@ jobs:
     # maintainer waits on, keeps the paid shape.
     runs-on: >-
       ${{ github.event_name == 'schedule' && 'ubuntu-latest'
-      || (github.event.pull_request.head.repo.fork
+      || (vars.UBICLOUD_RUNNERS == 'off'
+      || github.event.pull_request.head.repo.fork
       || github.event.pull_request.user.login == 'dependabot[bot]')
       && 'ubuntu-latest' || 'ubicloud-standard-2' }}
     timeout-minutes: 45
@@ -291,12 +291,12 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
-      # Right-sizing needs the peak memory and the low-water disk mark, and
-      # neither is visible in a job's own output. The sampler runs alongside
-      # the build and reports both at the end, with `if: always()` so a job
-      # that fails on resources still says so.
-      - name: Start resource sampler
-        run: ./scripts/ci-resource-sampler.sh start
+      # Right-sizing needs the busy cores, the peak memory and the low-water
+      # disk mark, and none is visible in a job's own output. The telemetry
+      # sampler runs alongside the build and prints one record at the end,
+      # with `if: always()` so a job that fails on resources still says so.
+      - name: Start CI telemetry
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-start@66f936f1cafbddc24cb19587aebdc7f4c8dbd555
 
       # sccache belongs to setup-rust: it exports Ubicloud's cache-proxy
       # credentials, clears the v2 cache-service flag the proxy does not
@@ -343,28 +343,17 @@ jobs:
       # Report the hit rate so a wrapper that is silently doing nothing shows
       # up in the job summary rather than only in the duration.
       - name: Report sccache statistics
+        id: sccache
         if: always()
-        env:
-          SCCACHE_BACKEND: ${{ steps.setup-rust.outputs.cache-backend }}
-        run: |
-          set -euo pipefail
-          # Print to the log as well as the job summary. The summary is not
-          # readable through the REST API, so the log copy is what lets anyone
-          # confirm the hit rate, or a read or write error, after the fact.
-          stats="$(sccache --show-stats)"
-          printf '%s\n' "$stats"
-          {
-            printf '### sccache statistics (%s)\n\n' "${GITHUB_JOB}"
-            # `Cache location` reads `ghac` for the proxy and GitHub alike, so
-            # name the backend setup-rust chose.
-            printf -- '- backend: %s\n\n' "${SCCACHE_BACKEND:-none}"
-            printf '```text\n'
-            printf '%s\n' "$stats"
-            printf '```\n'
-          } >> "${GITHUB_STEP_SUMMARY}"
-      - name: Report resource peaks
+        uses: leynos/shared-actions/.github/actions/sccache-report@66f936f1cafbddc24cb19587aebdc7f4c8dbd555
+        with:
+          status: ${{ steps.setup-rust.outputs.sccache-status }}
+          backend: ${{ steps.setup-rust.outputs.cache-backend }}
+      - name: Report CI telemetry
         if: always()
-        run: ./scripts/ci-resource-sampler.sh report
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-finish@66f936f1cafbddc24cb19587aebdc7f4c8dbd555
+        with:
+          sccache-status: ${{ steps.setup-rust.outputs.sccache-status }}
   github-tool-tests:
     name: GitHub Tool Tests
     # `tools-src/github` is excluded from the workspace, so neither the
@@ -383,7 +372,8 @@ jobs:
     # maintainer waits on, keeps the paid shape.
     runs-on: >-
       ${{ github.event_name == 'schedule' && 'ubuntu-latest'
-      || (github.event.pull_request.head.repo.fork
+      || (vars.UBICLOUD_RUNNERS == 'off'
+      || github.event.pull_request.head.repo.fork
       || github.event.pull_request.user.login == 'dependabot[bot]')
       && 'ubuntu-latest' || 'ubicloud-standard-2' }}
     timeout-minutes: 20
@@ -401,12 +391,12 @@ jobs:
         # repository code that runs after it.
         with:
           persist-credentials: false
-      # Right-sizing needs the peak memory and the low-water disk mark, and
-      # neither is visible in a job's own output. The sampler runs alongside
-      # the build and reports both at the end, with `if: always()` so a job
-      # that fails on resources still says so.
-      - name: Start resource sampler
-        run: ./scripts/ci-resource-sampler.sh start
+      # Right-sizing needs the busy cores, the peak memory and the low-water
+      # disk mark, and none is visible in a job's own output. The telemetry
+      # sampler runs alongside the build and prints one record at the end,
+      # with `if: always()` so a job that fails on resources still says so.
+      - name: Start CI telemetry
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-start@66f936f1cafbddc24cb19587aebdc7f4c8dbd555
 
       # sccache belongs to setup-rust: it exports Ubicloud's cache-proxy
       # credentials, clears the v2 cache-service flag the proxy does not
@@ -450,35 +440,25 @@ jobs:
       # Report the hit rate so a wrapper that is silently doing nothing shows
       # up in the job summary rather than only in the duration.
       - name: Report sccache statistics
+        id: sccache
         if: always()
-        env:
-          SCCACHE_BACKEND: ${{ steps.setup-rust.outputs.cache-backend }}
-        run: |
-          set -euo pipefail
-          # Print to the log as well as the job summary. The summary is not
-          # readable through the REST API, so the log copy is what lets anyone
-          # confirm the hit rate, or a read or write error, after the fact.
-          stats="$(sccache --show-stats)"
-          printf '%s\n' "$stats"
-          {
-            printf '### sccache statistics (%s)\n\n' "${GITHUB_JOB}"
-            # `Cache location` reads `ghac` for the proxy and GitHub alike, so
-            # name the backend setup-rust chose.
-            printf -- '- backend: %s\n\n' "${SCCACHE_BACKEND:-none}"
-            printf '```text\n'
-            printf '%s\n' "$stats"
-            printf '```\n'
-          } >> "${GITHUB_STEP_SUMMARY}"
-      - name: Report resource peaks
+        uses: leynos/shared-actions/.github/actions/sccache-report@66f936f1cafbddc24cb19587aebdc7f4c8dbd555
+        with:
+          status: ${{ steps.setup-rust.outputs.sccache-status }}
+          backend: ${{ steps.setup-rust.outputs.cache-backend }}
+      - name: Report CI telemetry
         if: always()
-        run: ./scripts/ci-resource-sampler.sh report
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-finish@66f936f1cafbddc24cb19587aebdc7f4c8dbd555
+        with:
+          sccache-status: ${{ steps.setup-rust.outputs.sccache-status }}
   libsql-transport-tests:
     name: libSQL TLS Transport Tests
     # The SDK exercises the workspace transport with its HTTP/1 defaults.
     # This small member-specific matrix leg also exercises HTTP/2 policy.
     runs-on: >-
       ${{ github.event_name == 'schedule' && 'ubuntu-latest'
-      || (github.event.pull_request.head.repo.fork
+      || (vars.UBICLOUD_RUNNERS == 'off'
+      || github.event.pull_request.head.repo.fork
       || github.event.pull_request.user.login == 'dependabot[bot]')
       && 'ubuntu-latest' || 'ubicloud-standard-2' }}
     timeout-minutes: 30
@@ -500,8 +480,8 @@ jobs:
       # neither is visible in a job's own output. The sampler runs alongside
       # the build and reports both at the end, with `if: always()` so a job
       # that fails on resources still says so.
-      - name: Start resource sampler
-        run: ./scripts/ci-resource-sampler.sh start
+      - name: Start CI telemetry
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-start@66f936f1cafbddc24cb19587aebdc7f4c8dbd555
 
       # sccache belongs to setup-rust: it exports Ubicloud's cache-proxy
       # credentials, clears the v2 cache-service flag the proxy does not
@@ -547,28 +527,100 @@ jobs:
       # Report the hit rate so a wrapper that is silently doing nothing shows
       # up in the job summary rather than only in the duration.
       - name: Report sccache statistics
+        id: sccache
         if: always()
-        env:
-          SCCACHE_BACKEND: ${{ steps.setup-rust.outputs.cache-backend }}
-        run: |
-          set -euo pipefail
-          # Print to the log as well as the job summary. The summary is not
-          # readable through the REST API, so the log copy is what lets anyone
-          # confirm the hit rate, or a read or write error, after the fact.
-          stats="$(sccache --show-stats)"
-          printf '%s\n' "$stats"
-          {
-            printf '### sccache statistics (%s)\n\n' "${GITHUB_JOB}"
-            # `Cache location` reads `ghac` for the proxy and GitHub alike, so
-            # name the backend setup-rust chose.
-            printf -- '- backend: %s\n\n' "${SCCACHE_BACKEND:-none}"
-            printf '```text\n'
-            printf '%s\n' "$stats"
-            printf '```\n'
-          } >> "${GITHUB_STEP_SUMMARY}"
-      - name: Report resource peaks
+        uses: leynos/shared-actions/.github/actions/sccache-report@66f936f1cafbddc24cb19587aebdc7f4c8dbd555
+        with:
+          status: ${{ steps.setup-rust.outputs.sccache-status }}
+          backend: ${{ steps.setup-rust.outputs.cache-backend }}
+      - name: Report CI telemetry
         if: always()
-        run: ./scripts/ci-resource-sampler.sh report
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-finish@66f936f1cafbddc24cb19587aebdc7f4c8dbd555
+        with:
+          sccache-status: ${{ steps.setup-rust.outputs.sccache-status }}
+  monty-helper-tests:
+    name: Monty Helper Tests
+    # `crates/monty-helper` is excluded from the workspace because Monty 1.6.0
+    # needs Rust 1.98 while the workspace MSRV lane checks 1.95, so
+    # `make test-workspace` cannot reach it. It has a lane of its own, like the
+    # GitHub tool crate.
+    #
+    # The helper needs the parallel frontend's recursion floor from its own
+    # `.cargo/config.toml`, found relative to the working directory rather
+    # than `--manifest-path`; `make test-monty-helper` enters that directory.
+    runs-on: >-
+      ${{ github.event_name == 'schedule' && 'ubuntu-latest'
+      || (vars.UBICLOUD_RUNNERS == 'off'
+      || github.event.pull_request.head.repo.fork
+      || github.event.pull_request.user.login == 'dependabot[bot]')
+      && 'ubuntu-latest' || 'ubicloud-standard-4' }}
+    timeout-minutes: 60
+    env:
+      # sccache is the sole owner of compiler output: no cache step archives a
+      # target tree. `setup-rust` names the wrapper, starts the server and
+      # selects the backend from the runner (shared-actions ADR 0005).
+      # sccache cannot cache incremental compilation.
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
+        with:
+          persist-credentials: false
+      # Right-sizing needs the busy cores, the peak memory and the low-water
+      # disk mark, and none is visible in a job's own output. The telemetry
+      # sampler runs alongside the build and prints one record at the end,
+      # with `if: always()` so a job that fails on resources still says so.
+      - name: Start CI telemetry
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-start@66f936f1cafbddc24cb19587aebdc7f4c8dbd555
+      - name: Setup Rust
+        id: setup-rust
+        uses: leynos/shared-actions/.github/actions/setup-rust@6cec89bac47a21cf756d68d638a9a510998e57f8
+        with:
+          rustflags: ''
+          cache-provider: external
+          install-binstall: 'false'
+          expect-cache: any
+      - name: Install build tools
+        run: make install-build-tools
+      - name: Restore Cargo registry and index
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: >-
+            cargo-v1-${{ runner.os }}-${{ runner.arch }}-${{ runner.environment
+            }}-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            cargo-v1-${{ runner.os }}-${{ runner.arch }}-${{ runner.environment }}-
+      # The helper is its own workspace, so the workspace lane's nextest never
+      # reaches it; this lane needs the runner the same way that lane does.
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@1e29709c0ec63babbe8f266397a465f29a825f91  # v2.87.31
+        with:
+          tool: cargo-nextest@${{ env.CARGO_NEXTEST_VERSION }}
+          fallback: none
+      - name: Run Monty Helper Tests
+        run: make test-monty-helper NEXTEST_PROFILE=ci
+      # The end-to-end suite needs the helper executable, which the target
+      # builds from this package before injecting its absolute path.
+      - name: Run Exec Code End-to-End Tests
+        run: make test-monty-e2e NEXTEST_PROFILE=ci
+      # Report the hit rate so a wrapper that is silently doing nothing shows
+      # up in the job summary rather than only in the duration.
+      - name: Report sccache statistics
+        id: sccache
+        if: always()
+        uses: leynos/shared-actions/.github/actions/sccache-report@66f936f1cafbddc24cb19587aebdc7f4c8dbd555
+        with:
+          status: ${{ steps.setup-rust.outputs.sccache-status }}
+          backend: ${{ steps.setup-rust.outputs.cache-backend }}
+      - name: Report CI telemetry
+        if: always()
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-finish@66f936f1cafbddc24cb19587aebdc7f4c8dbd555
+        with:
+          sccache-status: ${{ steps.setup-rust.outputs.sccache-status }}
+
   windows-build:
     name: Windows Build (${{ matrix.name }})
     # Windows lanes stay on GitHub-hosted runners: Ubicloud offers Linux only.
@@ -585,6 +637,8 @@ jobs:
           - name: libsql-only
             flags: "--no-default-features --features libsql"
     steps:
+      - name: Start CI telemetry
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-start@66f936f1cafbddc24cb19587aebdc7f4c8dbd555
       - name: Checkout repository
         uses: actions/checkout@v6
       # The toolchain is the dated nightly in `rust-toolchain.toml`; rustup
@@ -629,6 +683,9 @@ jobs:
           key: >-
             cargo-v1-${{ runner.os }}-${{ runner.arch }}-${{ runner.environment
             }}-${{ hashFiles('**/Cargo.lock') }}
+      - name: Report CI telemetry
+        if: always()
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-finish@66f936f1cafbddc24cb19587aebdc7f4c8dbd555
 
   wasm-wit-compat:
     name: WASM WIT Compatibility
@@ -642,7 +699,8 @@ jobs:
     # maintainer waits on, keeps the paid shape.
     runs-on: >-
       ${{ github.event_name == 'schedule' && 'ubuntu-latest'
-      || (github.event.pull_request.head.repo.fork
+      || (vars.UBICLOUD_RUNNERS == 'off'
+      || github.event.pull_request.head.repo.fork
       || github.event.pull_request.user.login == 'dependabot[bot]')
       && 'ubuntu-latest' || 'ubicloud-standard-4' }}
     timeout-minutes: 75
@@ -655,12 +713,12 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
-      # Right-sizing needs the peak memory and the low-water disk mark, and
-      # neither is visible in a job's own output. The sampler runs alongside
-      # the build and reports both at the end, with `if: always()` so a job
-      # that fails on resources still says so.
-      - name: Start resource sampler
-        run: ./scripts/ci-resource-sampler.sh start
+      # Right-sizing needs the busy cores, the peak memory and the low-water
+      # disk mark, and none is visible in a job's own output. The telemetry
+      # sampler runs alongside the build and prints one record at the end,
+      # with `if: always()` so a job that fails on resources still says so.
+      - name: Start CI telemetry
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-start@66f936f1cafbddc24cb19587aebdc7f4c8dbd555
 
       # sccache belongs to setup-rust: it exports Ubicloud's cache-proxy
       # credentials, clears the v2 cache-service flag the proxy does not
@@ -700,10 +758,7 @@ jobs:
           restore-keys: |
             cargo-v1-${{ runner.os }}-${{ runner.arch }}-${{ runner.environment }}-
       - name: Install cargo-binstall
-        uses: taiki-e/install-action@1e29709c0ec63babbe8f266397a465f29a825f91  # v2.87.31
-        with:
-          tool: cargo-binstall@1.20.1
-          fallback: none
+        uses: leynos/shared-actions/.github/actions/install-binstall@0724d40faefa28df83bb1228408b744d910ffe0a
 
       - name: Install cargo-component
         env:
@@ -724,28 +779,17 @@ jobs:
       # Report the hit rate so a wrapper that is silently doing nothing shows
       # up in the job summary rather than only in the duration.
       - name: Report sccache statistics
+        id: sccache
         if: always()
-        env:
-          SCCACHE_BACKEND: ${{ steps.setup-rust.outputs.cache-backend }}
-        run: |
-          set -euo pipefail
-          # Print to the log as well as the job summary. The summary is not
-          # readable through the REST API, so the log copy is what lets anyone
-          # confirm the hit rate, or a read or write error, after the fact.
-          stats="$(sccache --show-stats)"
-          printf '%s\n' "$stats"
-          {
-            printf '### sccache statistics (%s)\n\n' "${GITHUB_JOB}"
-            # `Cache location` reads `ghac` for the proxy and GitHub alike, so
-            # name the backend setup-rust chose.
-            printf -- '- backend: %s\n\n' "${SCCACHE_BACKEND:-none}"
-            printf '```text\n'
-            printf '%s\n' "$stats"
-            printf '```\n'
-          } >> "${GITHUB_STEP_SUMMARY}"
-      - name: Report resource peaks
+        uses: leynos/shared-actions/.github/actions/sccache-report@66f936f1cafbddc24cb19587aebdc7f4c8dbd555
+        with:
+          status: ${{ steps.setup-rust.outputs.sccache-status }}
+          backend: ${{ steps.setup-rust.outputs.cache-backend }}
+      - name: Report CI telemetry
         if: always()
-        run: ./scripts/ci-resource-sampler.sh report
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-finish@66f936f1cafbddc24cb19587aebdc7f4c8dbd555
+        with:
+          sccache-status: ${{ steps.setup-rust.outputs.sccache-status }}
   # The published promise. `rust-version` in Cargo.toml (1.95) names the oldest
   # stable compiler that builds the workspace, but every other job here runs
   # the dated nightly in `rust-toolchain.toml`, which would never notice a newer
@@ -774,9 +818,10 @@ jobs:
     # someone else pushes to the branch.
     runs-on: >-
       ${{ github.event_name == 'schedule' && 'ubuntu-latest'
-      || (github.event.pull_request.head.repo.fork
+      || (vars.UBICLOUD_RUNNERS == 'off'
+      || github.event.pull_request.head.repo.fork
       || github.event.pull_request.user.login == 'dependabot[bot]')
-      && 'ubuntu-latest' || 'ubicloud-standard-4' }}
+      && 'ubuntu-latest' || 'ubicloud-standard-2' }}
     timeout-minutes: 60
     env:
       # sccache is the sole owner of compiler output: no cache step archives a
@@ -787,12 +832,12 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
-      # Right-sizing needs the peak memory and the low-water disk mark, and
-      # neither is visible in a job's own output. The sampler runs alongside
-      # the build and reports both at the end, with `if: always()` so a job
-      # that fails on resources still says so.
-      - name: Start resource sampler
-        run: ./scripts/ci-resource-sampler.sh start
+      # Right-sizing needs the busy cores, the peak memory and the low-water
+      # disk mark, and none is visible in a job's own output. The telemetry
+      # sampler runs alongside the build and prints one record at the end,
+      # with `if: always()` so a job that fails on resources still says so.
+      - name: Start CI telemetry
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-start@66f936f1cafbddc24cb19587aebdc7f4c8dbd555
 
       # sccache belongs to setup-rust: it exports Ubicloud's cache-proxy
       # credentials, clears the v2 cache-service flag the proxy does not
@@ -832,62 +877,112 @@ jobs:
       # Report the hit rate so a wrapper that is silently doing nothing shows
       # up in the job summary rather than only in the duration.
       - name: Report sccache statistics
+        id: sccache
         if: always()
-        env:
-          SCCACHE_BACKEND: ${{ steps.setup-rust.outputs.cache-backend }}
-        run: |
-          set -euo pipefail
-          # Print to the log as well as the job summary. The summary is not
-          # readable through the REST API, so the log copy is what lets anyone
-          # confirm the hit rate, or a read or write error, after the fact.
-          stats="$(sccache --show-stats)"
-          printf '%s\n' "$stats"
-          {
-            printf '### sccache statistics (%s)\n\n' "${GITHUB_JOB}"
-            # `Cache location` reads `ghac` for the proxy and GitHub alike, so
-            # name the backend setup-rust chose.
-            printf -- '- backend: %s\n\n' "${SCCACHE_BACKEND:-none}"
-            printf '```text\n'
-            printf '%s\n' "$stats"
-            printf '```\n'
-          } >> "${GITHUB_STEP_SUMMARY}"
-      - name: Report resource peaks
+        uses: leynos/shared-actions/.github/actions/sccache-report@66f936f1cafbddc24cb19587aebdc7f4c8dbd555
+        with:
+          status: ${{ steps.setup-rust.outputs.sccache-status }}
+          backend: ${{ steps.setup-rust.outputs.cache-backend }}
+      - name: Report CI telemetry
         if: always()
-        run: ./scripts/ci-resource-sampler.sh report
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-finish@66f936f1cafbddc24cb19587aebdc7f4c8dbd555
+        with:
+          sccache-status: ${{ steps.setup-rust.outputs.sccache-status }}
   docker-build:
     name: Docker Build
-    # Stays on its current label. Moving a privileged, daemon-dependent job
-    # needs a Docker daemon and privilege preflight first; see the
-    # decomposition plan in docs/developers-guide.md.
+    # The job builds a local image and exports nothing: no cache, no
+    # artefact, no push. Nothing a pull request reads depends on which pool
+    # built it, so the paid runner is kept for a branch pull request, where
+    # a developer waits, and for a manual dispatch, as on every other
+    # event-dependent lane. The preflight step below is what makes moving
+    # between pools safe; see "Job classification and runner placement" in
+    # docs/developers-guide.md.
     # Scheduled work does not run on paid runners. The daily mutation run
     # calls this workflow for its full-suite coverage, and a scheduled call
-    # must land GitHub-hosted; a developer's pull request still gets Ubicloud,
-    # where the wall time is felt.
-    # The second arm is the fork fallback: a pull request from a
+    # must land GitHub-hosted.
+    # A push to `main` has nobody waiting on it, so it runs GitHub-hosted
+    # too (leynos/axinite#844).
+    # The third arm is the fork fallback: a pull request from a
     # fork cannot obtain an Ubicloud runner, so it runs
     # GitHub-hosted. A branch pull request, which is the one a
     # maintainer waits on, keeps the paid shape.
     runs-on: >-
       ${{ github.event_name == 'schedule' && 'ubuntu-latest'
-      || (github.event.pull_request.head.repo.fork
+      || github.event_name == 'push' && 'ubuntu-latest'
+      || (vars.UBICLOUD_RUNNERS == 'off'
+      || github.event.pull_request.head.repo.fork
       || github.event.pull_request.user.login == 'dependabot[bot]')
       && 'ubuntu-latest' || 'ubicloud-standard-4' }}
     timeout-minutes: 45
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
-      # Right-sizing needs the peak memory and the low-water disk mark, and
-      # neither is visible in a job's own output. The sampler runs alongside
-      # the build and reports both at the end, with `if: always()` so a job
-      # that fails on resources still says so.
-      - name: Start resource sampler
-        run: ./scripts/ci-resource-sampler.sh start
+      # Right-sizing needs the busy cores, the peak memory and the low-water
+      # disk mark, and none is visible in a job's own output. The telemetry
+      # sampler runs alongside the build and prints one record at the end,
+      # with `if: always()` so a job that fails on resources still says so.
+      - name: Start CI telemetry
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-start@66f936f1cafbddc24cb19587aebdc7f4c8dbd555
+
+      # Fail in seconds, with the cause named, on a runner that cannot do
+      # the build, rather than minutes into `docker build`. The build needs
+      # the runner user to reach the daemon's socket without `sudo` (which
+      # `docker info` exercises, and which is the privilege the job holds;
+      # nothing runs `--privileged`), a Linux x86_64 engine to match the
+      # image the Ubicloud lane builds, the memory the build peaked at
+      # (5,527 MiB, see "Runner shape" in docs/developers-guide.md), and
+      # room under the daemon's data root for the base images and a release
+      # build.
+      - name: Docker daemon and privilege preflight
+        env:
+          MIN_MEMORY_MIB: "6144"
+          MIN_FREE_DISK_GIB: "10"
+        run: |
+          set -euo pipefail
+          fail() {
+            printf '::error title=Docker preflight::%s\n' "$1"
+            exit 1
+          }
+          command -v docker >/dev/null || fail "docker is not on PATH"
+          if ! docker info >/dev/null 2>&1; then
+            docker info || true
+            fail "the Docker daemon is unreachable to $(id -un); check the daemon is running and that this user may use its socket"
+          fi
+          docker version
+          os_type="$(docker info --format '{{.OSType}}')"
+          architecture="$(docker info --format '{{.Architecture}}')"
+          memory_bytes="$(docker info --format '{{.MemTotal}}')"
+          data_root="$(docker info --format '{{.DockerRootDir}}')"
+          free_kib="$(df -Pk "$data_root" | awk 'NR == 2 { print $4 }')"
+          memory_mib=$(( memory_bytes / 1024 / 1024 ))
+          free_gib=$(( free_kib / 1024 / 1024 ))
+          printf 'user: %s (groups: %s)\n' "$(id -un)" "$(id -Gn)"
+          printf 'engine: %s/%s\n' "$os_type" "$architecture"
+          printf 'memory: %s MiB (need %s)\n' "$memory_mib" "$MIN_MEMORY_MIB"
+          printf 'data root: %s, %s GiB free (need %s)\n' \
+            "$data_root" "$free_gib" "$MIN_FREE_DISK_GIB"
+          [[ "$os_type" == linux ]] || fail "the engine runs $os_type containers; the image needs linux"
+          [[ "$architecture" == x86_64 ]] || fail "the engine is $architecture; the image is built for x86_64"
+          (( memory_mib >= MIN_MEMORY_MIB )) || fail "the engine has ${memory_mib} MiB; the build needs ${MIN_MEMORY_MIB}"
+          (( free_gib >= MIN_FREE_DISK_GIB )) || fail "${data_root} has ${free_gib} GiB free; the build needs ${MIN_FREE_DISK_GIB}"
 
       - name: Build Docker image
         run: docker build -t axinite-test:ci .
-      - name: Report resource peaks
+      # The worker image carries the helper pair; building it here keeps the
+      # container stage that installs `axinite-monty-helper` verified rather
+      # than authored-only.
+      - name: Build worker Docker image
+        run: docker build -f Dockerfile.worker -t axinite-worker-test:ci .
+      # The image's entrypoint is `axinite`, so this runs the shipped pair:
+      # the Monty check resolves the helper beside the binary and completes
+      # one round trip inside the image.
+      - name: Exercise the worker image's helper pair
+        run: |
+          docker run --rm axinite-worker-test:ci --no-db doctor | tee worker-doctor.log
+          grep -q '\[pass\] Monty helper' worker-doctor.log
+      - name: Report CI telemetry
         if: always()
-        run: ./scripts/ci-resource-sampler.sh report
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-finish@66f936f1cafbddc24cb19587aebdc7f4c8dbd555
 
   version-check:
     name: Version Bump Check
@@ -897,6 +992,8 @@ jobs:
     timeout-minutes: 10
     if: github.event_name == 'pull_request'
     steps:
+      - name: Start CI telemetry
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-start@66f936f1cafbddc24cb19587aebdc7f4c8dbd555
       - name: Checkout repository
         uses: actions/checkout@v6
         with:
@@ -905,6 +1002,9 @@ jobs:
         env:
           PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
         run: ./scripts/check-version-bumps.sh
+      - name: Report CI telemetry
+        if: always()
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-finish@66f936f1cafbddc24cb19587aebdc7f4c8dbd555
 
   # Roll-up job for branch protection. Compares upstream results only.
   run-tests:

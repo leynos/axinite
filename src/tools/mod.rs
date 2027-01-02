@@ -9,10 +9,13 @@
 
 pub mod builder;
 pub mod builtin;
+pub(crate) mod child_reaping;
 pub mod execute;
 pub mod mcp;
+pub mod monty;
 pub mod rate_limiter;
 pub mod schema_validator;
+pub(crate) mod sensitive;
 pub mod wasm;
 
 mod registry;

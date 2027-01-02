@@ -29,6 +29,7 @@ from _estate import Estate, estate_source, jobs_across
 from _fork_lanes import (
     FORKABLE_EVENT,
     HOSTED_LABEL,
+    HOSTED_LABELS,
     is_a_bare_matrix_reference,
     opaque_runs_on_values,
     paid_arms_before_the_fork,
@@ -169,7 +170,9 @@ def test_the_fork_arm_selects_a_hosted_runner(job: Job) -> None:
     declared = runs_on_scalar(job)
     _, found, arm = declared.partition(HOSTED_CONDITION)
     assert found, f"{job} names no fork condition, so there is no fallback arm to read"
-    assert arm.lstrip().startswith(f"&& '{HOSTED_LABEL}'"), (
+    assert arm.lstrip().startswith(
+        tuple(f"&& '{label}'" for label in HOSTED_LABELS)
+    ), (
         f"{job} tests the fork field but does not hand a fork "
         f"{HOSTED_LABEL!r}; the arm reads {arm.strip()!r}"
     )
@@ -215,7 +218,7 @@ def test_a_scheduled_lane_still_lands_hosted(job: Job) -> None:
     """
     if "schedule" not in runs_on_scalar(job):
         pytest.skip(f"{job} does not serve a schedule")
-    assert job.labels_for_event("schedule") == (HOSTED_LABEL,), (
+    assert job.labels_for_event("schedule") in {(label,) for label in HOSTED_LABELS}, (
         f"{job} selects {job.labels_for_event('schedule')} on a schedule; "
         "cron work has nobody waiting on it and belongs on a free runner"
     )

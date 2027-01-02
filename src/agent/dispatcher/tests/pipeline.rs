@@ -12,6 +12,7 @@ use crate::{channels::StatusUpdate, test_support::ExpectValid};
 
 use super::*;
 
+mod redaction;
 mod status_asserts;
 use status_asserts::{
     assert_thinking_status, assert_tool_completed_status, assert_tool_result_status,
@@ -354,7 +355,7 @@ async fn pipeline_blocks_on_approval() {
                 tool_call_id,
                 deferred_tool_calls,
                 ..
-            } = pending;
+            } = *pending;
             assert_eq!(tool_call_id, "call_approval");
             assert_eq!(deferred_tool_calls.len(), 1);
             assert_eq!(deferred_tool_calls[0].id, "call_deferred");

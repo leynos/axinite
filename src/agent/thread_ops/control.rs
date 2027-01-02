@@ -225,7 +225,9 @@ impl Agent {
         thread.turns.clear();
         thread.state = ThreadState::Idle;
         thread.updated_at = Utc::now();
-        thread.pending_approval = None;
+        if let Some(pending) = thread.pending_approval.take() {
+            self.advertised().forget(pending.request_id);
+        }
         thread.pending_auth = None;
         thread.in_flight_auth = false;
         drop(sess);

@@ -28,7 +28,14 @@ CODECOV_ACTION: typ.Final[str] = (
     "codecov/codecov-action@0fb7174895f61a3b6b78fc075e0cd60383518dac"
 )
 GATED_JOBS: typ.Final[frozenset[str]] = frozenset(
-    {"coverage", PUBLISHER_JOB, CODECOV_JOB, "e2e-coverage", "compile-contracts"}
+    {
+        "coverage",
+        PUBLISHER_JOB,
+        "coverage-baseline",
+        CODECOV_JOB,
+        "e2e-coverage",
+        "compile-contracts",
+    }
 )
 
 #: The publisher step that produces the report the hand-off carries, and the

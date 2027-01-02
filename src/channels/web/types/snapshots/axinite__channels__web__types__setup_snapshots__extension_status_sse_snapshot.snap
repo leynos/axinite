@@ -1,0 +1,9 @@
+---
+source: src/channels/web/types/setup_snapshots.rs
+expression: active
+---
+{
+  "type": "extension_status",
+  "extension_name": "demo-channel",
+  "status": "active"
+}

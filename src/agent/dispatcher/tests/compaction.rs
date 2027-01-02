@@ -232,3 +232,140 @@ async fn test_context_length_recovery_via_compaction_and_retry() {
     assert!(result.is_ok(), "Retry after compaction should succeed");
     assert_eq!(stub.calls(), 2);
 }
+
+mod properties {
+    //! Property tests for the compaction contract over arbitrary message
+    //! sequences: retained order, the preserved suffix, system retention, and
+    //! the single conditional note.
+
+    use super::*;
+    use proptest::prelude::*;
+
+    const COMPACTION_NOTE: &str = concat!(
+        "[Note: Earlier conversation history was automatically compacted ",
+        "to fit within the context window. The most recent exchange is preserved below.]"
+    );
+
+    fn message(role: Role, content: String) -> ChatMessage {
+        ChatMessage {
+            role,
+            content,
+            content_parts: Vec::new(),
+            tool_call_id: None,
+            name: None,
+            tool_calls: None,
+        }
+    }
+
+    fn message_fingerprint(message: &ChatMessage) -> (Role, &str) {
+        (message.role, message.content.as_str())
+    }
+
+    fn generated_message_strategy() -> impl Strategy<Value = ChatMessage> {
+        (
+            prop_oneof![
+                Just(Role::System),
+                Just(Role::User),
+                Just(Role::Assistant),
+                Just(Role::Tool),
+            ],
+            any::<String>(),
+        )
+            .prop_map(|(role, content)| message(role, content))
+    }
+
+    proptest! {
+        #[test]
+        fn compact_messages_for_retry_preserves_compaction_invariants(
+            messages in prop::collection::vec(generated_message_strategy(), 0..32)
+        ) {
+            let compacted = compact_messages_for_retry(&messages);
+            let Some(user_idx) = messages.iter().rposition(|message| message.role == Role::User)
+            else {
+                // No user message: the function's contract is only to move
+                // system messages to the front, preserving each group's order.
+                let expected: Vec<_> = messages
+                    .iter()
+                    .filter(|message| message.role == Role::System)
+                    .chain(messages.iter().filter(|message| message.role != Role::System))
+                    .map(message_fingerprint)
+                    .collect();
+                let actual: Vec<_> = compacted.iter().map(message_fingerprint).collect();
+                prop_assert_eq!(actual, expected);
+                return Ok(());
+            };
+            let compacted_without_note: Vec<_> = compacted
+                .iter()
+                .filter(|message| {
+                    message.role != Role::System || message.content != COMPACTION_NOTE
+                })
+                .collect();
+
+            let mut next_idx = 0usize;
+            for compacted_message in &compacted_without_note {
+                let fingerprint = message_fingerprint(compacted_message);
+                let matched_idx = messages[next_idx..]
+                    .iter()
+                    .position(|original| message_fingerprint(original) == fingerprint)
+                    .map(|offset| next_idx + offset);
+                prop_assert!(
+                    matched_idx.is_some(),
+                    "compacted message {:?} should appear in original input after index {}",
+                    fingerprint,
+                    next_idx
+                );
+                next_idx = matched_idx.expect("position checked above") + 1;
+            }
+
+            let expected_suffix: Vec<_> = messages[user_idx..]
+                .iter()
+                .map(message_fingerprint)
+                .collect();
+            let actual_suffix: Vec<_> = compacted_without_note
+                .iter()
+                .rev()
+                .take(expected_suffix.len())
+                .copied()
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .map(message_fingerprint)
+                .collect();
+            prop_assert_eq!(actual_suffix, expected_suffix);
+
+            for system_message in messages.iter().filter(|message| message.role == Role::System) {
+                let original_count = messages
+                    .iter()
+                    .filter(|message| {
+                        message_fingerprint(message) == message_fingerprint(system_message)
+                    })
+                    .count();
+                let compacted_count = compacted
+                    .iter()
+                    .filter(|message| {
+                        message_fingerprint(message) == message_fingerprint(system_message)
+                    })
+                    .count();
+                prop_assert!(
+                    compacted_count >= original_count,
+                    "expected all system messages to remain present: {:?}",
+                    message_fingerprint(system_message)
+                );
+            }
+
+            let note_count = compacted
+                .iter()
+                .filter(|message| message.role == Role::System && message.content == COMPACTION_NOTE)
+                .count();
+            let truncation_occurred = user_idx > 0;
+
+            prop_assert!(note_count <= 1, "compaction note inserted more than once");
+            if note_count == 1 {
+                prop_assert!(
+                    truncation_occurred,
+                    "compaction note should only appear when history before the preserved suffix was truncated"
+                );
+            }
+        }
+    }
+}

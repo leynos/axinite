@@ -32,6 +32,9 @@ FORKABLE_EVENT = "pull_request"
 
 #: What a fork's pull request must be given instead.
 HOSTED_LABEL = "ubuntu-latest"
+#: Hosted labels a fallback arm may name. A job pins a release when the moving
+#: label's image cannot run it.
+HOSTED_LABELS: tuple[str, ...] = (HOSTED_LABEL, "ubuntu-24.04")
 
 #: A `runs-on` that is nothing but one matrix key: `${{ matrix.runner }}`.
 #: Exempt from the opaque-expression refusal because the label it resolves to

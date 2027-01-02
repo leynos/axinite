@@ -219,6 +219,7 @@ ______________________________________________________________________
 | Tool-level streaming                                        | ✅       | ❌       |                                                                                                                                                          |
 | Z.AI tool_stream                                            | ✅       | ❌       | Real-time tool call streaming                                                                                                                            |
 | Plugin tools                                                | ✅       | ✅       | WASM tools                                                                                                                                               |
+| Python code execution (codemode)                            | ➖       | ✅       | `exec_code` runs Monty in an isolated helper with a per-run tool allowlist and caller-issued broker (roadmap 2.2.1); no TypeScript counterpart           |
 | Tool policies (allow/deny)                                  | ✅       | ✅       |                                                                                                                                                          |
 | Exec approvals (`/approve`)                                 | ✅       | ✅       | TUI approval overlay                                                                                                                                     |
 | Elevated mode                                               | ✅       | ❌       | Privileged execution                                                                                                                                     |
@@ -311,6 +312,8 @@ ______________________________________________________________________
 | Context-engine plugins         | ✅       | ❌       | Custom context management + subagent/context hooks |
 | Tool plugins                   | ✅       | ✅       | WASM tools                                         |
 | Hook plugins                   | ✅       | ✅       | Declarative hooks from extension capabilities      |
+| Typed setup fields             | ❌       | ✅       | Typed secrets plus confidential endpoint bindings  |
+| Delegated endpoint requests    | ❌       | ❌       | Roadmap 2.1.2-2.1.4; setup storage only            |
 | Provider plugins               | ✅       | ❌       |                                                    |
 | Plugin CLI (`install`, `list`) | ✅       | ✅       | `tool` subcommand                                  |
 | ClawHub registry               | ✅       | ❌       | Discovery                                          |

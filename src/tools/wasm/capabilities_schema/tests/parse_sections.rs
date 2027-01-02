@@ -136,3 +136,19 @@ fn test_parse_tool_setup_schema() {
     assert_eq!(setup.required_secrets[1].name, "google_oauth_client_secret");
     assert!(setup.required_secrets[1].optional);
 }
+
+#[test]
+fn test_setup_rejects_unknown_members() {
+    let json = r#"{
+        "setup": {
+            "field": [
+                {"type": "secret", "name": "token", "prompt": "API token"}
+            ]
+        }
+    }"#;
+
+    assert!(
+        CapabilitiesFile::from_json(json).is_err(),
+        "a misspelt setup key must not silently default both declaration lists"
+    );
+}

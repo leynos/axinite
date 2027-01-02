@@ -276,8 +276,23 @@ impl StatusUpdate {
         params: &serde_json::Value,
         tool: Option<&dyn crate::tools::Tool>,
     ) -> Self {
-        let success = result.is_ok();
         let sensitive = tool.map(|t| t.sensitive_params()).unwrap_or(&[]);
+        Self::tool_completed_with_sensitive(name, result, params, sensitive)
+    }
+
+    /// Build a `ToolCompleted` status from a sensitive-parameter list captured
+    /// when the tool was resolved.
+    ///
+    /// A caller that resolves the tool before execution must use this: a
+    /// registry change during the run would otherwise leave the completion
+    /// lookup with no tool and therefore no redaction.
+    pub fn tool_completed_with_sensitive(
+        name: String,
+        result: &Result<String, crate::error::Error>,
+        params: &serde_json::Value,
+        sensitive: &[&str],
+    ) -> Self {
+        let success = result.is_ok();
         Self::ToolCompleted {
             name,
             success,

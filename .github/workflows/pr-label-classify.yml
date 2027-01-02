@@ -23,7 +23,7 @@ jobs:
     # dependabot-runner: exempt. A few seconds of labelling on a `pull_request_target`
     # event; a hosted arm would need a new hosted arm64 label in the registry and
     # contracts for no measurable saving.
-    runs-on: ubicloud-standard-2-arm
+    runs-on: ${{ vars.UBICLOUD_RUNNERS == 'off' && 'ubuntu-latest' || 'ubicloud-standard-2-arm' }}
     timeout-minutes: 10
     steps:
       - name: Checkout base branch

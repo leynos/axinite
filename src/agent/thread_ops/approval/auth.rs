@@ -215,7 +215,7 @@ impl Agent {
 
         match ext_mgr.auth(&pending.extension_name, Some(token)).await {
             Ok(result) if result.is_authenticated() => {
-                clear_auth_state(&scope).await;
+                clear_auth_state(&scope, self.advertised()).await;
                 tracing::info!(
                     "Extension '{}' authenticated via auth mode",
                     pending.extension_name
@@ -273,11 +273,19 @@ impl AuthReentry {
 }
 
 /// Leave auth mode: drop the pending auth and any pending approval.
-async fn clear_auth_state(scope: &TurnScope) {
+///
+/// Successful authentication supersedes an approval that was waiting when the
+/// auth challenge arrived. Taking the pending without clearing the thread
+/// state would leave the thread in `AwaitingApproval`, so ordinary messages
+/// would be refused for an approval that no longer exists.
+pub(super) async fn clear_auth_state(scope: &TurnScope, advertised: &super::AdvertisedStore) {
     let mut sess = scope.session.lock().await;
     if let Some(thread) = sess.threads.get_mut(&scope.thread_id) {
         thread.pending_auth = None;
-        thread.clear_pending_approval();
+        if let Some(pending) = thread.take_pending_approval() {
+            advertised.forget(pending.request_id);
+            thread.clear_pending_approval();
+        }
     }
 }
 
@@ -288,3 +296,51 @@ async fn restore_pending_auth(scope: &TurnScope, pending: &crate::agent::session
         thread.pending_auth = Some(pending.clone());
     }
 }
+
+#[cfg(test)]
+mod tests {
+    //! Successful authentication must release a waiting approval.
+
+    use super::*;
+    use crate::agent::session::ThreadState;
+    use crate::channels::IncomingMessage;
+
+    fn pending() -> PendingApproval {
+        PendingApproval {
+            request_id: Uuid::new_v4(),
+            tool_name: "exec_code".to_string(),
+            parameters: serde_json::json!({}),
+            display_parameters: serde_json::json!({}),
+            description: "exec_code".to_string(),
+            tool_call_id: "call-1".to_string(),
+            context_messages: Vec::new(),
+            deferred_tool_calls: Vec::new(),
+            user_timezone: None,
+            permitted_tools: Vec::new(),
+            auto_approved_tools: Vec::new(),
+        }
+    }
+
+    #[tokio::test]
+    async fn successful_authentication_returns_the_thread_to_idle() {
+        let message = IncomingMessage::new("web", "user-1", "token");
+        let mut session = Session::new("user-1");
+        let thread_id = session.create_thread().id;
+        {
+            let thread = session.threads.get_mut(&thread_id).expect("thread");
+            thread.enter_auth_mode("demo".to_string());
+            thread.await_approval(pending());
+        }
+        let scope = TurnScope::new(Arc::new(Mutex::new(session)), thread_id, &message);
+        let advertised = crate::agent::thread_ops::approval::AdvertisedStore::default();
+
+        clear_auth_state(&scope, &advertised).await;
+
+        let session = scope.session.lock().await;
+        let thread = session.threads.get(&thread_id).expect("thread");
+        assert_eq!(thread.state, ThreadState::Idle);
+        assert!(thread.pending_approval.is_none());
+        assert!(thread.pending_auth.is_none());
+    }
+}
+// weave: run 'weave explain src/agent/thread_ops/approval/auth.rs' for per-hunk detail, 'weave check' to verify your resolution

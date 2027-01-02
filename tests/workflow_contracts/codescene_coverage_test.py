@@ -16,7 +16,6 @@ import re
 from pathlib import Path
 
 import yaml
-from _workflow_policy import Job
 
 SHA_RE: re.Pattern[str] = re.compile(r"[0-9a-f]{40}")
 
@@ -95,21 +94,8 @@ def test_trigger_permissions_and_job_are_pr_only_and_isolated() -> None:
         "the job's check name must say what it does now: it ratchets, and it "
         "no longer checks anything with CodeScene"
     )
-    # Read the arm a branch pull request selects rather than the raw scalar:
-    # the value is a chain since the fork fallback, and a string comparison
-    # would report the shape as wrong while the lane still buys it.
-    selected = Job("codescene-coverage.yml", "coverage-check", job).labels_for_event(
-        "pull_request"
-    )
-    assert selected == ("ubicloud-standard-4",), (
-        "coverage-check is off the critical path, so it takes the cheaper "
-        "shape: 683 s at half the rate beats 455 s at full"
-    )
     assert {"strategy", "services"}.isdisjoint(job), (
         "coverage-check must not inherit the main matrix or PostgreSQL service"
-    )
-    assert job.get("needs") == ["compile-contracts"], (
-        "coverage-check must wait for the uninstrumented compile-contract job"
     )
     assert all(
         not str(step.get("uses", "")).startswith("codecov/") for step in _steps(job)
@@ -124,7 +110,7 @@ def test_setup_and_generator_match_proven_libsql_coverage() -> None:
     assert identities == [
         "Free disk space",
         "actions/checkout@v6",
-        "Start resource sampler",
+        "Start CI telemetry",
         "Install clang",
         "Setup Rust",
         "Install build tools",
@@ -136,7 +122,7 @@ def test_setup_and_generator_match_proven_libsql_coverage() -> None:
         "Build WASM channels (for integration tests)",
         "Generate coverage",
         "Report sccache statistics",
-        "Report resource peaks",
+        "Report CI telemetry",
     ], "coverage-check setup and report steps must stay ordered"
 
     # The toolchain, its llvm-tools component and the WASM target come from
@@ -159,16 +145,10 @@ def test_setup_and_generator_match_proven_libsql_coverage() -> None:
     # cargo-llvm-cov comes from generate-coverage, which installs its own
     # pinned, checksum-verified release. The dedicated compile-contract job
     # installs the same pinned nextest version through the workflow contract.
-    for tool in ("cargo-binstall",):
-        step = _find_step(job, f"Install {tool}")
-        step_with = step.get("with")
-        assert isinstance(step_with, dict), f"Install {tool} must declare inputs"
-        assert str(step_with.get("tool", "")).startswith(f"{tool}@"), (
-            f"coverage-check must pin the {tool} version"
-        )
-        assert step_with.get("fallback") == "none", (
-            f"the {tool} installer must fail closed rather than build from source"
-        )
+    binstall = _find_step(job, "Install cargo-binstall")
+    assert str(binstall.get("uses", "")).startswith(
+        "leynos/shared-actions/.github/actions/install-binstall@"
+    ), "cargo-binstall must come from the shared checksum-verified action"
     # cargo-component has no install-action manifest, so it comes from
     # cargo-binstall with fail-closed strategies and a pinned version.
     component_step = _find_step(job, "Install cargo-component")

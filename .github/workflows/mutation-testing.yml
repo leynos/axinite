@@ -39,7 +39,7 @@ jobs:
     permissions:
       contents: read
       id-token: write # OIDC workflow-source resolution
-    uses: leynos/shared-actions/.github/workflows/mutation-cargo.yml@6b5cdc2d4c0bb72cafd5a66d24d248ac25827db9
+    uses: leynos/shared-actions/.github/workflows/mutation-cargo.yml@cf35217c1372ad9ab76a841fb642b84ee3b98da7
     with:
       # Mutate only the root axinite crate. tools-src/, channels-src/
       # and fuzz/ sit outside the workspace (root Cargo.toml excludes
@@ -80,6 +80,9 @@ jobs:
       # Heavy crate (~760 source files atop wasmtime/libsql); eight
       # shards keep full dispatch legs inside the step timeout.
       shard-count: 8
+      # The pinned PostgreSQL 17.11.0 build needs libxml2.so.2, which
+      # ubuntu-latest (26.04) no longer ships.
+      runner: ubuntu-24.04
       # Mirror the CI test environment (test.yml "Tests" job): free
       # runner disk, the clang linker driver and the pinned mold that
       # .cargo/config.toml demands (installed by `make install-build-tools`,
@@ -114,3 +117,26 @@ jobs:
   e2e:
     name: E2E Browser Tests
     uses: ./.github/workflows/e2e.yml
+
+  # Raise an issue when a scheduled run fails, and comment on that issue while
+  # it stays open. Only failed runs join the concurrency group: GitHub cancels
+  # an older waiting job, so a passing run could displace the only report.
+  report-failure:
+    needs: [mutation, tests, e2e]
+    if: >-
+      ${{ always() && github.event_name == 'schedule'
+      && (contains(needs.*.result, 'failure')
+      || contains(needs.*.result, 'cancelled')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    concurrency:
+      group: report-failure-mutation-testing
+      cancel-in-progress: false
+    steps:
+      - uses: leynos/shared-actions/.github/actions/report-scheduled-failure@705e71b7d83d14971184cd0184cc3e3eccf904b6
+        with:
+          lane: mutation-testing
+          needs: ${{ toJSON(needs) }}
+          include-cancelled: "true"
