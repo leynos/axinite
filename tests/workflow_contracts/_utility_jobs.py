@@ -11,7 +11,7 @@ scheduled `audit` job waited one or two seconds and stays hosted.
 
 `runner_placement_test.py` admits exactly these jobs to Ubicloud without a
 build or test step, and requires each to hold the smallest shape named here.
-`runner_sizing_test.py` exempts them from the resource sampler, whose purpose
+`runner_sizing_test.py` exempts them from resource telemetry, whose purpose
 is to decide a resize, because a job pinned to the smallest shape has no
 smaller one to move to. See ADR 0013.
 """

@@ -95,6 +95,8 @@ jobs:
           - name: libsql-only
             flags: "--no-default-features --features libsql,test-helpers"
     steps:
+      - name: Start CI telemetry
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-start@66f936f1cafbddc24cb19587aebdc7f4c8dbd555
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
@@ -126,6 +128,9 @@ jobs:
         run: >-
           cargo nextest run --workspace ${{ matrix.flags }} --profile ci
           -E 'binary(trybuild) | binary(schema_helpers_ui)'
+      - name: Report CI telemetry
+        if: always()
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-finish@66f936f1cafbddc24cb19587aebdc7f4c8dbd555
 
   coverage:
     name: Coverage (${{ matrix.name }})
@@ -168,12 +173,12 @@ jobs:
         with:
           persist-credentials: false
 
-      # Right-sizing needs the peak memory and the low-water disk mark, and
-      # neither is visible in a job's own output. The sampler runs alongside
-      # the build and reports both at the end, with `if: always()` so a job
-      # that fails on resources still says so.
-      - name: Start resource sampler
-        run: ./scripts/ci-resource-sampler.sh start
+      # Right-sizing needs the busy cores, the peak memory and the low-water
+      # disk mark, and none is visible in a job's own output. The telemetry
+      # sampler runs alongside the build and prints one record at the end,
+      # with `if: always()` so a job that fails on resources still says so.
+      - name: Start CI telemetry
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-start@66f936f1cafbddc24cb19587aebdc7f4c8dbd555
 
       # The free-disk-space step above removes large apt packages,
       # including the clang `.cargo/config.toml` names as the Linux linker.
@@ -301,31 +306,11 @@ jobs:
           disable_search: true
           use_oidc: true
           fail_ci_if_error: true
-      # Report the hit rate so a wrapper that is silently doing nothing shows
-      # up in the job summary rather than only in the duration.
-      - name: Report sccache statistics
-        if: always()
-        env:
-          SCCACHE_BACKEND: ${{ steps.setup-rust.outputs.cache-backend }}
-        run: |
-          set -euo pipefail
-          # Print to the log as well as the job summary. The summary is not
-          # readable through the REST API, so the log copy is what lets anyone
-          # confirm the hit rate, or a read or write error, after the fact.
-          stats="$(sccache --show-stats)"
-          printf '%s\n' "$stats"
-          {
-            printf '### sccache statistics (%s)\n\n' "${GITHUB_JOB}"
-            # `Cache location` reads `ghac` for the proxy and GitHub alike, so
-            # name the backend setup-rust chose.
-            printf -- '- backend: %s\n\n' "${SCCACHE_BACKEND:-none}"
-            printf '```text\n'
-            printf '%s\n' "$stats"
-            printf '```\n'
-          } >> "${GITHUB_STEP_SUMMARY}"
       # `tests` does not run on a push, so nothing else on main writes its
       # build to the Ubicloud compiler cache and every new pull request
-      # compiled it cold. The default leg has the same features.
+      # compiled it cold. The default leg has the same features. It runs before
+      # the sccache report, which must sit directly before the telemetry finish,
+      # so that leg's reported hit rate includes the warm-up.
       - name: Warm the Tests lane's compiler cache
         if: matrix.name == 'default'
         continue-on-error: true
@@ -333,9 +318,20 @@ jobs:
         run: >-
           make warm-test-cache NEXTEST_PROFILE=ci
           TEST_FEATURES="--features embedded-postgres --features test-helpers"
-      - name: Report resource peaks
+      # Report the hit rate so a wrapper that is silently doing nothing shows
+      # up in the job summary rather than only in the duration.
+      - name: Report sccache statistics
+        id: sccache
         if: always()
-        run: ./scripts/ci-resource-sampler.sh report
+        uses: leynos/shared-actions/.github/actions/sccache-report@66f936f1cafbddc24cb19587aebdc7f4c8dbd555
+        with:
+          status: ${{ steps.setup-rust.outputs.sccache-status }}
+          backend: ${{ steps.setup-rust.outputs.cache-backend }}
+      - name: Report CI telemetry
+        if: always()
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-finish@66f936f1cafbddc24cb19587aebdc7f4c8dbd555
+        with:
+          sccache-status: ${{ steps.setup-rust.outputs.sccache-status }}
       # One writer per key, and it has to sit in a job that runs on a push
       # to `main`. `test.yml`'s `tests` job no longer does, so the write
       # moved here: this job restores the same key, runs on that trigger,
@@ -390,12 +386,12 @@ jobs:
         with:
           persist-credentials: false
 
-      # Right-sizing needs the peak memory and the low-water disk mark, and
-      # neither is visible in a job's own output. The sampler runs alongside
-      # the build and reports both at the end, with `if: always()` so a job
-      # that fails on resources still says so.
-      - name: Start resource sampler
-        run: ./scripts/ci-resource-sampler.sh start
+      # Right-sizing needs the busy cores, the peak memory and the low-water
+      # disk mark, and none is visible in a job's own output. The telemetry
+      # sampler runs alongside the build and prints one record at the end,
+      # with `if: always()` so a job that fails on resources still says so.
+      - name: Start CI telemetry
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-start@66f936f1cafbddc24cb19587aebdc7f4c8dbd555
 
       # The free-disk-space step above removes large apt packages,
       # including the clang `.cargo/config.toml` names as the Linux linker.
@@ -566,28 +562,17 @@ jobs:
       # Report the hit rate so a wrapper that is silently doing nothing shows
       # up in the job summary rather than only in the duration.
       - name: Report sccache statistics
+        id: sccache
         if: always()
-        env:
-          SCCACHE_BACKEND: ${{ steps.setup-rust.outputs.cache-backend }}
-        run: |
-          set -euo pipefail
-          # Print to the log as well as the job summary. The summary is not
-          # readable through the REST API, so the log copy is what lets anyone
-          # confirm the hit rate, or a read or write error, after the fact.
-          stats="$(sccache --show-stats)"
-          printf '%s\n' "$stats"
-          {
-            printf '### sccache statistics (%s)\n\n' "${GITHUB_JOB}"
-            # `Cache location` reads `ghac` for the proxy and GitHub alike, so
-            # name the backend setup-rust chose.
-            printf -- '- backend: %s\n\n' "${SCCACHE_BACKEND:-none}"
-            printf '```text\n'
-            printf '%s\n' "$stats"
-            printf '```\n'
-          } >> "${GITHUB_STEP_SUMMARY}"
-      - name: Report resource peaks
+        uses: leynos/shared-actions/.github/actions/sccache-report@66f936f1cafbddc24cb19587aebdc7f4c8dbd555
+        with:
+          status: ${{ steps.setup-rust.outputs.sccache-status }}
+          backend: ${{ steps.setup-rust.outputs.cache-backend }}
+      - name: Report CI telemetry
         if: always()
-        run: ./scripts/ci-resource-sampler.sh report
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-finish@66f936f1cafbddc24cb19587aebdc7f4c8dbd555
+        with:
+          sccache-status: ${{ steps.setup-rust.outputs.sccache-status }}
   coverage-baseline:
     name: Coverage ratchet baseline
     needs: [coverage-libsql]
@@ -596,11 +581,16 @@ jobs:
     permissions:
       contents: read
     steps:
+      - name: Start CI telemetry
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-start@66f936f1cafbddc24cb19587aebdc7f4c8dbd555
       - name: Publish the ratchet baseline
         uses: leynos/shared-actions/.github/actions/publish-coverage-baseline@1b303411d7a667fb0e0054bdc97cb19a9ccc15da
         with:
           artefact-name: coverage-baseline-handover
           baseline-rust-file: .coverage-baseline.rust.nightly-2026-10-16
+      - name: Report CI telemetry
+        if: always()
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-finish@66f936f1cafbddc24cb19587aebdc7f4c8dbd555
   codecov-libsql:
     name: Codecov (libsql-only)
     runs-on: ubuntu-latest
@@ -613,6 +603,8 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
         with:
           persist-credentials: false
+      - name: Start CI telemetry
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-start@66f936f1cafbddc24cb19587aebdc7f4c8dbd555
       - name: Fetch the libsql-only report
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
@@ -625,6 +617,9 @@ jobs:
           disable_search: true
           use_oidc: true
           fail_ci_if_error: true
+      - name: Report CI telemetry
+        if: always()
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-finish@66f936f1cafbddc24cb19587aebdc7f4c8dbd555
   e2e-coverage:
     name: E2E Coverage
     # ubuntu-24.04, not -latest: on 26.04 the embedded PostgreSQL cannot load
@@ -645,12 +640,12 @@ jobs:
         with:
           persist-credentials: false
 
-      # Right-sizing needs the peak memory and the low-water disk mark, and
-      # neither is visible in a job's own output. The sampler runs alongside
-      # the build and reports both at the end, with `if: always()` so a job
-      # that fails on resources still says so.
-      - name: Start resource sampler
-        run: ./scripts/ci-resource-sampler.sh start
+      # Right-sizing needs the busy cores, the peak memory and the low-water
+      # disk mark, and none is visible in a job's own output. The telemetry
+      # sampler runs alongside the build and prints one record at the end,
+      # with `if: always()` so a job that fails on resources still says so.
+      - name: Start CI telemetry
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-start@66f936f1cafbddc24cb19587aebdc7f4c8dbd555
 
       # sccache belongs to setup-rust: it exports Ubicloud's cache-proxy
       # credentials, clears the v2 cache-service flag the proxy does not
@@ -807,28 +802,17 @@ jobs:
       # Report the hit rate so a wrapper that is silently doing nothing shows
       # up in the job summary rather than only in the duration.
       - name: Report sccache statistics
+        id: sccache
         if: always()
-        env:
-          SCCACHE_BACKEND: ${{ steps.setup-rust.outputs.cache-backend }}
-        run: |
-          set -euo pipefail
-          # Print to the log as well as the job summary. The summary is not
-          # readable through the REST API, so the log copy is what lets anyone
-          # confirm the hit rate, or a read or write error, after the fact.
-          stats="$(sccache --show-stats)"
-          printf '%s\n' "$stats"
-          {
-            printf '### sccache statistics (%s)\n\n' "${GITHUB_JOB}"
-            # `Cache location` reads `ghac` for the proxy and GitHub alike, so
-            # name the backend setup-rust chose.
-            printf -- '- backend: %s\n\n' "${SCCACHE_BACKEND:-none}"
-            printf '```text\n'
-            printf '%s\n' "$stats"
-            printf '```\n'
-          } >> "${GITHUB_STEP_SUMMARY}"
-      - name: Report resource peaks
+        uses: leynos/shared-actions/.github/actions/sccache-report@66f936f1cafbddc24cb19587aebdc7f4c8dbd555
+        with:
+          status: ${{ steps.setup-rust.outputs.sccache-status }}
+          backend: ${{ steps.setup-rust.outputs.cache-backend }}
+      - name: Report CI telemetry
         if: always()
-        run: ./scripts/ci-resource-sampler.sh report
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-finish@66f936f1cafbddc24cb19587aebdc7f4c8dbd555
+        with:
+          sccache-status: ${{ steps.setup-rust.outputs.sccache-status }}
   # Successful roll-up for this workflow; it compares upstream results only.
   coverage-gate:
     name: Coverage
