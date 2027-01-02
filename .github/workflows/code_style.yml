@@ -61,7 +61,7 @@ jobs:
       # sampler runs alongside the build and prints one record at the end,
       # with `if: always()` so a job that fails on resources still says so.
       - name: Start CI telemetry
-        uses: leynos/shared-actions/.github/actions/ci-telemetry-start@66f936f1cafbddc24cb19587aebdc7f4c8dbd555
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-start@3e21549e6c0408ab39c692fd46ab25e14cbc5071
 
       # The toolchain is the dated nightly in `rust-toolchain.toml`; rustup
       # installs it with the components and targets the file lists.
@@ -72,7 +72,7 @@ jobs:
       - name: Install mdtablefix
         # `make check-fmt` needs `--check` and `--git` (available since 0.6.0).
         # Version 0.6.1 preserves escaped ordered-list text in Markdown files.
-        uses: leynos/shared-actions/.github/actions/install-mdtablefix@c5a54701c8603a0fa756a6b34c49bc2af75a6c11
+        uses: leynos/shared-actions/.github/actions/install-mdtablefix@3e21549e6c0408ab39c692fd46ab25e14cbc5071
         with:
           version: "0.6.1"
       - name: Check formatting
@@ -95,7 +95,7 @@ jobs:
       # archive. This replaces the previous `cargo install merman-cli`
       # source build and its bespoke ~/.cargo/bin/merman-cli cache.
       - name: Install Nixie and Merman CLI
-        uses: leynos/shared-actions/.github/actions/install-nixie@6b5cdc2d4c0bb72cafd5a66d24d248ac25827db9
+        uses: leynos/shared-actions/.github/actions/install-nixie@3e21549e6c0408ab39c692fd46ab25e14cbc5071
         with:
           nixie-version: '1.1.0'
           merman-version: '0.7.0'
@@ -126,14 +126,14 @@ jobs:
       - name: Workflow contract tests
         run: make test-workflow-contracts
       - name: Install the YAML lint tools
-        uses: leynos/shared-actions/.github/actions/install-yaml-lint@1b303411d7a667fb0e0054bdc97cb19a9ccc15da
+        uses: leynos/shared-actions/.github/actions/install-yaml-lint@3e21549e6c0408ab39c692fd46ab25e14cbc5071
       - name: Lint YAML and workflows
         run: make yamllint actionlint
       - name: Enforce Python docstring coverage
         run: make interrogate
       - name: Report CI telemetry
         if: always()
-        uses: leynos/shared-actions/.github/actions/ci-telemetry-finish@66f936f1cafbddc24cb19587aebdc7f4c8dbd555
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-finish@3e21549e6c0408ab39c692fd46ab25e14cbc5071
 
   clippy:
     name: Clippy (${{ matrix.name }})
@@ -176,7 +176,7 @@ jobs:
       # sampler runs alongside the build and prints one record at the end,
       # with `if: always()` so a job that fails on resources still says so.
       - name: Start CI telemetry
-        uses: leynos/shared-actions/.github/actions/ci-telemetry-start@66f936f1cafbddc24cb19587aebdc7f4c8dbd555
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-start@3e21549e6c0408ab39c692fd46ab25e14cbc5071
 
       # Registry and Git index only. The `tests` job in test.yml is the sole
       # writer of this key family; pull-request jobs restore and never save.
@@ -191,7 +191,7 @@ jobs:
       # installs no second cargo-binstall.
       - name: Setup Rust
         id: setup-rust
-        uses: leynos/shared-actions/.github/actions/setup-rust@6cec89bac47a21cf756d68d638a9a510998e57f8
+        uses: leynos/shared-actions/.github/actions/setup-rust@3e21549e6c0408ab39c692fd46ab25e14cbc5071
         with:
           rustflags: ''
           cache-provider: external
@@ -226,7 +226,7 @@ jobs:
       # installer and suite cache.
       - name: Install Whitaker
         if: matrix.whitaker
-        uses: leynos/shared-actions/.github/actions/install-whitaker@66f936f1cafbddc24cb19587aebdc7f4c8dbd555 # whitaker-installer 0.4.1
+        uses: leynos/shared-actions/.github/actions/install-whitaker@3e21549e6c0408ab39c692fd46ab25e14cbc5071 # whitaker-installer 0.4.1
         with:
           cache-provider: github
       - name: Probe Whitaker
@@ -243,13 +243,13 @@ jobs:
       - name: Report sccache statistics
         id: sccache
         if: always()
-        uses: leynos/shared-actions/.github/actions/sccache-report@66f936f1cafbddc24cb19587aebdc7f4c8dbd555
+        uses: leynos/shared-actions/.github/actions/sccache-report@3e21549e6c0408ab39c692fd46ab25e14cbc5071
         with:
           status: ${{ steps.setup-rust.outputs.sccache-status }}
           backend: ${{ steps.setup-rust.outputs.cache-backend }}
       - name: Report CI telemetry
         if: always()
-        uses: leynos/shared-actions/.github/actions/ci-telemetry-finish@66f936f1cafbddc24cb19587aebdc7f4c8dbd555
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-finish@3e21549e6c0408ab39c692fd46ab25e14cbc5071
         with:
           sccache-status: ${{ steps.setup-rust.outputs.sccache-status }}
   clippy-windows:
@@ -270,7 +270,7 @@ jobs:
             flags: "--no-default-features --features libsql"
     steps:
       - name: Start CI telemetry
-        uses: leynos/shared-actions/.github/actions/ci-telemetry-start@66f936f1cafbddc24cb19587aebdc7f4c8dbd555
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-start@3e21549e6c0408ab39c692fd46ab25e14cbc5071
       - name: Checkout repository
         uses: actions/checkout@v6
       # The toolchain is the dated nightly in `rust-toolchain.toml`; rustup
@@ -297,7 +297,7 @@ jobs:
           -- -D warnings
       - name: Report CI telemetry
         if: always()
-        uses: leynos/shared-actions/.github/actions/ci-telemetry-finish@66f936f1cafbddc24cb19587aebdc7f4c8dbd555
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-finish@3e21549e6c0408ab39c692fd46ab25e14cbc5071
 
   # Roll-up job for branch protection. Compares upstream results and runs no
   # build, so it belongs on a GitHub-hosted runner.

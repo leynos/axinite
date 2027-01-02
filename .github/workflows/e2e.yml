@@ -60,7 +60,7 @@ jobs:
       # sampler runs alongside the build and prints one record at the end,
       # with `if: always()` so a job that fails on resources still says so.
       - name: Start CI telemetry
-        uses: leynos/shared-actions/.github/actions/ci-telemetry-start@66f936f1cafbddc24cb19587aebdc7f4c8dbd555
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-start@3e21549e6c0408ab39c692fd46ab25e14cbc5071
 
       # sccache belongs to setup-rust: it exports Ubicloud's cache-proxy
       # credentials, clears the v2 cache-service flag the proxy does not
@@ -73,7 +73,7 @@ jobs:
       # installs no second cargo-binstall.
       - name: Setup Rust
         id: setup-rust
-        uses: leynos/shared-actions/.github/actions/setup-rust@6cec89bac47a21cf756d68d638a9a510998e57f8
+        uses: leynos/shared-actions/.github/actions/setup-rust@3e21549e6c0408ab39c692fd46ab25e14cbc5071
         with:
           rustflags: ''
           cache-provider: external
@@ -115,13 +115,13 @@ jobs:
       - name: Report sccache statistics
         id: sccache
         if: always()
-        uses: leynos/shared-actions/.github/actions/sccache-report@66f936f1cafbddc24cb19587aebdc7f4c8dbd555
+        uses: leynos/shared-actions/.github/actions/sccache-report@3e21549e6c0408ab39c692fd46ab25e14cbc5071
         with:
           status: ${{ steps.setup-rust.outputs.sccache-status }}
           backend: ${{ steps.setup-rust.outputs.cache-backend }}
       - name: Report CI telemetry
         if: always()
-        uses: leynos/shared-actions/.github/actions/ci-telemetry-finish@66f936f1cafbddc24cb19587aebdc7f4c8dbd555
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-finish@3e21549e6c0408ab39c692fd46ab25e14cbc5071
         with:
           sccache-status: ${{ steps.setup-rust.outputs.sccache-status }}
   # ── Step 2: run test slices in parallel ───────────────────────────────────
@@ -173,7 +173,7 @@ jobs:
       # sampler runs alongside the build and prints one record at the end,
       # with `if: always()` so a job that fails on resources still says so.
       - name: Start CI telemetry
-        uses: leynos/shared-actions/.github/actions/ci-telemetry-start@66f936f1cafbddc24cb19587aebdc7f4c8dbd555
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-start@3e21549e6c0408ab39c692fd46ab25e14cbc5071
 
       - name: Download binary
         uses: actions/download-artifact@v8
@@ -210,7 +210,7 @@ jobs:
 
       - name: Report CI telemetry
         if: always()
-        uses: leynos/shared-actions/.github/actions/ci-telemetry-finish@66f936f1cafbddc24cb19587aebdc7f4c8dbd555
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-finish@3e21549e6c0408ab39c692fd46ab25e14cbc5071
 
   # ── Roll-up for branch protection ────────────────────────────────────────
   # Compares upstream results only.

@@ -33,7 +33,7 @@ jobs:
       CARGO_NEXTEST_VERSION: '0.9.140'
     steps:
       - name: Start CI telemetry
-        uses: leynos/shared-actions/.github/actions/ci-telemetry-start@66f936f1cafbddc24cb19587aebdc7f4c8dbd555
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-start@3e21549e6c0408ab39c692fd46ab25e14cbc5071
       - uses: actions/checkout@v6
 
       # The pinned `mold` (tools/mold/VERSION, verified against
@@ -70,7 +70,7 @@ jobs:
           -E 'binary(trybuild) | binary(schema_helpers_ui)'
       - name: Report CI telemetry
         if: always()
-        uses: leynos/shared-actions/.github/actions/ci-telemetry-finish@66f936f1cafbddc24cb19587aebdc7f4c8dbd555
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-finish@3e21549e6c0408ab39c692fd46ab25e14cbc5071
 
   coverage-check:
     name: Coverage Ratchet
@@ -106,7 +106,7 @@ jobs:
       # sampler runs alongside the build and prints one record at the end,
       # with `if: always()` so a job that fails on resources still says so.
       - name: Start CI telemetry
-        uses: leynos/shared-actions/.github/actions/ci-telemetry-start@66f936f1cafbddc24cb19587aebdc7f4c8dbd555
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-start@3e21549e6c0408ab39c692fd46ab25e14cbc5071
 
       - name: Install clang
         run: sudo apt-get update && sudo apt-get install -y clang
@@ -122,7 +122,7 @@ jobs:
       # installs no second cargo-binstall.
       - name: Setup Rust
         id: setup-rust
-        uses: leynos/shared-actions/.github/actions/setup-rust@6cec89bac47a21cf756d68d638a9a510998e57f8
+        uses: leynos/shared-actions/.github/actions/setup-rust@3e21549e6c0408ab39c692fd46ab25e14cbc5071
         with:
           rustflags: ''
           cache-provider: external
@@ -150,7 +150,7 @@ jobs:
             cargo-v1-${{ runner.os }}-${{ runner.arch }}-${{ runner.environment }}-
 
       - name: Install cargo-binstall
-        uses: leynos/shared-actions/.github/actions/install-binstall@0724d40faefa28df83bb1228408b744d910ffe0a
+        uses: leynos/shared-actions/.github/actions/install-binstall@3e21549e6c0408ab39c692fd46ab25e14cbc5071
 
       - name: Install cargo-component
         env:
@@ -194,7 +194,7 @@ jobs:
           # `.cargo/config.toml`, so coverage keeps neither `-Zthreads=8` nor
           # `mold`; the instrumentation flags are added on top of it.
           RUSTFLAGS: ''
-        uses: leynos/shared-actions/.github/actions/generate-coverage@1b303411d7a667fb0e0054bdc97cb19a9ccc15da
+        uses: leynos/shared-actions/.github/actions/generate-coverage@3e21549e6c0408ab39c692fd46ab25e14cbc5071
         with:
           features: libsql,test-helpers
           with-default-features: 'false'
@@ -219,12 +219,12 @@ jobs:
       - name: Report sccache statistics
         id: sccache
         if: always()
-        uses: leynos/shared-actions/.github/actions/sccache-report@66f936f1cafbddc24cb19587aebdc7f4c8dbd555
+        uses: leynos/shared-actions/.github/actions/sccache-report@3e21549e6c0408ab39c692fd46ab25e14cbc5071
         with:
           status: ${{ steps.setup-rust.outputs.sccache-status }}
           backend: ${{ steps.setup-rust.outputs.cache-backend }}
       - name: Report CI telemetry
         if: always()
-        uses: leynos/shared-actions/.github/actions/ci-telemetry-finish@66f936f1cafbddc24cb19587aebdc7f4c8dbd555
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-finish@3e21549e6c0408ab39c692fd46ab25e14cbc5071
         with:
           sccache-status: ${{ steps.setup-rust.outputs.sccache-status }}
