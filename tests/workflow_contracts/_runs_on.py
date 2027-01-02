@@ -55,8 +55,15 @@ HEAD_REPO_CONDITION_RE: re.Pattern[str] = re.compile(
 #: read as the chain's own separator and a looser pattern would accept a sibling
 #: field or `github.actor` as the author.
 HOSTED_CONDITION_RE: re.Pattern[str] = re.compile(
-    r"^\(github\.event\.pull_request\.head\.repo\.fork\s*\|\|\s*"
+    r"^\(vars\.UBICLOUD_RUNNERS\s*==\s*'off'\s*\|\|\s*"
+    r"github\.event\.pull_request\.head\.repo\.fork\s*\|\|\s*"
     r"github\.event\.pull_request\.user\.login\s*==\s*'dependabot\[bot\]'\)$"
+)
+
+
+#: The estate's runner switch on its own, for lanes with no fork arm.
+SWITCH_CONDITION_RE: re.Pattern[str] = re.compile(
+    r"^vars\.UBICLOUD_RUNNERS\s*==\s*'off'$"
 )
 
 
@@ -234,6 +241,7 @@ def _recognized_condition(condition: str) -> bool:
         EVENT_CONDITION_RE.match(condition) is not None
         or HEAD_REPO_CONDITION_RE.match(condition) is not None
         or HOSTED_CONDITION_RE.match(condition) is not None
+        or SWITCH_CONDITION_RE.match(condition) is not None
     )
 
 

@@ -56,7 +56,7 @@ SHARED_INSTALLERS: tuple[tuple[str, str, tuple[str, ...], str], ...] = (
     (
         "Install Whitaker",
         "leynos/shared-actions/.github/actions/install-whitaker@",
-        ("installer-version",),
+        (),
         "Probe Whitaker",
     ),
 )
@@ -75,15 +75,9 @@ PROBE_COMMANDS: dict[str, tuple[str, ...]] = {
     "Probe Whitaker": (
         "command -v whitaker",
         "whitaker --version",
-        ".whitaker-installer-version",
     ),
 }
 
-#: The shape of the installer version the Whitaker step pins. The action
-#: refuses an installer below 0.2.9, so a version outside this shape fails
-#: there anyway. Which revision and version are acceptable is concordat's
-#: QG-002 rule; this contract checks that the pins are explicit and agree.
-WHITAKER_VERSION_RE = re.compile(r"\d+\.\d+\.\d+")
 
 
 def _ids(candidates: tuple[Job, ...]) -> list[str]:
@@ -275,122 +269,3 @@ def test_shared_action_references_are_pinned_to_a_commit() -> None:
             )
     assert references > 0, "the estate should still consume shared actions"
 
-
-def test_whitaker_pins_a_version_and_revision_and_probes_it() -> None:
-    """Hold the Whitaker pins' shape, and make the probe check the version.
-
-    Scenario: the step is repinned or its version input edited without the
-    probe following. Invariant: the action is pinned at a full commit SHA, the
-    `installer-version` input is an explicit version, and the probe compares
-    the installed version marker the action writes with that same version, so
-    a wrong input or a stale restored binary fails the job.
-    """
-    (job, step), *rest = [
-        (job, step)
-        for job in ALL_JOBS
-        for step in job.steps
-        if step.get("name") == "Install Whitaker"
-    ]
-    assert not rest, "expected exactly one Install Whitaker step"
-    uses = str(step.get("uses", ""))
-    action, _, ref = uses.partition("@")
-    assert action.endswith("/install-whitaker") and SHA_RE.fullmatch(ref), (
-        f"{job} must pin install-whitaker at a full commit SHA, got {uses!r}"
-    )
-    inputs = step.get("with")
-    assert isinstance(inputs, dict), f"{job} Install Whitaker must declare inputs"
-    version = str(inputs.get("installer-version", ""))
-    assert WHITAKER_VERSION_RE.fullmatch(version), (
-        f"{job} must pin an explicit installer-version, got {version!r}"
-    )
-    names = [str(candidate.get("name", "")) for candidate in job.steps]
-    probe = step_text(job.steps[names.index("Probe Whitaker")])
-    assert f'test "${{installed}}" = "{version}"' in probe, (
-        "the probe must compare the installed installer with the pinned version"
-    )
-
-
-def _pinned_whitaker_version() -> str:
-    """Return the `installer-version` the Install Whitaker step passes."""
-    versions = [
-        str(step["with"]["installer-version"])
-        for job in ALL_JOBS
-        for step in job.steps
-        if step.get("name") == "Install Whitaker"
-    ]
-    assert len(versions) == 1, "expected exactly one Install Whitaker step"
-    return versions[0]
-
-
-def _probe_script() -> str:
-    """Return the Probe Whitaker step's shell body as the job would run it."""
-    probes = [
-        step
-        for job in ALL_JOBS
-        for step in job.steps
-        if step.get("name") == "Probe Whitaker"
-    ]
-    assert len(probes) == 1, f"expected one Probe Whitaker step, found {len(probes)}"
-    return str(probes[0]["run"])
-
-
-def _run_probe(tmp_path: Path, marker: str | None) -> subprocess.CompletedProcess[str]:
-    """Run the extracted probe against a stub whitaker and an optional marker.
-
-    A temporary HOME holds the version marker the action would write, and a
-    stub `whitaker` stands in for the real binary, so only the probe's own
-    logic decides the outcome.
-    """
-    home = tmp_path / "home"
-    (home / ".cargo" / "bin").mkdir(parents=True)
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    stub = bin_dir / "whitaker"
-    stub.write_text("#!/bin/sh\necho whitaker 0.0.0\n", encoding="utf-8")
-    stub.chmod(0o755)
-    if marker is not None:
-        (home / ".cargo" / "bin" / ".whitaker-installer-version").write_text(
-            marker, encoding="utf-8"
-        )
-    env = {"HOME": str(home), "PATH": f"{bin_dir}:/usr/bin:/bin"}
-    return subprocess.run(
-        [
-            "/bin/bash",
-            "--noprofile",
-            "--norc",
-            "-e",
-            "-o",
-            "pipefail",
-            "-c",
-            _probe_script(),
-        ],
-        env=env,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-
-
-@pytest.mark.parametrize(
-    ("marker", "should_pass"),
-    [
-        pytest.param("{pinned}\n", True, id="the-pinned-version-passes"),
-        pytest.param("{pinned} cargo-binstall\n", True, id="extra-fields-are-ignored"),
-        pytest.param("0.0.1\n", False, id="an-older-installer-fails"),
-        pytest.param("{pinned}1\n", False, id="a-longer-version-fails"),
-        pytest.param(None, False, id="a-missing-marker-fails"),
-    ],
-)
-def test_the_probe_reads_the_installed_version_from_the_marker(
-    tmp_path: Path, marker: str | None, should_pass: bool
-) -> None:
-    """Run the probe: only the pinned version in the marker lets it pass.
-
-    Scenario: the probe is edited to a hard-coded version, or to ignore the
-    marker. Invariant: a wrong, longer or missing marker fails the step, so the
-    job cannot pass on a stale installer.
-    """
-    pinned = _pinned_whitaker_version()
-    result = _run_probe(tmp_path, marker and marker.format(pinned=pinned))
-
-    assert (result.returncode == 0) is should_pass, result

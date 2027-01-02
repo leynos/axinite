@@ -25,8 +25,10 @@ import typing as typ
 from collections import abc
 
 import pytest
+from _fork_lanes import runs_on_scalar
+from _runs_on import conditional_runs_on_arms
 from _workflow_files import jobs
-from _workflow_policy import Job
+from _workflow_policy import SWITCH_CONDITION, Job
 
 ALL_JOBS: tuple[Job, ...] = tuple(jobs())
 
@@ -304,7 +306,14 @@ def test_setup_rust_owns_the_compiler_cache(job: Job) -> None:
 @pytest.mark.parametrize("job", WRAPPED, ids=_ids(WRAPPED))
 def test_each_job_demands_the_backend_its_placement_allows(job: Job) -> None:
     """`ubicloud` fails a proxy-less job loudly; `any` spares a hosted arm."""
-    expected = expected_expect_cache(job.runner_labels)
+    # A lane that leaves Ubicloud only by the runner switch keeps the guard
+    # for the runs that stay there.
+    chain = conditional_runs_on_arms(runs_on_scalar(job)) or ()
+    expected = (
+        f"${{{{ {SWITCH_CONDITION} && 'any' || 'ubicloud' }}}}"
+        if chain and chain[0][0] == SWITCH_CONDITION
+        else expected_expect_cache(job.runner_labels)
+    )
     inputs = _setup(job).get("with") or {}
     assert isinstance(inputs, dict)
     assert inputs.get("expect-cache") == expected, (

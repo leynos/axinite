@@ -119,7 +119,7 @@ def test_baseline_runs_compile_contracts_for_every_coverage_configuration(
     )
 
 
-def test_pull_request_ratchet_runs_compile_contracts_before_coverage(
+def test_pull_request_ratchet_keeps_the_compile_contract_selection(
     estate: Estate,
 ) -> None:
     """The PR ratchet and baseline retain the same libSQL contract selection."""
@@ -132,10 +132,6 @@ def test_pull_request_ratchet_runs_compile_contracts_before_coverage(
             f"PR compile contracts must use the ratchet's libSQL selection; "
             f"missing {required!r} in {command!r}"
         )
-    coverage = _job(estate, "codescene-coverage.yml", "coverage-check")
-    assert "compile-contracts" in _needs(coverage), (
-        "the pull-request coverage lane must wait for compile-contract tests"
-    )
 
 
 def test_windows_still_runs_the_non_unix_startup_fixture(estate: Estate) -> None:

@@ -57,6 +57,12 @@ jobs:
         # carries no fetching setup script: tests/workflow_contracts requires a
         # nextest run to spawn no second Cargo command.
         run: cargo fetch --locked
+      - name: Prepare the nested compile-contract fixtures
+        # trybuild's generated project compiles the dependency tree. Build it
+        # here, outside nextest's per-test timer, with the features below.
+        run: >-
+          make prepare-nested-tests
+          TEST_FEATURES="--no-default-features --features libsql,test-helpers"
       - name: Run compile-contract tests
         run: >-
           cargo nextest run --workspace --no-default-features
@@ -69,19 +75,11 @@ jobs:
   coverage-check:
     name: Coverage Ratchet
     if: github.event_name == 'pull_request'
-    # A pull request from a fork cannot obtain an Ubicloud
-    # runner, so it falls back to a GitHub-hosted one. Branch
-    # pull requests, which are the ones a maintainer waits on,
-    # keep the paid shape.
-    # Dependabot pull requests run on the hosted pool too (free on a public
-    # repository). The author is tested, not the actor, which changes when
-    # someone else pushes to the branch.
-    runs-on: >-
-      ${{ (github.event.pull_request.head.repo.fork
-      || github.event.pull_request.user.login == 'dependabot[bot]')
-      && 'ubuntu-latest' || 'ubicloud-standard-4' }}
+    # GitHub-hosted: the check is not required and nobody waits on it, and
+    # hosted minutes cost nothing on a public repository. `coverage.yml`
+    # publishes the baseline to GitHub's cache for it.
+    runs-on: ubuntu-latest
     timeout-minutes: 90
-    needs: [compile-contracts]
     env:
       # sccache is the sole owner of compiler output: no cache step archives a
       # target tree. `setup-rust` names the wrapper, starts the server and
@@ -196,7 +194,7 @@ jobs:
           # `.cargo/config.toml`, so coverage keeps neither `-Zthreads=8` nor
           # `mold`; the instrumentation flags are added on top of it.
           RUSTFLAGS: ''
-        uses: leynos/shared-actions/.github/actions/generate-coverage@dbe2e22ceaf498d85512679ccded38be9dbe7777
+        uses: leynos/shared-actions/.github/actions/generate-coverage@1b303411d7a667fb0e0054bdc97cb19a9ccc15da
         with:
           features: libsql,test-helpers
           with-default-features: 'false'

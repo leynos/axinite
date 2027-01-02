@@ -116,14 +116,6 @@ REVIEWED_SHAPES: dict[tuple[str, str], tuple[str, str]] = {
         "ubicloud-standard-4",
         "compiles the workspace under three feature shapes, 315 s on the widest leg",
     ),
-    ("codescene-coverage.yml", "coverage-check"): (
-        "ubicloud-standard-4",
-        (
-            "off the critical path, so it takes the cheaper shape: 683 s at half "
-            "the rate beats 455 s at full, and it peaked at 7,311 MiB of 15,991, "
-            "or 46 %"
-        ),
-    ),
     ("coverage.yml", "coverage"): (
         "ubicloud-standard-4",
         "two-shape instrumented workspace; both Postgres test runs use embedded clusters",

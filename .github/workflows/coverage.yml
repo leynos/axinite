@@ -120,6 +120,10 @@ jobs:
         # resolve them while holding the shared package-cache lock.
         run: cargo fetch --locked
 
+      - name: Prepare the nested compile-contract fixtures
+        # trybuild's generated project compiles the dependency tree. Build it
+        # here, outside nextest's per-test timer, with the features below.
+        run: make prepare-nested-tests TEST_FEATURES="${{ matrix.flags }}"
       - name: Run compile-contract tests
         run: >-
           cargo nextest run --workspace ${{ matrix.flags }} --profile ci
@@ -130,7 +134,9 @@ jobs:
 
   coverage:
     name: Coverage (${{ matrix.name }})
-    runs-on: ubicloud-standard-4
+    # ubuntu-24.04, not -latest: on 26.04 the embedded PostgreSQL cannot load
+    # libxml2.so.2.
+    runs-on: ${{ vars.UBICLOUD_RUNNERS == 'off' && 'ubuntu-24.04' || 'ubicloud-standard-4' }}
     timeout-minutes: 90
     permissions:
       contents: read
@@ -150,7 +156,10 @@ jobs:
           - name: default
             flags: "--features embedded-postgres"
     steps:
+      # Ubicloud images have the disk room and clang already; only the hosted
+      # fallback needs these two steps.
       - name: Free disk space
+        if: runner.environment == 'github-hosted'
         uses: jlumbroso/free-disk-space@ceedf095f4ec1a097402bc6bd80831f2e1a6fde6
         with:
           tool-cache: false
@@ -175,6 +184,7 @@ jobs:
       # including the clang `.cargo/config.toml` names as the Linux linker.
       # Reinstall it (as test.yml does) so the host build scripts link.
       - name: Install clang
+        if: runner.environment == 'github-hosted'
         run: sudo apt-get update && sudo apt-get install -y clang
 
       # sccache belongs to setup-rust: it exports Ubicloud's cache-proxy
@@ -193,9 +203,9 @@ jobs:
           rustflags: ''
           cache-provider: external
           install-binstall: 'false'
-          # Ubicloud only, so a missing cache proxy fails the job rather
-          # than letting it compile against local disk unnoticed.
-          expect-cache: ubicloud
+          # Ubicloud normally, so a missing cache proxy fails the job. Hosted,
+          # with no proxy, when the runner switch is off.
+          expect-cache: ${{ vars.UBICLOUD_RUNNERS == 'off' && 'any' || 'ubicloud' }}
       # The pinned `mold` (tools/mold/VERSION, verified against
       # tools/mold/SHA256SUMS) and the toolchain's components and targets,
       # before anything compiles. Unconditional: `.cargo/config.toml` names
@@ -296,6 +306,18 @@ jobs:
           disable_search: true
           use_oidc: true
           fail_ci_if_error: true
+      # `tests` does not run on a push, so nothing else on main writes its
+      # build to the Ubicloud compiler cache and every new pull request
+      # compiled it cold. The default leg has the same features. It runs before
+      # the sccache report, which must sit directly before the telemetry finish,
+      # so that leg's reported hit rate includes the warm-up.
+      - name: Warm the Tests lane's compiler cache
+        if: matrix.name == 'default'
+        continue-on-error: true
+        timeout-minutes: 20
+        run: >-
+          make warm-test-cache NEXTEST_PROFILE=ci
+          TEST_FEATURES="--features embedded-postgres --features test-helpers"
       # Report the hit rate so a wrapper that is silently doing nothing shows
       # up in the job summary rather than only in the duration.
       - name: Report sccache statistics
@@ -329,7 +351,9 @@ jobs:
             }}-${{ hashFiles('**/Cargo.lock') }}
   coverage-libsql:
     name: Coverage (libsql-only)
-    runs-on: ubicloud-standard-4
+    # ubuntu-24.04, not -latest: on 26.04 the embedded PostgreSQL cannot load
+    # libxml2.so.2.
+    runs-on: ${{ vars.UBICLOUD_RUNNERS == 'off' && 'ubuntu-24.04' || 'ubicloud-standard-4' }}
     timeout-minutes: 90
     # The one job that reaches CodeScene, so the one that declares the
     # environment holding the token: its branch policy admits `main` alone.
@@ -345,7 +369,10 @@ jobs:
       # sccache cannot cache incremental compilation.
       CARGO_INCREMENTAL: "0"
     steps:
+      # Ubicloud images have the disk room and clang already; only the hosted
+      # fallback needs these two steps.
       - name: Free disk space
+        if: runner.environment == 'github-hosted'
         uses: jlumbroso/free-disk-space@ceedf095f4ec1a097402bc6bd80831f2e1a6fde6
         with:
           tool-cache: false
@@ -370,6 +397,7 @@ jobs:
       # including the clang `.cargo/config.toml` names as the Linux linker.
       # Reinstall it (as test.yml does) so the host build scripts link.
       - name: Install clang
+        if: runner.environment == 'github-hosted'
         run: sudo apt-get update && sudo apt-get install -y clang
 
       # sccache belongs to setup-rust: it exports Ubicloud's cache-proxy
@@ -388,9 +416,9 @@ jobs:
           rustflags: ''
           cache-provider: external
           install-binstall: 'false'
-          # Ubicloud only, so a missing cache proxy fails the job rather
-          # than letting it compile against local disk unnoticed.
-          expect-cache: ubicloud
+          # Ubicloud normally, so a missing cache proxy fails the job. Hosted,
+          # with no proxy, when the runner switch is off.
+          expect-cache: ${{ vars.UBICLOUD_RUNNERS == 'off' && 'any' || 'ubicloud' }}
       # The pinned `mold` (tools/mold/VERSION, verified against
       # tools/mold/SHA256SUMS) and the toolchain's components and targets,
       # before anything compiles. Unconditional: `.cargo/config.toml` names
@@ -466,7 +494,7 @@ jobs:
           # `.cargo/config.toml`, so coverage keeps neither `-Zthreads=8` nor
           # `mold`; the instrumentation flags are added on top of it.
           RUSTFLAGS: ''
-        uses: leynos/shared-actions/.github/actions/generate-coverage@dbe2e22ceaf498d85512679ccded38be9dbe7777
+        uses: leynos/shared-actions/.github/actions/generate-coverage@1b303411d7a667fb0e0054bdc97cb19a9ccc15da
         with:
           features: libsql,test-helpers
           with-default-features: 'false'
@@ -485,6 +513,11 @@ jobs:
           baseline-rust-file: .coverage-baseline.rust.nightly-2026-10-16
           publish-artefact: 'false'
           cache-provider: external
+          # The pull-request ratchet runs GitHub-hosted and reads GitHub's
+          # cache, which this Ubicloud job cannot write. Hand the figure to
+          # `coverage-baseline` instead of saving it here.
+          publish-baseline: never
+          baseline-artefact-name: coverage-baseline-handover
 
       # Whether the token exists, decided without putting it in any step's
       # environment. The expression is evaluated to `true` or `false` before
@@ -513,7 +546,7 @@ jobs:
         if: >-
           steps.codescene-token.outputs.available == 'true' &&
           github.ref == 'refs/heads/main'
-        uses: leynos/shared-actions/.github/actions/upload-codescene-coverage@dbe2e22ceaf498d85512679ccded38be9dbe7777
+        uses: leynos/shared-actions/.github/actions/upload-codescene-coverage@1b303411d7a667fb0e0054bdc97cb19a9ccc15da
         with:
           format: lcov
           mode: upload
@@ -540,6 +573,24 @@ jobs:
         uses: leynos/shared-actions/.github/actions/ci-telemetry-finish@2db760517e882ca44cf8fdaafd9c1eaff528e7f2
         with:
           sccache-status: ${{ steps.setup-rust.outputs.sccache-status }}
+  coverage-baseline:
+    name: Coverage ratchet baseline
+    needs: [coverage-libsql]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Start CI telemetry
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-start@2db760517e882ca44cf8fdaafd9c1eaff528e7f2
+      - name: Publish the ratchet baseline
+        uses: leynos/shared-actions/.github/actions/publish-coverage-baseline@1b303411d7a667fb0e0054bdc97cb19a9ccc15da
+        with:
+          artefact-name: coverage-baseline-handover
+          baseline-rust-file: .coverage-baseline.rust.nightly-2026-10-16
+      - name: Report CI telemetry
+        if: always()
+        uses: leynos/shared-actions/.github/actions/ci-telemetry-finish@2db760517e882ca44cf8fdaafd9c1eaff528e7f2
   codecov-libsql:
     name: Codecov (libsql-only)
     runs-on: ubuntu-latest
@@ -571,7 +622,9 @@ jobs:
         uses: leynos/shared-actions/.github/actions/ci-telemetry-finish@2db760517e882ca44cf8fdaafd9c1eaff528e7f2
   e2e-coverage:
     name: E2E Coverage
-    runs-on: ubicloud-standard-4
+    # ubuntu-24.04, not -latest: on 26.04 the embedded PostgreSQL cannot load
+    # libxml2.so.2.
+    runs-on: ${{ vars.UBICLOUD_RUNNERS == 'off' && 'ubuntu-24.04' || 'ubicloud-standard-4' }}
     timeout-minutes: 60
     permissions:
       contents: read
@@ -610,9 +663,9 @@ jobs:
           rustflags: ''
           cache-provider: external
           install-binstall: 'false'
-          # Ubicloud only, so a missing cache proxy fails the job rather
-          # than letting it compile against local disk unnoticed.
-          expect-cache: ubicloud
+          # Ubicloud normally, so a missing cache proxy fails the job. Hosted,
+          # with no proxy, when the runner switch is off.
+          expect-cache: ${{ vars.UBICLOUD_RUNNERS == 'off' && 'any' || 'ubicloud' }}
       # The pinned `mold` (tools/mold/VERSION, verified against
       # tools/mold/SHA256SUMS) and the toolchain's components and targets,
       # before anything compiles. Unconditional: `.cargo/config.toml` names
@@ -770,6 +823,7 @@ jobs:
     needs:
       - coverage
       - coverage-libsql
+      - coverage-baseline
       - codecov-libsql
       - e2e-coverage
       - compile-contracts
@@ -777,6 +831,7 @@ jobs:
       - run: |
           if [[ "${{ needs.coverage.result }}" != "success" || \
             "${{ needs.coverage-libsql.result }}" != "success" || \
+            "${{ needs.coverage-baseline.result }}" != "success" || \
             "${{ needs.codecov-libsql.result }}" != "success" || \
             "${{ needs.e2e-coverage.result }}" != "success" || \
             "${{ needs.compile-contracts.result }}" != "success" ]]; then

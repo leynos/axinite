@@ -123,10 +123,11 @@ so disabling them keeps the action cache compact and prevents "No space left on
 device" failures on hosted runners.
 
 Disk space is also managed explicitly before each build with the
-`jlumbroso/free-disk-space` action. That action removes large optional packages
-(Android SDK, .NET, and Haskell toolchains) before the compile step begins. CI
-no longer trims `target` before saving a cache, because CI no longer archives
-`target` at all; see "Cache ownership" below.
+`jlumbroso/free-disk-space` action on GitHub-hosted runners only; Ubicloud
+images have the room. That action removes large optional packages (Android SDK,
+.NET, and Haskell toolchains) before the compile step begins. CI no longer trims
+`target` before saving a cache, because CI no longer archives `target` at all;
+see "Cache ownership" below.
 
 The `gag` crate appears as a `[dev-dependencies]` entry in `Cargo.toml`. It
 provides `gag::BufferRedirect::stdout()` to capture standard output in tests
@@ -182,12 +183,15 @@ contributor sees; on `schedule` those jobs run on `ubuntu-latest` instead, and
 `tests/workflow_contracts/scheduled_placement_test.py` fails if they stop doing
 so. The affected rows are marked. Every row that a `pull_request` can dispatch
 also falls back to `ubuntu-latest` for a pull request from a fork, which cannot
-obtain an Ubicloud runner at all; see "The fork fallback" below.
+obtain an Ubicloud runner at all; see "The fork fallback" below. With the
+`UBICLOUD_RUNNERS` variable set to `off`, every row runs GitHub-hosted.
+`codescene-coverage.yml` `coverage-check` is not in the table: it always runs on
+`ubuntu-latest`.
 
 | Class                                  | Jobs                                                                                                                              | Runner                                                                                        |
 | -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
 | Build and test                         | `coverage.yml` `coverage` (two matrix legs), `coverage.yml` `coverage-libsql`, `coverage.yml` `e2e-coverage`                      | `ubicloud-standard-4`                                                                         |
-| Build and test, fork-dependent         | `code_style.yml` `clippy`, `codescene-coverage.yml` `coverage-check`                                                              | `ubicloud-standard-4` on a branch pull request, `ubuntu-latest` on a fork's                   |
+| Build and test, fork-dependent         | `code_style.yml` `clippy`                                                                                                         | `ubicloud-standard-4` on a branch pull request, `ubuntu-latest` on a fork's                   |
 | Build and test, fork-dependent, small  | `code_style.yml` `format`                                                                                                         | `ubicloud-standard-2` on a branch pull request, `ubuntu-latest` on a fork's                   |
 | Build and test, event-dependent        | `test.yml` `tests` (not on `push`), `test.yml` `wasm-wit-compat`                                                                  | `ubicloud-standard-4` on a developer event, `ubuntu-latest` on `schedule`                     |
 | Build and test, event-dependent, small | `test.yml` `telegram-tests`, `test.yml` `github-tool-tests`                                                                       | `ubicloud-standard-2` on a developer event, `ubuntu-latest` on `schedule`                     |
@@ -836,10 +840,12 @@ Each call passes four inputs besides the pin, and each is load-bearing:
 - `install-binstall: 'false'`, because the jobs that need `cargo-binstall`
   install their pinned release through `taiki-e/install-action`.
 - `expect-cache`, from the job's placement. A job that can land on a
-  GitHub-hosted runner, through a schedule arm or a fork fallback, passes
-  `any`, and there the action picks local disk. A job that runs only on
-  Ubicloud passes `ubicloud`, so a missing proxy fails it rather than letting
-  it compile unnoticed against local disk.
+  GitHub-hosted runner, through a schedule arm, a fork fallback or the runner
+  switch, passes `any`, and there the action picks local disk. A job that runs
+  only on Ubicloud passes `ubicloud`, so a missing proxy fails it rather than
+  letting it compile unnoticed against local disk. A job that leaves Ubicloud
+  only by the runner switch passes `ubicloud` while the switch is on and `any`
+  when it is off.
 
 `tests/workflow_contracts/sccache_test.py` holds every compiling Ubicloud job
 to this. It requires one pinned `setup-rust` call with sccache on, the id
@@ -985,8 +991,11 @@ ratchet.
   `with-ratchet: 'true'` and `publish-artefact: 'false'`. It fails when
   coverage falls below the stored baseline, and it holds no token. The file
   keeps its old name so the contracts and this guide stay stable.
+- The ratchet runs on a GitHub-hosted runner, which reads GitHub's cache, not
+  Ubicloud's. So `coverage-libsql` hands its figure to the hosted
+  `coverage-baseline` job, which saves the baseline there.
 - `coverage.yml` is the one publisher and `coverage-libsql` is its one
-  baseline writer. It runs `generate-coverage` with exactly the lane's
+  baseline measurer. It runs `generate-coverage` with exactly the lane's
   selection, so the baseline it saves on a push to `main` measures what the
   pull requests are compared on, and only that job uploads to CodeScene. It is
   a job of its own, not a matrix leg of `coverage`, because the CV-005 library
@@ -1025,7 +1034,7 @@ ratchet.
   neither the upload nor the baseline: the Dependabot merge commits on `main`
   have no `coverage.yml` push run. That is a known exception. A dispatch on
   `main` re-runs the upload, but `generate-coverage` saves the baseline only
-  for a push to `main` (`publish-baseline: auto`), so a dispatch leaves the
+  for a push to `main` (`publish-coverage-baseline`), so a dispatch leaves the
   baseline where the last push put it. No schedule is added, and no trigger
   exists to close the gap.
 - Both shared actions are pinned to a full commit SHA (the CV-005 library for
@@ -1682,8 +1691,8 @@ removes `.cargo/config.toml` before its first compile.
 
 Docker images use the stable `rust:` base images specified by their Dockerfiles
 and do not use the nightly toolchain or the development standard.
-`.dockerignore` excludes `.cargo/` and `rust-toolchain.toml` so that
-`Dockerfile.worker`'s `COPY . .` cannot hand them to the build.
+`.dockerignore` excludes `.cargo/` and `rust-toolchain.toml`, and both
+Dockerfiles copy an explicit list of paths, so neither file reaches the build.
 
 ### Cranelift
 
@@ -1937,27 +1946,42 @@ caller-supplied full-command override. When it is unset, the Makefile invokes
 the resolved Cargo executable with `CARGO_AUDIT_SUBCOMMAND`, which defaults to
 `audit`; set that variable to change only the audit subcommand.
 
+### YAML and workflow linting
+
+`make lint` runs `make yamllint`, which lints every tracked YAML file strictly,
+and `make actionlint`. `.yamllint.yml` extends the estate base in
+`.yamllint-estate.yml`. CI installs both tools with the shared
+`install-yaml-lint` action.
+
+### The runner switch
+
+Setting the repository variable `UBICLOUD_RUNNERS` to `off` moves every
+Ubicloud job to a GitHub-hosted runner. Unset, jobs stay on Ubicloud.
+
 ### Whitaker linting
 
 `make lint` runs both `make lint-clippy` and `make lint-whitaker`. The latter
-uses the Whitaker Dylint suite, so install the pinned `whitaker-installer`
-version before running the complete lint gate. When `cargo-binstall` is
-available, use:
+uses the Whitaker Dylint suite, so install `whitaker-installer` before running
+the complete lint gate. Release 0.4.1 is published on GitHub and not on
+crates.io, so take the local installer from
+<https://github.com/leynos/whitaker/releases/tag/v0.4.1>. To install from
+crates.io instead, take the newest version published there. When
+`cargo-binstall` is available, use:
 
 ```bash
-cargo binstall --no-confirm --locked whitaker-installer@0.2.12
+cargo binstall --no-confirm --locked whitaker-installer
 ```
 
-Otherwise, install the same release from crates.io:
+Otherwise, build it:
 
 ```bash
-cargo install --locked whitaker-installer --version 0.2.12
+cargo install --locked whitaker-installer
 ```
 
 Run `whitaker-installer` once after installation to provision the suite, then
 run `make lint` or `make lint-whitaker`. CI installs Whitaker through the shared
-`install-whitaker` action and passes `installer-version: '0.2.12'`, so the
-tool's behaviour remains reproducible across workflow runs.
+`install-whitaker` action, which pins the installer release that goes with its
+commit.
 
 Cognitive complexity is gated by Whitaker, not by Clippy. Clippy's
 `cognitive_complexity` scores code after macro expansion, so it counts
@@ -4524,16 +4548,18 @@ integration target before nextest starts the test process.
 
 `tests/trybuild.rs` also holds `a_nested_fixture_preparation`, the preparation
 test the concordat NC-010 rule looks for (the name ends in
-`nested_fixture_preparation`). It runs one small fixture so that trybuild's
-cold dependency build lands in a test of its own, and the contract sessions
-start from a built tree. Under nextest the leading `a_` makes it sort first,
-and the serial group runs the tests one at a time; plain `cargo test` runs them
-in parallel and gives no ordering guarantee, so there the first session to take
-trybuild's lock pays the cold build. Because it pays what the database-surface
-session used to pay, it shares that session's 2,400-second override. A cold run
-measured 527 s for it and about 36 s for each contract session; a warm run
-measured 11 s for it. It runs under the same features as the sessions because
-trybuild reads the features from the build that produced the test binary.
+`nested_fixture_preparation`). It runs one small fixture, which pays for
+trybuild's cold dependency build. `make prepare-nested-tests` runs it alone with
+`cargo test`, which has no per-test timer, under the features of the nextest
+run that follows. `make test-workspace` does so under every profile but
+`default`, and both `compile-contracts` jobs do so before their nextest step.
+The test runs again under nextest, warm, with the shared allowance. A cold
+preparation has taken 1,496 seconds and a warm one 233 seconds.
+
+`tests` does not run on a push, so the default leg of `coverage.yml` `coverage`
+ends with `make warm-test-cache`, which compiles that lane's test binaries and
+the nested project into main's Ubicloud compiler cache. The step may fail, and
+stops after 20 minutes.
 
 The `compile-contracts` test group sets `max-threads = 1`. The `default` and
 `ci` overrides assign both required binaries to this group, and `coverage`
@@ -5306,14 +5332,14 @@ an override. It also runs the staged `axinite --no-db doctor`, which must report
 timings under the tool limit.
 
 Two hosted lanes cover the pair. The `monty-helper-tests` job in
-`.github/workflows/test.yml` runs `make test-monty-helper`, `test-monty-bdd`,
-and `test-monty-e2e`; it takes `ubicloud-standard-4` for a branch pull request
-and `ubuntu-latest` for a scheduled run, a fork pull request, or Dependabot,
-matching the repository's runner-placement rule. The `docker-build` job builds
-`Dockerfile.worker`, runs the image's own `axinite --no-db doctor`, and
-requires the same pass line, which exercises a permitted tool round trip and
-parent-mediated callback mediation inside the shipped image rather than process
-startup alone.
+`.github/workflows/test.yml` runs `make test-monty-helper` and `test-monty-e2e`
+(the `tests` job already runs the behaviour scenarios); it takes
+`ubicloud-standard-4` for a branch pull request and `ubuntu-latest` for a
+scheduled run, a fork pull request, or Dependabot, matching the repository's
+runner-placement rule. The `docker-build` job builds `Dockerfile.worker`, runs
+the image's own `axinite --no-db doctor`, and requires the same pass line,
+which exercises a permitted tool round trip and parent-mediated callback
+mediation inside the shipped image rather than process startup alone.
 
 The five `exec_code` integration crates and the `drift` bridge test are listed
 in `dylint.toml`'s `[no_std_fs_operations] excluded_crates`. The integration

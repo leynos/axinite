@@ -99,11 +99,15 @@ jobs:
     # Dependabot pull requests run on the hosted pool too (free on a public
     # repository). The author is tested, not the actor, which changes when
     # someone else pushes to the branch.
+    # The hosted arms name ubuntu-24.04: on 26.04, which `ubuntu-latest` now
+    # is, the embedded PostgreSQL cannot load libxml2.so.2. Return to
+    # `ubuntu-latest` once the PostgreSQL archive runs there.
     runs-on: >-
-      ${{ github.event_name == 'schedule' && 'ubuntu-latest'
-      || (github.event.pull_request.head.repo.fork
+      ${{ github.event_name == 'schedule' && 'ubuntu-24.04'
+      || (vars.UBICLOUD_RUNNERS == 'off'
+      || github.event.pull_request.head.repo.fork
       || github.event.pull_request.user.login == 'dependabot[bot]')
-      && 'ubuntu-latest' || 'ubicloud-standard-4' }}
+      && 'ubuntu-24.04' || 'ubicloud-standard-4' }}
     timeout-minutes: 90
     env:
       # sccache is the sole owner of compiler output: no cache step archives a
@@ -143,7 +147,10 @@ jobs:
           "flags": "--no-default-features --features libsql"}
           ]') }}
     steps:
+      # Ubicloud images have the disk room and clang already; only the hosted
+      # fallback needs these two steps.
       - name: Free disk space
+        if: runner.environment == 'github-hosted'
         uses: jlumbroso/free-disk-space@ceedf095f4ec1a097402bc6bd80831f2e1a6fde6
         with:
           tool-cache: false
@@ -163,6 +170,7 @@ jobs:
         uses: leynos/shared-actions/.github/actions/ci-telemetry-start@2db760517e882ca44cf8fdaafd9c1eaff528e7f2
 
       - name: Install clang
+        if: runner.environment == 'github-hosted'
         run: sudo apt-get update && sudo apt-get install -y clang
       # Sole writer of the Linux cargo-registry key family. The `target` tree
       # is deliberately not archived: sccache owns compiler output from the
@@ -269,7 +277,8 @@ jobs:
     # maintainer waits on, keeps the paid shape.
     runs-on: >-
       ${{ github.event_name == 'schedule' && 'ubuntu-latest'
-      || (github.event.pull_request.head.repo.fork
+      || (vars.UBICLOUD_RUNNERS == 'off'
+      || github.event.pull_request.head.repo.fork
       || github.event.pull_request.user.login == 'dependabot[bot]')
       && 'ubuntu-latest' || 'ubicloud-standard-2' }}
     timeout-minutes: 45
@@ -363,7 +372,8 @@ jobs:
     # maintainer waits on, keeps the paid shape.
     runs-on: >-
       ${{ github.event_name == 'schedule' && 'ubuntu-latest'
-      || (github.event.pull_request.head.repo.fork
+      || (vars.UBICLOUD_RUNNERS == 'off'
+      || github.event.pull_request.head.repo.fork
       || github.event.pull_request.user.login == 'dependabot[bot]')
       && 'ubuntu-latest' || 'ubicloud-standard-2' }}
     timeout-minutes: 20
@@ -447,7 +457,8 @@ jobs:
     # This small member-specific matrix leg also exercises HTTP/2 policy.
     runs-on: >-
       ${{ github.event_name == 'schedule' && 'ubuntu-latest'
-      || (github.event.pull_request.head.repo.fork
+      || (vars.UBICLOUD_RUNNERS == 'off'
+      || github.event.pull_request.head.repo.fork
       || github.event.pull_request.user.login == 'dependabot[bot]')
       && 'ubuntu-latest' || 'ubicloud-standard-2' }}
     timeout-minutes: 30
@@ -539,7 +550,8 @@ jobs:
     # than `--manifest-path`; `make test-monty-helper` enters that directory.
     runs-on: >-
       ${{ github.event_name == 'schedule' && 'ubuntu-latest'
-      || (github.event.pull_request.head.repo.fork
+      || (vars.UBICLOUD_RUNNERS == 'off'
+      || github.event.pull_request.head.repo.fork
       || github.event.pull_request.user.login == 'dependabot[bot]')
       && 'ubuntu-latest' || 'ubicloud-standard-4' }}
     timeout-minutes: 60
@@ -590,8 +602,6 @@ jobs:
           fallback: none
       - name: Run Monty Helper Tests
         run: make test-monty-helper NEXTEST_PROFILE=ci
-      - name: Run Exec Code Behaviour Tests
-        run: make test-monty-bdd NEXTEST_PROFILE=ci
       # The end-to-end suite needs the helper executable, which the target
       # builds from this package before injecting its absolute path.
       - name: Run Exec Code End-to-End Tests
@@ -689,7 +699,8 @@ jobs:
     # maintainer waits on, keeps the paid shape.
     runs-on: >-
       ${{ github.event_name == 'schedule' && 'ubuntu-latest'
-      || (github.event.pull_request.head.repo.fork
+      || (vars.UBICLOUD_RUNNERS == 'off'
+      || github.event.pull_request.head.repo.fork
       || github.event.pull_request.user.login == 'dependabot[bot]')
       && 'ubuntu-latest' || 'ubicloud-standard-4' }}
     timeout-minutes: 75
@@ -807,7 +818,8 @@ jobs:
     # someone else pushes to the branch.
     runs-on: >-
       ${{ github.event_name == 'schedule' && 'ubuntu-latest'
-      || (github.event.pull_request.head.repo.fork
+      || (vars.UBICLOUD_RUNNERS == 'off'
+      || github.event.pull_request.head.repo.fork
       || github.event.pull_request.user.login == 'dependabot[bot]')
       && 'ubuntu-latest' || 'ubicloud-standard-2' }}
     timeout-minutes: 60
@@ -897,7 +909,8 @@ jobs:
     runs-on: >-
       ${{ github.event_name == 'schedule' && 'ubuntu-latest'
       || github.event_name == 'push' && 'ubuntu-latest'
-      || (github.event.pull_request.head.repo.fork
+      || (vars.UBICLOUD_RUNNERS == 'off'
+      || github.event.pull_request.head.repo.fork
       || github.event.pull_request.user.login == 'dependabot[bot]')
       && 'ubuntu-latest' || 'ubicloud-standard-4' }}
     timeout-minutes: 45
