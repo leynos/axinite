@@ -220,16 +220,15 @@ to run and waited up to 1,495, 2,098 and 734 seconds to start. The scheduled
 `audit.yml` `audit` waited one or two seconds, so it stays hosted.
 `tests/workflow_contracts/_utility_jobs.py` names the moved jobs with their
 measurements, and `runner_placement_test.py` requires each to hold its smallest
-shape and to build nothing. They are exempt from the resource sampler below,
-which exists to decide a resize, because a job already on the smallest shape
-has none to make. `regression-test` runs on `pull_request`, so it takes the
-fork fallback; the labelling jobs run on `pull_request_target`, which runs in
-this repository's context for a fork too. `classify` checks out the base
-branch, never the fork's code, and `scope` checks out nothing, since
-`actions/labeler` reads the changed paths through the API. Each utility job
-states its token's `permissions` rather than inheriting the repository default,
-and no checkout in one keeps its credentials; `runner_placement_test.py`
-asserts both.
+shape and to build nothing. They are exempt from the telemetry below, which
+exists to decide a resize, because a job already on the smallest shape has none
+to make. `regression-test` runs on `pull_request`, so it takes the fork
+fallback; the labelling jobs run on `pull_request_target`, which runs in this
+repository's context for a fork too. `classify` checks out the base branch,
+never the fork's code, and `scope` checks out nothing, since `actions/labeler`
+reads the changed paths through the API. Each utility job states its token's
+`permissions` rather than inheriting the repository default, and no checkout in
+one keeps its credentials; `runner_placement_test.py` asserts both.
 
 `code_style.yml` `format` is the one deliberate exception, and the contract
 encodes it by counting `cargo fmt` as qualifying. The job compiles nothing:
@@ -281,7 +280,7 @@ The only expected differences are the WASM gating, registry checksum patching,
 spelling edits, and the action version bumps. Preserve those hand-maintained
 jobs and patches in the tracked file, and discard the scratch output.
 
-#### Runner shape, and the sampler that justifies it
+#### Runner shape, and the telemetry that justifies it
 
 Placement decides whether a job runs on a paid runner. Shape decides how much
 that minute costs, and the two are separate decisions. Every Linux job used to
@@ -318,15 +317,16 @@ the number that decided it. `docker-build` at 1.60x and `coverage-check` at
 1.50x are off the critical path and stay on the cheaper shape, at 35% and 46%
 of memory. `format` first went the other way: it reached 6,741 MiB of its 7,940
 MiB rendering Mermaid through a headless browser, so it sat on `standard-4`.
-Mermaid now renders through `merman-cli`, and the sampler measured a 1,894 MiB
-peak on `standard-2` itself (run 47458935721; 4,040 MiB on a later run, still
-51% of the shape), so `format` moved to `standard-2` on 4 December 2026. The
-minimum supported Rust version (MSRV) check, `msrv`, moved the same day, at a
-4,029 MiB peak (run 47093301625), and peaked at 3,929 MiB on its first run on
-the shape, because it is off the critical path and under 60% of the shape.
-Those peaks were warm: every Rust compile was a cache hit. A cold run compiles
-more, so if `msrv` is ever killed for memory, the sampler's report is the
-evidence to move it back to `standard-4`.
+Mermaid now renders through `merman-cli`, and the removed
+`scripts/ci-resource-sampler.sh` measured a 1,894 MiB peak on `standard-2`
+itself (run 47458935721; 4,040 MiB on a later run, still 51% of the shape), so
+`format` moved to `standard-2` on 4 December 2026. The minimum supported Rust
+version (MSRV) check, `msrv`, moved the same day, at a 4,029 MiB peak (run
+47093301625), and peaked at 3,929 MiB on its first run on the shape, because it
+is off the critical path and under 60% of the shape. Those peaks were warm:
+every Rust compile was a cache hit. A cold run compiles more, so if `msrv` is
+ever killed for memory, the telemetry record's peak memory is the evidence to
+move it back to `standard-4`.
 
 `tests/workflow_contracts/runner_sizing_test.py` holds the assignment as an
 explicit table, job by job, with the reason and the wall time it was decided
@@ -337,10 +337,16 @@ the compiler" sizes both wrongly. Changing a shape means changing a reviewed
 line in the same pull request, and the contract fails in both directions if the
 table and the workflows disagree.
 
-Every job on a paid runner carries `scripts/ci-resource-sampler.sh`, started
-after the checkout and reported with `if: always()`. It records the peak memory
-in use and the low-water free disk mark, prints both to the log and writes them
-to the job summary. Two rules make it necessary rather than decorative:
+The jobs in `code_style.yml`, `coverage.yml`, `codescene-coverage.yml`,
+`e2e.yml` and `test.yml` carry the shared `ci-telemetry-start` and
+`ci-telemetry-finish` actions from leynos/shared-actions. The roll-up jobs do
+not, since they only aggregate `needs`. Start runs before the job's ordinary
+work, and finish runs after it with `if: always()`. Together they record the
+busy cores, the peak memory in use and the low-water free disk mark, print one
+`DF12_CI_TELEMETRY` line for the central CI observability collector, and write
+the same numbers to the job summary. A job with `setup-rust` also passes its
+`sccache-status` to finish and reports the statistics through `sccache-report`.
+Two rules make the measurement necessary rather than decorative:
 
 - **Peaks belong to the shape, not the workload.** Cargo scales parallelism with
   the processor count, so a peak measured on one shape does not transfer to
@@ -355,9 +361,9 @@ success-only report loses it. Timeouts are raised before a shape shrinks, never
 after; a smaller shape compiles for longer, and the budget is a hang detector
 sized at roughly three times the measured cold cost, not a target.
 
-Do not run the sampler on a job whose output is a timing. It wakes every ten
-seconds and shells out, which is negligible against a compile and is
-interference in a benchmark.
+Do not run the telemetry on a job whose output is a timing.
+`ci-telemetry-start` samples every ten seconds, which is negligible against a
+compile and is interference in a benchmark.
 
 #### Scheduled work never uses a paid runner
 
@@ -777,12 +783,16 @@ and the contract rejects any older pin.
    `mozilla-actions/sccache-action`, which sets it again as its last act. That
    clobber is why this repository once ran its own `actions/github-script`
    export and never called the action; the action now undoes it itself.
-3. **The evidence.** Each job's `Report sccache statistics` step runs
-   `sccache --show-stats` with `if: always()`, so a failing run still reports,
-   and prints the statistics to the log as well as the job summary, because the
-   summary is not readable through the REST API. It also prints the action's
-   `cache-backend` output, `ubicloud`, `github` or `local`, because
-   `Cache location` reads `ghac` for the proxy and GitHub's own service alike.
+3. **The evidence.** Each job's `Report sccache statistics` step calls
+   `leynos/shared-actions/.github/actions/sccache-report`, pinned to a full
+   commit, with `if: always()` so a failing run still reports. It has no `run`
+   command: the action prints the statistics to the log as well as the job
+   summary, because the summary is not readable through the REST API. Its
+   `status` input is `setup-rust`'s `sccache-status`, so a fallback stands down
+   instead of publishing a table of zeros, and its `backend` input is
+   `steps.setup-rust.outputs.cache-backend`, `ubicloud`, `github` or `local`,
+   because `Cache location` reads `ghac` for the proxy and GitHub's own service
+   alike.
 
 Each call passes four inputs besides the pin, and each is load-bearing:
 
@@ -1377,19 +1387,19 @@ the reasons are in the table under "Runner shape" above.
 preflight. Shrinking a shape changes neither, and the job ran green at 605
 seconds on `ubicloud-standard-4` with a 5,527 MiB peak, so the resize is
 preflighted by measurement. The preflight now exists as the job's first step
-after the sampler, and with it the post-merge build on `main` moved to
+after `ci-telemetry-start`, and with it the post-merge build on `main` moved to
 `ubuntu-latest` (issue #844): a sampled post-merge run had used 10 minutes of
 `ubicloud-standard-4` for an image nobody consumes. Branch pull requests keep
 the Ubicloud shape and the roll-up.
 
 The last slice, `e2e.yml`, moved on the same terms. Its `build` job compiles
-the workspace under `--no-default-features --features libsql` and the sampler
-measured 6,522 and 6,797 MiB on two cold runs, which is 86% of the 7,940 MiB a
-`standard-2` presents, so it took `standard-4`: no room for a bad day. Its
-`test` legs compile nothing, download the binary `build` produced and drive it
-from Playwright, and peaked at 1,273 to 1,432 MiB across nine legs, under a
-fifth of a `standard-2`, so they took the smaller shape. No job now asks for
-`standard-8`.
+the workspace under `--no-default-features --features libsql`, and the removed
+`scripts/ci-resource-sampler.sh` measured 6,522 and 6,797 MiB on two cold runs,
+which is 86% of the 7,940 MiB a `standard-2` presents, so it took `standard-4`:
+no room for a bad day. Its `test` legs compile nothing, download the binary
+`build` produced and drive it from Playwright, and peaked at 1,273 to 1,432 MiB
+across nine legs, under a fifth of a `standard-2`, so they took the smaller
+shape. No job now asks for `standard-8`.
 
 The first run on the new shapes confirms the memory side and leaves the wall
 time unsettled, which is worth stating plainly. `build` peaked at 5,746 MiB of
