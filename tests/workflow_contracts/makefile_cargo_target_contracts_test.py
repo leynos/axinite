@@ -208,6 +208,11 @@ def test_test_target_uses_expected_nextest_command(
                     "build --manifest-path tools-src/github/Cargo.toml --release "
                     "--target wasm32-wasip2"
                 ),
+                (
+                    "test --workspace --features test-helpers,embedded-postgres "
+                    "--test e2e_traces -- --exact "
+                    "wasm_cache_preparation::a_dev_wasm_cache_preparation"
+                ),
                 "test --manifest-path tools-src/github/Cargo.toml",
                 (
                     "test --target-dir 'target' --locked --package hyper-rustls@0.25.0 "
@@ -246,6 +251,11 @@ def test_test_target_uses_expected_nextest_command(
                 (
                     "build --manifest-path tools-src/github/Cargo.toml --release "
                     "--target wasm32-wasip2"
+                ),
+                (
+                    "test --workspace --features test-helpers,embedded-postgres "
+                    "--test e2e_traces -- --exact "
+                    "wasm_cache_preparation::a_dev_wasm_cache_preparation"
                 ),
                 "test --manifest-path tools-src/github/Cargo.toml -- --nocapture",
             ),

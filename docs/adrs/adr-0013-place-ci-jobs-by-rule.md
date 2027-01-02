@@ -92,3 +92,10 @@ unchanged.
   those two jobs take no fork fallback. `classify` checks out the base branch,
   never the fork's code, and `scope` checks out nothing: `actions/labeler`
   reads the changed paths through the API.
+
+## Addendum, 1 January 2027: the runner switch
+
+Setting the repository variable `UBICLOUD_RUNNERS` to `off` overrides the
+Ubicloud placements above: each of those jobs runs on a GitHub-hosted runner,
+and those that run the embedded PostgreSQL take `ubuntu-24.04`. With the
+variable unset, the placements stand.

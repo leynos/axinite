@@ -434,6 +434,7 @@ MATRIX_ALL_FEATURES = --features postgres,libsql-test-helpers,html-to-markdown,e
 test-workspace: check-build-tools
 	$(MAKE) build-github-tool-wasm
 	$(if $(NESTED_PROFILE),$(MAKE) prepare-nested-tests)
+	$(MAKE) prepare-wasm-cache
 	$(NEXTEST) run --workspace $(TEST_FEATURES) --profile $(NEXTEST_PROFILE)
 
 # trybuild's generated project compiles the whole dependency tree on a cold
@@ -441,6 +442,12 @@ test-workspace: check-build-tools
 # same features as the run that follows, so nothing compiles twice.
 prepare-nested-tests: check-build-tools
 	$(CARGO_COMMAND) test --workspace $(TEST_FEATURES) --test trybuild -- --exact a_nested_fixture_preparation
+
+# Compile the dev WASM tools into wasmtime's on-disk cache before any timed
+# test loads them. `test-workspace` runs it after its own preflight.
+.PHONY: prepare-wasm-cache
+prepare-wasm-cache:
+	$(CARGO_COMMAND) test --workspace $(TEST_FEATURES) --test e2e_traces -- --exact wasm_cache_preparation::a_dev_wasm_cache_preparation
 
 # What `coverage.yml` compiles on main for the Tests lane. It builds the test
 # binaries and the nested project and runs no other test.
@@ -460,6 +467,7 @@ test-cargo: check-build-tools
 
 test-matrix: check-build-tools
 	$(MAKE) build-github-tool-wasm
+	$(MAKE) prepare-wasm-cache
 	$(if $(NESTED_PROFILE),$(MAKE) prepare-nested-tests TEST_FEATURES="$(TEST_FEATURES)")
 	$(NEXTEST) run --workspace $(TEST_FEATURES) --profile $(NEXTEST_PROFILE)
 	$(if $(NESTED_PROFILE),$(MAKE) prepare-nested-tests TEST_FEATURES="$(MATRIX_NO_DEFAULT_FEATURES)")

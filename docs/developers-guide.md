@@ -1930,9 +1930,8 @@ Ubicloud job to a GitHub-hosted runner. Unset, jobs stay on Ubicloud.
 `make lint` runs both `make lint-clippy` and `make lint-whitaker`. The latter
 uses the Whitaker Dylint suite, so install `whitaker-installer` before running
 the complete lint gate. Release 0.4.1 is published on GitHub and not on
-crates.io, so take the local installer from
-<https://github.com/leynos/whitaker/releases/tag/v0.4.1>. To install from
-crates.io instead, take the newest version published there. When
+crates.io, so take the local installer from its release page.[^1] To install
+from crates.io instead, take the newest version published there. When
 `cargo-binstall` is available, use:
 
 ```bash
@@ -4528,6 +4527,11 @@ ends with `make warm-test-cache`, which compiles that lane's test binaries and
 the nested project into main's Ubicloud compiler cache. The step may fail, and
 stops after 20 minutes.
 
+Every test rig loads the dev WASM tools built under `tools-src/`, and an empty
+wasmtime cache makes it compile them inside a timed test. `make test-workspace`
+and `make test-matrix` therefore run `make prepare-wasm-cache` first, which
+compiles them once with the rig's engine settings.
+
 The `compile-contracts` test group sets `max-threads = 1`. The `default` and
 `ci` overrides assign both required binaries to this group, and `coverage`
 inherits the `ci` override. The serial group keeps contract processes from
@@ -5540,3 +5544,6 @@ and the recorded digests in the same commit; the drift test fails otherwise.
 [actions/runner-images#13518]: https://github.com/actions/runner-images/issues/13518
 [actions/runner-images#13045]: https://github.com/actions/runner-images/issues/13045
 [macos-26 changelog]: https://github.blog/changelog/2026-02-26-macos-26-is-now-generally-available-for-github-hosted-runners/
+
+[^1]: Whitaker 0.4.1 release:
+      <https://github.com/leynos/whitaker/releases/tag/v0.4.1>.
