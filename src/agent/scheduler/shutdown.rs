@@ -11,6 +11,7 @@ use uuid::Uuid;
 use super::{Scheduler, WorkerMessage};
 use crate::context::JobState;
 use crate::error::JobError;
+use crate::tools::child_reaping::ReapOutcome;
 
 const STOP_GRACE_PERIOD: Duration = Duration::from_millis(500);
 
@@ -232,8 +233,24 @@ impl Scheduler {
         }
     }
 
-    /// Stop all jobs.
-    pub async fn stop_all(&self) {
+    /// Stop all jobs and sub-tasks.
+    ///
+    /// The outcome reports whether every helper that was exiting during
+    /// shutdown had its exit observed; a caller must not report a completed
+    /// shutdown on [`ReapOutcome::Unobserved`].
+    pub async fn stop_all(&self) -> crate::agent::ShutdownOutcome {
+        // Take the baseline before any work is cancelled: a reaper can fail
+        // while jobs are stopping, before subtask shutdown begins.
+        let baseline = crate::tools::child_reaping::unobserved_baseline();
+        self.stop_all_jobs().await;
+        match self.stop_all_subtasks(baseline).await {
+            ReapOutcome::Observed => crate::agent::ShutdownOutcome::Observed,
+            ReapOutcome::Unobserved => crate::agent::ShutdownOutcome::Unobserved,
+        }
+    }
+
+    /// Stop every job, persisting each cancellation.
+    async fn stop_all_jobs(&self) {
         let job_ids: Vec<Uuid> = self.jobs.read().await.keys().cloned().collect();
         let stop_timeout = tokio::time::Duration::from_secs(5);
         let stop_reason = "Stopped by scheduler";
@@ -263,11 +280,29 @@ impl Scheduler {
                 }
             }
         }
+    }
 
-        // Abort all subtasks
-        let mut subtasks = self.subtasks.write().await;
-        for (_, scheduled) in subtasks.drain() {
-            scheduled.handle.abort();
+    /// Stop every sub-task and wait for its helper to be reaped.
+    ///
+    /// Each handle is aborted and then awaited, so every cancelled run has
+    /// dropped its child guard and registered its detached reaper. Only then
+    /// is the process-wide reaping barrier awaited: a helper that outlives
+    /// shutdown would otherwise be reported as reaped on evidence nobody
+    /// obtained.
+    async fn stop_all_subtasks(&self, baseline: usize) -> ReapOutcome {
+        let handles: Vec<_> = self
+            .subtasks
+            .write()
+            .await
+            .drain()
+            .map(|(_, scheduled)| scheduled.handle)
+            .collect();
+        for handle in &handles {
+            handle.abort();
         }
+        for handle in handles {
+            let _ = handle.await;
+        }
+        crate::tools::child_reaping::wait_for_reaped_children_since(baseline).await
     }
 }

@@ -9,20 +9,23 @@ repository-specific contracts.
 ## Ownership and trust boundaries
 
 `coverage.yml` owns publication. Its `coverage-libsql` job generates the
-libSQL-only report, ratchets it, saves the baseline on a push to `main`, and
-uploads to CodeScene. It alone declares the protected `codescene` environment.
-That environment admits `main` and holds `CS_ACCESS_TOKEN`. A token check
-precedes the upload, which requires both the check's output and the `main` ref;
-the token is passed only as the uploader's `access-token` input. The workflow
-has read-only contents permission, and publisher checkouts do not retain Git
+libSQL-only report, ratchets it, and uploads to CodeScene. It runs on Ubicloud,
+whose cache a GitHub-hosted job cannot read, so it hands the baseline over as
+an artefact and the hosted `coverage-baseline` job saves it on a push to
+`main`. It alone declares the protected `codescene` environment. That
+environment admits `main` and holds `CS_ACCESS_TOKEN`. A token check precedes
+the upload, which requires both the check's output and the `main` ref; the
+token is passed only as the uploader's `access-token` input. The workflow has
+read-only contents permission, and publisher checkouts do not retain Git
 credentials. Its concurrency group is shared by runs on the same workflow and
 ref and does not cancel an active run.
 
-`codescene-coverage.yml` runs the pull-request ratchet without publishing an
-artefact or receiving a CodeScene token. The publisher and ratchet use the same
-toolchain, nextest profile, watchdog, generator revision, and coverage
-selection. Local parity contracts detect drift, while the shared CV-005 checks
-inspect pull-request reachable workflows and enforce the publication boundary.
+`codescene-coverage.yml` runs the pull-request ratchet on a GitHub-hosted
+runner, without publishing an artefact or receiving a CodeScene token. The
+publisher and ratchet use the same toolchain, nextest profile, watchdog,
+generator revision, and coverage selection. Local parity contracts detect
+drift, while the shared CV-005 checks inspect pull-request reachable workflows
+and enforce the publication boundary.
 
 ## Report hand-off and failure handling
 

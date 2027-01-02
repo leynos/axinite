@@ -9,16 +9,50 @@
 # The image includes common development tools so workers can build software,
 # run tests, and execute shell commands.
 
-FROM rust:1.95-bookworm AS builder
+# The `builder` and `monty` stages below must stay identical, instruction for
+# instruction, in Dockerfile and Dockerfile.worker, so that one build reuses the
+# other's layers instead of compiling the release binaries twice.
+FROM rust:1.95-slim-bookworm AS builder
 
-WORKDIR /build
-COPY . .
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    pkg-config libssl-dev cmake gcc g++ \
+    && rm -rf /var/lib/apt/lists/*
 
-# Build only the axinite binary (release mode)
+WORKDIR /app
+
+# Copy manifests first for layer caching
+COPY Cargo.toml Cargo.lock ./
+
+# Copy source, build script, tests, and supporting directories
+COPY build.rs build.rs
+COPY src/ src/
+COPY crates/ crates/
+COPY tests/ tests/
+COPY migrations/ migrations/
+COPY registry/ registry/
+COPY channels-src/ channels-src/
+COPY wit/ wit/
+COPY providers.json providers.json
+
 RUN cargo build --release --bin axinite
 
-# ---
+# Stage 1b: Build the Monty helper. It has its own workspace because Monty
+# requires Rust 1.98, and its `.cargo/config.toml` uses nightly flags, so the
+# pinned nightly is installed explicitly instead of relying on the builder's
+# stable default.
+FROM rust:1.95-slim-bookworm AS monty
 
+RUN rustup toolchain install nightly-2026-10-16 --profile minimal
+
+WORKDIR /app
+
+COPY crates/monty-helper/ crates/monty-helper/
+COPY crates/monty-protocol/ crates/monty-protocol/
+
+RUN cd crates/monty-helper \
+    && cargo +nightly-2026-10-16 build --release --locked
+
+# Stage 2: Runtime
 FROM debian:bookworm-slim
 
 # Install curl first (needed to fetch the GitHub CLI GPG key), then add the
@@ -54,8 +88,10 @@ RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs -o /tmp/rustup-ini
 # Install Claude Code CLI (for claude-bridge mode)
 RUN npm install -g @anthropic-ai/claude-code@latest
 
-# Copy the binary
-COPY --from=builder /build/target/release/axinite /usr/local/bin/axinite
+# Copy the binary and the helper pair `exec_code` resolves beside it.
+COPY --from=builder /app/target/release/axinite /usr/local/bin/axinite
+COPY --from=monty /app/crates/monty-helper/target/release/axinite-monty-helper \
+    /usr/local/bin/axinite-monty-helper
 
 # Create non-root user (UID 1000 matches the orchestrator's container config)
 RUN useradd -m -u 1000 -s /bin/bash sandbox \

@@ -84,6 +84,22 @@ pub fn counter(name: &str, outcome: &str) -> u64 {
         .unwrap_or(0)
 }
 
+/// Read the recorded value of `name` with two labels, order-independent.
+///
+/// Returns `0` when the counter has not been recorded since the guard was
+/// acquired.
+pub fn counter_with(name: &str, first: (&str, &str), second: (&str, &str)) -> u64 {
+    let mut labels = [
+        format!("{}={}", first.0, first.1),
+        format!("{}={}", second.0, second.1),
+    ];
+    labels.sort();
+    counters_lock()
+        .get(&format!("{name}{{{}}}", labels.join(",")))
+        .copied()
+        .unwrap_or(0)
+}
+
 /// Exclusive recording scope. Counters stop being captured when dropped.
 pub struct RecordingGuard {
     _lock: MutexGuard<'static, ()>,
@@ -163,6 +179,27 @@ mod tests {
         ::metrics::counter!("axinite.test.recorder", "outcome" => "self").increment(1);
 
         assert_eq!(counter("axinite.test.recorder", "self"), 1);
+    }
+
+    #[test]
+    fn two_labels_are_matched_regardless_of_order() {
+        let _guard = record();
+
+        ::metrics::counter!(
+            "axinite.test.two_labels",
+            "operation" => "effect",
+            "outcome" => "failed"
+        )
+        .increment(1);
+
+        assert_eq!(
+            counter_with(
+                "axinite.test.two_labels",
+                ("outcome", "failed"),
+                ("operation", "effect")
+            ),
+            1
+        );
     }
 
     #[test]

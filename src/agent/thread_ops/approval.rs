@@ -42,6 +42,7 @@
 //! - `auth`: Auth intercepts and the `process_auth_token` entry point
 
 mod auth;
+mod broker;
 mod context;
 mod deferred_exec;
 mod deferred_flow;
@@ -49,6 +50,7 @@ mod deferred_preflight;
 mod primary;
 mod turn_flow;
 
+pub(crate) use broker::AdvertisedStore;
 pub(crate) use context::{ApprovalParams, TurnScope};
 
 #[cfg(test)]

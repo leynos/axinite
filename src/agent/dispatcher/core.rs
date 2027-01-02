@@ -249,6 +249,7 @@ impl Agent {
             thread_id,
             message,
             job_ctx,
+            advertised_tools: std::sync::Mutex::new(std::collections::HashMap::new()),
             active_skills,
             cached_prompt: prompts.with_tools,
             cached_prompt_no_tools: prompts.no_tools,
@@ -370,24 +371,8 @@ impl Agent {
                 .into())
             }
             crate::agent::agentic_loop::LoopOutcome::NeedApproval(pending) => {
-                Ok(AgenticLoopResult::NeedApproval { pending: *pending })
+                Ok(AgenticLoopResult::NeedApproval { pending })
             }
         }
-    }
-
-    /// Execute a tool for chat (without full job context).
-    pub(crate) async fn execute_chat_tool(
-        &self,
-        tool_name: &str,
-        params: &serde_json::Value,
-        job_ctx: &JobContext,
-    ) -> Result<String, Error> {
-        execute_chat_tool_standalone(
-            self.tools(),
-            self.safety(),
-            &ChatToolRequest { tool_name, params },
-            job_ctx,
-        )
-        .await
     }
 }

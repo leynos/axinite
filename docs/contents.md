@@ -126,6 +126,8 @@
     work to reduce build times and related tooling overhead.
 - [ExecPlans directory](execplans/) collects approval-gated execution plans
   written in the Codex ExecPlan format for roadmap-scoped work.
+  - [Typed setup fields and endpoint binding persistence](execplans/2-1-1-typed-setup-fields-and-endpoint-binding-persistence.md)
+    implements roadmap 2.1.1; the plan was approved on 2026-11-18.
   - [Import Kani and Verus support from Netsuke](execplans/import-prover-tools.md)
     records the completed import of pinned Kani and Verus Make targets,
     integration tests, the read-only formal-verification workflow, and their
@@ -175,6 +177,9 @@
     completed roadmap item `1.3.3` with stable loaded-skill root and
     entrypoint metadata, active-skill injection updates, proportional test
     coverage, and synchronized documentation.
+  - [Add a Monty helper subprocess and expose `exec_code`](execplans/2-2-1-helper-subprocess-wrapper-for-monty.md)
+    completed roadmap item `2.2.1` with isolated code execution, per-run tool
+    capabilities, mediated callbacks, and the verified capability projection.
 
 ## RFCs
 
@@ -279,3 +284,10 @@
   records why the root workspace forbids unsafe code, why the fourteen
   WebAssembly component crates confine generated bindings to one audited
   module, and how the allow-list contract and Miri enforce and verify that.
+- [ADR 0016: Isolated Monty execution](adrs/adr-0016-monty-execution.md)
+  records the helper process boundary, the bounded frame protocol, the verified
+  capability projection, the caller-issued broker, and why interactive approval
+  fails closed inside `exec_code`.
+- [ADR 0017: Confidential endpoint setup](adrs/adr-0017-confidential-endpoint-setup.md)
+  records the accepted scope, encryption, and failure semantics for roadmap
+  2.1.1.

@@ -250,7 +250,6 @@ pub(super) fn make_test_agent_with_llm(
 
 mod approval;
 mod auth;
-mod chat_tool;
 mod compaction;
 mod error_format;
 mod image_sentinel;

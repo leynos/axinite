@@ -59,6 +59,9 @@ fn extension_manager_fixture() -> ExtensionManagerFixture {
                 user_id: "test".to_string(),
                 store: None,
                 catalog_entries: Vec::new(),
+                endpoint_bindings: None,
+                provider_validator: Arc::new(axinite::extensions::setup::NoopProviderValidator),
+                env_context: axinite::config::EnvContext::default(),
             },
         )),
     }
@@ -120,6 +123,7 @@ async fn core_registration_covers_expected_tools() {
     let expected = &[
         "apply_patch",
         "echo",
+        "exec_code",
         "http",
         "json",
         "list_dir",

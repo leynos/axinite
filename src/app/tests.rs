@@ -263,8 +263,8 @@ async fn build_all_waits_for_workspace_bootstrap(
 
 /// `init_secrets` must resolve stored LLM credentials from the snapshot alone.
 ///
-/// The builder is given backend handles and a master key directly, so the
-/// secrets store is created without any database phase or ambient state. A
+/// The builder is given a connected database and a master key directly, so
+/// the secrets store is created without any database phase or ambient state. A
 /// stored Anthropic key then has to reach both the builder's environment
 /// snapshot and its re-resolved LLM config; a key already present in the
 /// snapshot must win over the stored value. `build_components_with_context`
@@ -275,9 +275,7 @@ async fn build_all_waits_for_workspace_bootstrap(
 async fn init_secrets_injects_store_credentials_into_the_snapshot() -> anyhow::Result<()> {
     use secrecy::{ExposeSecret, SecretString};
 
-    use crate::secrets::{
-        CreateSecretParams, LibSqlSecretsStore, NativeSecretsStore, SecretsCrypto,
-    };
+    use crate::secrets::{CreateSecretParams, SecretsCrypto};
 
     const MASTER_KEY: &str = "builder-test-master-key-0123456789abcdef";
     const STORED_KEY: &str = "store-anthropic-key";
@@ -304,22 +302,18 @@ async fn init_secrets_injects_store_credentials_into_the_snapshot() -> anyhow::R
         .await?;
         config.secrets.master_key = Some(SecretString::from(MASTER_KEY));
 
-        // Take the handles from the production connection path rather than
-        // assembling them by hand, so the builder sees the same backend shape
-        // that startup provides.
-        let (_, handles) = crate::db::connect_with_handles(&config.database).await?;
-        let shared_db = handles
-            .libsql_db
-            .clone()
-            .context("libsql connection must expose a shared database")?;
+        // Use the production connection path so the builder sees the same
+        // backend shape that startup provides, and the same satellite store.
+        let db = crate::db::connect_from_config(&config.database).await?;
         let crypto = Arc::new(SecretsCrypto::new(SecretString::from(MASTER_KEY))?);
-        let store = LibSqlSecretsStore::new(shared_db, crypto);
-        NativeSecretsStore::create(
-            &store,
-            "default",
-            CreateSecretParams::new("llm_anthropic_api_key", STORED_KEY),
-        )
-        .await?;
+        let store = crate::db::Database::secrets_store(&*db, crypto)
+            .context("libsql connection must expose a secrets store")?;
+        store
+            .create(
+                "default",
+                CreateSecretParams::new("llm_anthropic_api_key", STORED_KEY),
+            )
+            .await?;
 
         let mut env = EnvContext::default().with_env("LLM_BACKEND", "anthropic");
         if let Some(key) = snapshot_key {
@@ -336,7 +330,7 @@ async fn init_secrets_injects_store_credentials_into_the_snapshot() -> anyhow::R
             },
             env,
         );
-        builder.handles = Some(handles);
+        builder.with_database(db);
 
         builder.init_secrets().await?;
 

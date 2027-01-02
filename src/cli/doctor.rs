@@ -8,6 +8,7 @@ mod core_checks;
 #[cfg(test)]
 mod env_tests;
 mod external_checks;
+mod monty_checks;
 mod subsystem_checks;
 #[cfg(test)]
 mod tests;
@@ -17,6 +18,7 @@ use core_checks::{
     check_settings_file, check_workspace_dir, check_workspace_search_with_context,
 };
 use external_checks::{check_binary, check_docker_daemon, check_service_installed};
+use monty_checks::check_monty_helper;
 use subsystem_checks::{
     check_embeddings_with_context, check_gateway_config_with_context,
     check_mcp_config_with_context, check_routines_config_with_context, check_secrets_with_context,
@@ -98,6 +100,7 @@ async fn run_subsystem_checks<W: std::io::Write>(
         report,
     );
     counters.record("Service", check_service_installed(), report);
+    counters.record("Monty helper", check_monty_helper().await, report);
 }
 
 async fn run_external_binary_checks<W: std::io::Write>(

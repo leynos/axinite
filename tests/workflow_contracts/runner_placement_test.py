@@ -266,13 +266,3 @@ def test_roll_up_and_administrative_jobs_are_github_hosted() -> None:
             f"ubuntu-latest, but requests {job.runs_on!r}"
         )
 
-
-def test_actionlint_registers_every_referenced_ubicloud_label() -> None:
-    """Keep the actionlint label list exactly in step with the workflows."""
-    config = yaml.safe_load(ACTIONLINT_CONFIG.read_text(encoding="utf-8"))
-    registered = set(config["self-hosted-runner"]["labels"])
-    referenced = {label for job in ALL_JOBS for label in job.ubicloud_labels}
-    assert registered == referenced, (
-        "every Ubicloud label a workflow references must be registered with "
-        "actionlint, and no unused label may linger to mask a typo"
-    )

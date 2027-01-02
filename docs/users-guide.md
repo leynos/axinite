@@ -177,6 +177,65 @@ If a hosted-visible remote tool is selected, the worker sends one generic
 execution request to the orchestrator rather than using tool-family-specific
 proxy routes.
 
+## Python code execution (`exec_code`)
+
+The chat agent can run a short Python program with Monty through the
+`exec_code` tool. The program is scratch work: it is not saved, it has no
+filesystem or network access of its own, and it can reach the host only through
+the tools the caller explicitly allows.
+
+```json
+{
+  "code": "found = await search(query=params[\"topic\"])\nreturn {\"result\": found, \"state\": state}",
+  "allowed_tools": ["search"],
+  "params": {"topic": "release notes"},
+  "state": {}
+}
+```
+
+- `allowed_tools` is required. An empty list means the program cannot call any
+  tool, and a name that the caller's authority does not already cover is
+  refused.
+- `params`, `state`, and `entrypoint` are optional. Omitted inputs become empty
+  objects, and the default entrypoint is `main`.
+- `limits` accepts `deadline_ms` (default 120000), `max_memory_bytes` (default
+  67108864), and `max_recursion_depth` (default 256). A value must lie in
+  `1..=ceiling` — 300000 ms, 67108864 bytes and 256 respectively — so a caller
+  may lower a limit but cannot raise it above its default; anything else is
+  rejected.
+- The code is the body of an async entrypoint that receives `params` and
+  `state`. Each allowed tool is an async function called with keyword
+  arguments, for example `await search(query="...")`; positional arguments are
+  refused.
+- The program must return an object containing an object `state`. The tool
+  returns `{"result": ..., "state": {...}}`.
+
+Monty runs in a separate helper executable. `make install` installs `axinite`
+and `axinite-monty-helper` into the same directory, and the agent looks for the
+helper beside its own executable. To use a different helper, set
+`AXINITE_MONTY_HELPER` to its path. If the helper is missing, `exec_code` fails
+with an execution error rather than falling back to in-process execution.
+
+`axinite doctor` reports a `Monty helper` line. A `[pass]` line names the
+resolved helper and the measured startup-and-return, tool-round-trip and
+callback-denial timings. A `[skip]` line names the reason: either no helper was
+found beside the binary, or `AXINITE_MONTY_HELPER` is not an absolute path. In
+both cases `exec_code` is unavailable. Release archives omit the helper: build
+it from a source checkout and install it beside the binary, or set the override
+to its absolute path, before relying on the check.
+
+Nested tool calls pass through the same approval and policy path as ordinary
+tool calls, with two differences. Interactive approval cannot be answered from
+inside a running program, so a tool that would prompt is denied before it runs;
+and `exec_code` cannot be called recursively. Denials are reported to the
+caller as typed failures (`not_allowed`, `approval_required`, `policy_denied`,
+`tool_failed`, `contract_error`, `recursion_denied`, or `broker_unavailable`)
+and are not raised as catchable Python exceptions.
+
+Only the chat caller issues the authority a run needs in this release. Jobs
+started by the scheduler, a container, or a worker cannot use `exec_code`; they
+receive `broker_unavailable` until a policy adapter for those paths is designed.
+
 ## Configuration reload
 
 On Unix, Axinite reloads configuration without a restart when it receives
@@ -467,6 +526,65 @@ panel is hidden separately by `panel_logs`.
   stepper shows the activation progress of WebAssembly (WASM) channels, and
   pending pairing requests for a channel can be approved. Neither has its own
   flag; both follow `route_extensions`.
+
+### Configuring extensions
+
+Configure opens a panel listing every field the extension declares: secret
+fields (masked, and left blank to keep the stored value) and confidential
+endpoint fields. An endpoint field is a URL control; a configured endpoint
+shows only a "stored" tick and describes the stored state in its placeholder,
+never the URL itself. Nothing about a stored endpoint is echoed back to the
+browser, to live events, or to the agent.
+
+- Replacing an endpoint: type a new URL and save. An endpoint that is already
+  stored keeps working until the replacement is accepted.
+- Clearing an endpoint: tick "Clear stored value" and save. Clearing an
+  endpoint that has nothing stored is not an error.
+- Needs attention: an endpoint whose stored binding no longer matches its
+  declaration, or whose stored value cannot be authenticated, is shown as
+  needing attention. Replacing or clearing the binding restores readiness, and
+  restoring the declaration it was stored under can restore compatibility
+  without touching it; a stale or damaged binding always blocks setup
+  readiness, even when the field is optional. If the secret or endpoint store
+  itself cannot be read, restore storage or key availability and retry — do not
+  replace a binding that may still be valid.
+- Validation happens before anything is written. Accepted URLs must be
+  absolute `https` URLs without credentials, query strings, fragments, local
+  hostnames, or non-public addresses; a rejected submission changes nothing.
+- Partial saves: each field's outcome is reported separately. A write whose
+  acknowledgement is lost is reported as indeterminate rather than as success,
+  and the remaining fields are then skipped. Reopening the panel shows the
+  state actually read back from storage.
+- Activation waits for readiness. An extension activates only once every
+  effective required field is satisfied: a valid OAuth token exempts absent
+  intermediate client credentials, while endpoint requirements and other
+  required secrets remain mandatory. An endpoint-only edit creates no new
+  grant-purge obligation, but it may complete cleanup already pending from an
+  earlier credential write.
+
+The `axinite tool setup` command prompts for declared credentials only.
+Confidential endpoint declarations are configured in the web interface; the
+command names them and does not claim setup is complete. Saving a credential
+from the command clears that tool's previous OAuth grant, so the next
+authenticated use starts a fresh flow.
+
+Endpoint bindings are encrypted with the deployment's master key
+(`SECRETS_MASTER_KEY`, or the OS keychain) and stored in the database, so they
+survive a restart. Without a master key the endpoint fields are unavailable:
+the panel reports that binding storage is unavailable rather than pretending
+the fields are empty.
+
+#### Removing an extension
+
+Removing an extension clears its stored endpoint bindings before the extension
+is deleted.
+
+- If the extension is a WASM tool or channel and binding storage is
+  unavailable, removal is refused with "endpoint binding storage is
+  unavailable". Restore `SECRETS_MASTER_KEY`, the OS keychain access, or the
+  database, and retry.
+- A failed binding cleanup stops removal and leaves the extension in place.
+  Fix the fault and retry the removal.
 
 ### Feature flags
 

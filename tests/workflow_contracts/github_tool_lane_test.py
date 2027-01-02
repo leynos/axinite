@@ -2,7 +2,7 @@
 
 `actions/checkout` writes the job token into the checkout's Git
 configuration unless told not to, and repository code runs after it: the
-resource sampler and `make test-github-tool`. Nothing in
+telemetry actions and `make test-github-tool`. Nothing in
 `github-tool-tests` performs an authenticated Git operation, so the lane
 checks out with `persist-credentials: false`. Removing that line changes
 nothing a test run can observe, which is why it is asserted here.

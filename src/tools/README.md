@@ -45,6 +45,47 @@ that declare their requirements through capabilities files.
 - Service-specific configuration handling
 - Hardcoded API URLs or token formats
 
+### Tool Setup Fields
+
+A tool declares what the user must supply under `setup`. Two forms exist and
+must not be mixed in one manifest:
+
+```json
+{
+  "setup": {
+    "required_secrets": [
+      {"name": "api_key", "prompt": "Service API key"}
+    ]
+  }
+}
+```
+
+```json
+{
+  "setup": {
+    "fields": [
+      {"type": "secret", "name": "api_key", "prompt": "Service API key"},
+      {"type": "endpoint", "name": "calendar", "kind": "caldav",
+       "prompt": "Calendar endpoint URL", "optional": false}
+    ]
+  }
+}
+```
+
+The legacy `required_secrets` form and the typed `fields` form are normalized
+to the same declarations; supplying both is rejected. Auth helpers that look
+for OAuth client credentials read those normalized declarations, so a manifest
+that declares them through typed `fields` is honoured. An `endpoint` field is a
+confidential URL the host validates offline and stores encrypted. The tool
+never sees the URL: the host keeps it for the request it will assemble. The
+`kind` is declarative metadata and must not trigger discovery or any network
+call, and the `name` is an opaque key rather than a hostname.
+
+A tool is listed as needing setup until every required declaration is
+satisfied, including required endpoints, and it is only activated once that is
+true. See `docs/developers-guide.md` §42 for the service layout and how to add
+a new endpoint kind.
+
 ### Tool Authentication
 
 Tools declare their auth requirements in `<tool>.capabilities.json` under the
@@ -144,3 +185,28 @@ both), but they have different strengths.
 
 The LLM-facing interface is identical for both (tool name, schema, execute), so
 swapping between them is transparent to the agent.
+
+### Host-mediated composite tools
+
+A small number of native tools compose other tools rather than implementing a
+capability themselves. `exec_code` is the first: it runs agent-authored Python
+in an isolated helper and brokers every guest callback back through the
+caller's own policy path. It is deliberately not a WASM tool, because the guest
+is an interpreter and the helper needs a process boundary, and it is not an MCP
+server, because the callbacks must be attenuated by Axinite's registry rather
+than trusted wholesale.
+
+The pattern to follow when adding another composite tool:
+
+- The caller supplies immutable authority explicitly. `exec_code` requires
+  `JobContext::broker`; a caller that cannot build one must not fall back to
+  ambient registry access.
+- Pin the tools a run may use, and re-check identity, approval, hooks, and
+  schema at the point of dispatch.
+- Keep the child process free of credentials and policy. It may request a
+  callback; it may never execute a tool itself.
+- Bound every boundary: frame size, JSON depth, output size, result size,
+  wall-clock deadline, and concurrent child count.
+
+See `docs/adrs/adr-0016-monty-execution.md` and
+`docs/tool-calling-architecture.md`.

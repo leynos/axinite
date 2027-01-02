@@ -98,7 +98,7 @@ impl Agent {
     }
 
     /// Fail turn and return error submission result.
-    async fn fail_turn_and_error(
+    pub(super) async fn fail_turn_and_error(
         &self,
         scope: &TurnScope,
         error: String,
@@ -168,7 +168,7 @@ impl Agent {
                 Ok(SubmissionResult::response(response))
             }
             Ok(AgenticLoopResult::NeedApproval { pending }) => {
-                self.enter_awaiting_approval_and_notify(&scope, pending)
+                self.enter_awaiting_approval_and_notify(&scope, *pending)
                     .await
             }
             Err(e) => self.fail_turn_and_error(&scope, e.to_string()).await,
@@ -182,6 +182,7 @@ impl Agent {
         pending: &PendingApproval,
     ) -> Result<SubmissionResult, Error> {
         // Rejected - complete the turn with a rejection message and persist
+        self.advertised().forget(pending.request_id);
         let rejection = format!(
             "Tool '{}' was rejected. The agent will not execute this tool.\n\n\
              You can continue the conversation or try a different approach.",

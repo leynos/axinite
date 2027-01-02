@@ -175,6 +175,7 @@ async fn test_stop_does_not_overwrite_completed_jobs() -> Result<()> {
 #[cfg(feature = "libsql")]
 #[tokio::test]
 async fn test_stop_all_timeout_transitions_context_and_db_to_cancelled() -> Result<()> {
+    let _gate = REAPING_GATE.lock().await;
     let (sched, store, _dir) = make_test_scheduler_with_store(1000).await?;
     let job_id = sched
         .context_manager

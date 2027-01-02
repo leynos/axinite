@@ -101,7 +101,9 @@ def test_every_entry_has_the_canonical_group_shape(
 def test_every_entry_runs_daily(entries: list[Mapping[str, object]]) -> None:
     """A weekly schedule leaves a security fix unreviewed for a week.
 
-    Canon requires the daily interval; the estate's own reason for it is the
+    Canon requires the daily interval, except for the `rust-toolchain` entry,
+    which runs weekly on Thursday so that the pin moves only to Thursday-dated
+    nightlies. The estate's own reason for the daily interval is the
     cooldown: seven days of delay on top of seven days of cooldown is a
     fortnight before a patch is even proposed.
     """

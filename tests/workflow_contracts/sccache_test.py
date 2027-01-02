@@ -25,8 +25,10 @@ import typing as typ
 from collections import abc
 
 import pytest
+from _fork_lanes import runs_on_scalar
+from _runs_on import conditional_runs_on_arms
 from _workflow_files import jobs
-from _workflow_policy import Job
+from _workflow_policy import SWITCH_CONDITION, Job
 
 ALL_JOBS: tuple[Job, ...] = tuple(jobs())
 
@@ -40,6 +42,9 @@ REPORT_STEP = "Report sccache statistics"
 #: (shared-actions #546); an older pin hard-fails the job at `Setup Rust` when
 #: the cache probe is slow. Raise it deliberately, never by a stray repin.
 SETUP_RUST_PIN = "6cec89bac47a21cf756d68d638a9a510998e57f8"
+SCCACHE_REPORT = re.compile(
+    r"^leynos/shared-actions/\.github/actions/sccache-report@[0-9a-f]{40}$"
+)
 SETUP_RUST_ACTION = re.compile(r"^leynos/shared-actions/\.github/actions/setup-rust@")
 SETUP_RUST = re.compile(
     r"^leynos/shared-actions/\.github/actions/setup-rust@[0-9a-f]{40}$"
@@ -301,7 +306,14 @@ def test_setup_rust_owns_the_compiler_cache(job: Job) -> None:
 @pytest.mark.parametrize("job", WRAPPED, ids=_ids(WRAPPED))
 def test_each_job_demands_the_backend_its_placement_allows(job: Job) -> None:
     """`ubicloud` fails a proxy-less job loudly; `any` spares a hosted arm."""
-    expected = expected_expect_cache(job.runner_labels)
+    # A lane that leaves Ubicloud only by the runner switch keeps the guard
+    # for the runs that stay there.
+    chain = conditional_runs_on_arms(runs_on_scalar(job)) or ()
+    expected = (
+        f"${{{{ {SWITCH_CONDITION} && 'any' || 'ubicloud' }}}}"
+        if chain and chain[0][0] == SWITCH_CONDITION
+        else expected_expect_cache(job.runner_labels)
+    )
     inputs = _setup(job).get("with") or {}
     assert isinstance(inputs, dict)
     assert inputs.get("expect-cache") == expected, (
@@ -347,28 +359,27 @@ def test_statistics_are_reported_even_when_the_build_fails(job: Job) -> None:
         f"{job} must report sccache statistics with `if: always()`; a wrapper "
         "doing nothing is most visible on the run that fails"
     )
-    body = str(report.get("run", ""))
-    assert "--show-stats" in body, f"{job} must run sccache --show-stats"
-    assert "GITHUB_STEP_SUMMARY" in body, (
-        f"{job} must write the statistics to the job summary"
+    # The statistics are printed, summarized and written by the shared
+    # `sccache-report` action, which also stands down on a fallback instead of
+    # publishing a table of zeros. The step must call it with setup-rust's
+    # status, and name the backend it chose: `Cache location` reads `ghac` for
+    # the proxy and GitHub's own service alike.
+    uses = str(report.get("uses", ""))
+    assert SCCACHE_REPORT.match(uses), (
+        f"{job} must report sccache through the sccache-report action, pinned "
+        f"to a full commit, not {uses!r}"
     )
-    # The job summary is not readable through the REST API, so the statistics
-    # must also reach the log, where anyone can confirm the hit rate or a read
-    # or write error after the run.
-    assert "printf '%s\\n' \"$stats\"" in body, (
-        f"{job} must print the statistics to the log as well as the summary"
+    inputs = report.get("with")
+    assert isinstance(inputs, dict), f"{job} must give sccache-report its inputs"
+    status = f"${{{{ steps.{SETUP_ID}.outputs.sccache-status }}}}"
+    assert inputs.get("status") == status, (
+        f"{job} must bind sccache-report's status to {status}"
     )
-    # `Cache location` reads `ghac` for the proxy and GitHub's own service
-    # alike, so the report must name the backend setup-rust chose.
     backend = f"steps.{SETUP_ID}.outputs.cache-backend"
-    report_env = report.get("env")
-    assert isinstance(report_env, dict), f"{job} must give its report step an env"
-    assert report_env.get("SCCACHE_BACKEND") == f"${{{{ {backend} }}}}", (
-        f"{job} must bind SCCACHE_BACKEND to {backend}"
+    assert inputs.get("backend") == f"${{{{ {backend} }}}}", (
+        f"{job} must bind the report's backend to {backend}"
     )
-    assert "printf -- '- backend: %s\\n\\n' \"${SCCACHE_BACKEND:-none}\"" in body, (
-        f"{job} must print the selected backend to the job summary"
-    )
+    assert "run" not in report, f"{job} still reads sccache by hand"
 
 
 def _demands_the_proxy(step: dict[str, object]) -> bool:

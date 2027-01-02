@@ -94,6 +94,29 @@ impl ExtensionManager {
         }
     }
 
+    /// Read an auth state for listing, degrading to `NeedsSetup` on failure.
+    ///
+    /// The listing must still name the extension when its credential store is
+    /// unreadable; the warning preserves the reason.
+    fn listing_auth_state(
+        result: Result<ToolAuthState, ExtensionError>,
+        name: &str,
+        kind: &'static str,
+    ) -> ToolAuthState {
+        match result {
+            Ok(state) => state,
+            Err(error) => {
+                tracing::warn!(
+                    extension = %name,
+                    kind,
+                    error = %error,
+                    "Failed to read auth status"
+                );
+                ToolAuthState::NeedsSetup
+            }
+        }
+    }
+
     /// Append discovered WASM tools with auth/active state and versions.
     async fn list_wasm_tools_into(&self, extensions: &mut Vec<InstalledExtension>) {
         let tools = match discover_tools(&self.wasm_tools_dir).await {
@@ -111,7 +134,8 @@ impl ExtensionManager {
                 .get_with_kind(&name, Some(ExtensionKind::WasmTool))
                 .await;
             let display_name = registry_entry.as_ref().map(|e| e.display_name.clone());
-            let auth_state = self.check_tool_auth_status(&name).await;
+            let auth_state =
+                Self::listing_auth_state(self.check_tool_auth_status(&name).await, &name, "tool");
             let version = Self::capability_version(
                 discovered.capabilities_path.as_deref(),
                 |bytes| crate::tools::wasm::CapabilitiesFile::from_bytes(bytes).ok(),
@@ -150,7 +174,11 @@ impl ExtensionManager {
         let errors = self.activation_errors.read().await;
         for (name, discovered) in channels {
             let active = active_names.contains(&name);
-            let auth_state = self.check_channel_auth_status(&name).await;
+            let auth_state = Self::listing_auth_state(
+                self.check_channel_auth_status(&name).await,
+                &name,
+                "channel",
+            );
             let activation_error = errors.get(&name).cloned();
             let registry_entry = self
                 .registry

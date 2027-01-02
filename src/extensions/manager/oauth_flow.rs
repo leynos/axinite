@@ -90,8 +90,10 @@ impl ExtensionManager {
         // Find setup secret names for client_id and client_secret from capabilities.
         // These are the actual names used in the Setup tab (e.g., "google_oauth_client_id"),
         // which may differ from "{secret_name}_client_id".
-        let (setup_client_id_entry, setup_client_secret_entry) =
-            self.find_setup_credential_names(name).await;
+        let (setup_client_id_entry, setup_client_secret_entry) = self
+            .find_setup_credential_names(name)
+            .await
+            .map_err(|error| error.to_string())?;
         let setup_client_id_name = setup_client_id_entry.map(|(n, _)| n);
         let setup_client_secret_name = setup_client_secret_entry.map(|(n, _)| n);
 
@@ -271,6 +273,14 @@ impl ExtensionManager {
 enum OAuthField {
     ClientId,
     ClientSecret,
+}
+
+/// Whether a setup secret name is an OAuth client credential field.
+///
+/// These are intermediate fields the auth section may resolve; a valid access
+/// token means they do not newly block readiness.
+pub(super) fn is_oauth_client_field(secret_name: &str) -> bool {
+    classify_oauth_field(secret_name).is_some()
 }
 
 /// Classify a setup secret name as an OAuth client credential field, if it

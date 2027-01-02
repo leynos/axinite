@@ -281,3 +281,102 @@ fn test_process_tool_result_error_uses_safety_pipeline() {
         success_content
     );
 }
+
+/// Raw sensitive values are replaced in display text.
+#[test]
+fn preview_redacts_a_raw_sensitive_value() {
+    let params = serde_json::json!({"token": "SENTINEL-TOKEN-7f3c9a1e"});
+
+    let preview =
+        preview_without_sensitive_values("echo: SENTINEL-TOKEN-7f3c9a1e", &params, &["token"])
+            .expect("the value is long enough to redact");
+
+    assert!(!preview.contains("SENTINEL"), "{preview}");
+    assert!(preview.contains("[REDACTED]"), "{preview}");
+}
+
+/// JSON-escaped forms of a sensitive value are replaced too.
+///
+/// Tool results are serialized before display, so quotes, backslashes and
+/// newlines appear escaped; exact replacement of the raw value alone would
+/// leave the value visible.
+#[test]
+fn preview_redacts_serialized_sensitive_values() {
+    let params = serde_json::json!({
+        "token": "SENTINEL\"token",
+        "path": "C:\\secret\\dir",
+        "note": "line1\nline2",
+    });
+    let sensitive = ["token", "path", "note"];
+    // The tool result as the model would see it: one JSON document.
+    let result = serde_json::json!({
+        "token": "SENTINEL\"token",
+        "path": "C:\\secret\\dir",
+        "note": "line1\nline2",
+    })
+    .to_string();
+
+    let preview = preview_without_sensitive_values(&result, &params, &sensitive)
+        .expect("every value is long enough to redact");
+
+    assert!(!preview.contains("SENTINEL"), "{preview}");
+    assert!(!preview.contains("secret"), "{preview}");
+    assert!(!preview.contains("line1"), "{preview}");
+    assert!(preview.contains("[REDACTED]"), "{preview}");
+}
+
+/// A sensitive value too short to replace withholds the preview.
+#[test]
+fn preview_withholds_a_short_sensitive_value() {
+    let params = serde_json::json!({"code": "xQ7"});
+
+    assert!(
+        preview_without_sensitive_values("ordinary text", &params, &["code"]).is_none(),
+        "a three-character value cannot be redacted safely"
+    );
+}
+
+/// A sensitive value contained in a longer one is removed whole.
+///
+/// Replacing the shorter value first would leave the longer value's
+/// remainder visible, so the longest forms must be redacted first.
+#[test]
+fn preview_redacts_a_longer_sensitive_value_before_a_shorter_one() {
+    let params = serde_json::json!({
+        "token": "SENTINEL",
+        "secret": "SENTINEL-TAIL",
+    });
+
+    let preview =
+        preview_without_sensitive_values("echoed SENTINEL-TAIL", &params, &["token", "secret"])
+            .expect("both values are long enough to redact");
+
+    assert!(
+        !preview.contains("TAIL"),
+        "the longer value's remainder leaked: {preview}"
+    );
+    assert!(!preview.contains("SENTINEL"), "{preview}");
+}
+
+/// Overlapping sensitive values are redacted as one range.
+///
+/// Sequential replacement would redact the first match and leave the second
+/// value's suffix, which no longer matches the full value.
+#[test]
+fn preview_redacts_overlapping_sensitive_values_as_one_range() {
+    let params = serde_json::json!({
+        "first": "ABCDEF",
+        "second": "CDEFGH",
+    });
+
+    let preview = preview_without_sensitive_values("echo: ABCDEFGH", &params, &["first", "second"])
+        .expect("both values are long enough to redact");
+
+    assert!(
+        !preview.contains("GH"),
+        "the overlapping suffix leaked: {preview}"
+    );
+    assert!(!preview.contains("CDEFGH"), "{preview}");
+    assert!(!preview.contains("ABCDEF"), "{preview}");
+    assert!(preview.contains("[REDACTED]"), "{preview}");
+}

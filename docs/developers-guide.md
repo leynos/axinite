@@ -123,10 +123,11 @@ so disabling them keeps the action cache compact and prevents "No space left on
 device" failures on hosted runners.
 
 Disk space is also managed explicitly before each build with the
-`jlumbroso/free-disk-space` action. That action removes large optional packages
-(Android SDK, .NET, and Haskell toolchains) before the compile step begins. CI
-no longer trims `target` before saving a cache, because CI no longer archives
-`target` at all; see "Cache ownership" below.
+`jlumbroso/free-disk-space` action on GitHub-hosted runners only; Ubicloud
+images have the room. That action removes large optional packages (Android SDK,
+.NET, and Haskell toolchains) before the compile step begins. CI no longer trims
+`target` before saving a cache, because CI no longer archives `target` at all;
+see "Cache ownership" below.
 
 The `gag` crate appears as a `[dev-dependencies]` entry in `Cargo.toml`. It
 provides `gag::BufferRedirect::stdout()` to capture standard output in tests
@@ -182,23 +183,27 @@ contributor sees; on `schedule` those jobs run on `ubuntu-latest` instead, and
 `tests/workflow_contracts/scheduled_placement_test.py` fails if they stop doing
 so. The affected rows are marked. Every row that a `pull_request` can dispatch
 also falls back to `ubuntu-latest` for a pull request from a fork, which cannot
-obtain an Ubicloud runner at all; see "The fork fallback" below.
+obtain an Ubicloud runner at all; see "The fork fallback" below. With the
+`UBICLOUD_RUNNERS` variable set to `off`, every row runs GitHub-hosted.
+`codescene-coverage.yml` `coverage-check` is not in the table: it always runs on
+`ubuntu-latest`.
 
-| Class                                  | Jobs                                                                                                                                                                 | Runner                                                                          |
-| -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| Build and test                         | `coverage.yml` `coverage` (two matrix legs), `coverage.yml` `coverage-libsql`, `coverage.yml` `e2e-coverage`                                                         | `ubicloud-standard-4`                                                           |
-| Build and test, fork-dependent         | `code_style.yml` `format`, `code_style.yml` `clippy`, `codescene-coverage.yml` `coverage-check`                                                                      | `ubicloud-standard-4` on a branch pull request, `ubuntu-latest` on a fork's     |
-| Build and test, event-dependent        | `test.yml` `tests` (not on `push`), `test.yml` `wasm-wit-compat`                                                                                                     | `ubicloud-standard-4` on a developer event, `ubuntu-latest` on `schedule`       |
-| Build and test, event-dependent, small | `test.yml` `telegram-tests`, `test.yml` `github-tool-tests`                                                                                                          | `ubicloud-standard-2` on a developer event, `ubuntu-latest` on `schedule`       |
-| Build and test, event-dependent        | `e2e.yml` `build`                                                                                                                                                    | `ubicloud-standard-4` on a developer event, `ubuntu-latest` on `schedule`       |
-| Test only, event-dependent, small      | `e2e.yml` `test`                                                                                                                                                     | `ubicloud-standard-2` on a developer event, `ubuntu-latest` on `schedule`       |
-| Docker, event-dependent                | `test.yml` `docker-build`                                                                                                                                            | `ubicloud-standard-4` on a developer event, `ubuntu-latest` on `schedule`       |
-| Windows                                | `code_style.yml` `clippy-windows`, `test.yml` `windows-build`                                                                                                        | `windows-latest`                                                                |
-| Release                                | `release-plz.yml` `release-plz-release`, `release-plz.yml` `release-plz-pr`                                                                                          | `ubuntu-latest`                                                                 |
-| Label and classify, utility            | `pr-label-scope.yml` `scope`, `pr-label-classify.yml` `classify`                                                                                                     | `ubicloud-standard-2-arm`                                                       |
-| Roll-up and report                     | `code_style.yml` `code-style`, `test.yml` `run-tests`, `coverage.yml` `coverage-gate`, `e2e.yml` `e2e`                                                               | `ubuntu-latest`                                                                 |
-| Metadata, utility, fork-dependent      | `regression-test-check.yml` `regression-test`                                                                                                                        | `ubicloud-standard-2-arm` on a branch pull request, `ubuntu-latest` on a fork's |
-| Scheduled and metadata                 | `audit.yml` `audit`, `test.yml` `audit`, `test.yml` `version-check`, `mutation-testing.yml` `mutation`, `mutation-testing.yml` `tests`, `mutation-testing.yml` `e2e` | `ubuntu-latest`                                                                 |
+| Class                                  | Jobs                                                                                                                              | Runner                                                                                        |
+| -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| Build and test                         | `coverage.yml` `coverage` (two matrix legs), `coverage.yml` `coverage-libsql`, `coverage.yml` `e2e-coverage`                      | `ubicloud-standard-4`                                                                         |
+| Build and test, fork-dependent         | `code_style.yml` `clippy`                                                                                                         | `ubicloud-standard-4` on a branch pull request, `ubuntu-latest` on a fork's                   |
+| Build and test, fork-dependent, small  | `code_style.yml` `format`                                                                                                         | `ubicloud-standard-2` on a branch pull request, `ubuntu-latest` on a fork's                   |
+| Build and test, event-dependent        | `test.yml` `tests` (not on `push`), `test.yml` `wasm-wit-compat`                                                                  | `ubicloud-standard-4` on a developer event, `ubuntu-latest` on `schedule`                     |
+| Build and test, event-dependent, small | `test.yml` `telegram-tests`, `test.yml` `github-tool-tests`                                                                       | `ubicloud-standard-2` on a developer event, `ubuntu-latest` on `schedule`                     |
+| Build and test, event-dependent        | `e2e.yml` `build`                                                                                                                 | `ubicloud-standard-4` on a developer event, `ubuntu-latest` on `schedule`                     |
+| Test only, event-dependent, small      | `e2e.yml` `test`                                                                                                                  | `ubicloud-standard-2` on a developer event, `ubuntu-latest` on `schedule`                     |
+| Docker, event-dependent                | `test.yml` `docker-build`                                                                                                         | `ubicloud-standard-4` on a pull request or dispatch, `ubuntu-latest` on `push` and `schedule` |
+| Windows                                | `code_style.yml` `clippy-windows`, `test.yml` `windows-build`                                                                     | `windows-latest`                                                                              |
+| Release                                | `release-plz.yml` `release-plz-release`, `release-plz.yml` `release-plz-pr`                                                       | `ubuntu-latest`                                                                               |
+| Label and classify, utility            | `pr-label-scope.yml` `scope`, `pr-label-classify.yml` `classify`                                                                  | `ubicloud-standard-2-arm`                                                                     |
+| Roll-up and report                     | `code_style.yml` `code-style`, `test.yml` `run-tests`, `coverage.yml` `coverage-gate`, `e2e.yml` `e2e`                            | `ubuntu-latest`                                                                               |
+| Metadata, utility, fork-dependent      | `regression-test-check.yml` `regression-test`                                                                                     | `ubicloud-standard-2-arm` on a branch pull request, `ubuntu-latest` on a fork's               |
+| Scheduled and metadata                 | `audit.yml` `audit`, `test.yml` `audit`, `test.yml` `version-check`, `mutation-testing.yml` `tests`, `mutation-testing.yml` `e2e` | `ubuntu-latest`                                                                               |
 
 The placement rule is therefore: a job may run on an Ubicloud runner only when
 it compiles or executes the product, or when it is a short utility job that the
@@ -215,26 +220,25 @@ to run and waited up to 1,495, 2,098 and 734 seconds to start. The scheduled
 `audit.yml` `audit` waited one or two seconds, so it stays hosted.
 `tests/workflow_contracts/_utility_jobs.py` names the moved jobs with their
 measurements, and `runner_placement_test.py` requires each to hold its smallest
-shape and to build nothing. They are exempt from the resource sampler below,
-which exists to decide a resize, because a job already on the smallest shape
-has none to make. `regression-test` runs on `pull_request`, so it takes the
-fork fallback; the labelling jobs run on `pull_request_target`, which runs in
-this repository's context for a fork too. `classify` checks out the base
-branch, never the fork's code, and `scope` checks out nothing, since
-`actions/labeler` reads the changed paths through the API. Each utility job
-states its token's `permissions` rather than inheriting the repository default,
-and no checkout in one keeps its credentials; `runner_placement_test.py`
-asserts both.
+shape and to build nothing. They are exempt from the telemetry below, which
+exists to decide a resize, because a job already on the smallest shape has none
+to make. `regression-test` runs on `pull_request`, so it takes the fork
+fallback; the labelling jobs run on `pull_request_target`, which runs in this
+repository's context for a fork too. `classify` checks out the base branch,
+never the fork's code, and `scope` checks out nothing, since `actions/labeler`
+reads the changed paths through the API. Each utility job states its token's
+`permissions` rather than inheriting the repository default, and no checkout in
+one keeps its credentials; `runner_placement_test.py` asserts both.
 
 `code_style.yml` `format` is the one deliberate exception, and the contract
 encodes it by counting `cargo fmt` as qualifying. The job compiles nothing:
 `cargo fmt`, `make spelling`, `make nixie`, and `make test-workflow-contracts`
 are all analysis. It keeps a paid label because it needs the Rust toolchain and
-sits on the developer feedback path, where it finishes in about 55 seconds. It
-is not a precedent: no other non-compiling job qualifies, and `format` is
-excluded from the sccache wiring for exactly the reason it is the exception
-here. Its shape is decided under "Runner shape" below, where it is the case
-that shows why wall time alone cannot choose one.
+sits on the developer feedback path, where it finishes in a median of about 175
+seconds. It is not a precedent: no other non-compiling job qualifies, and
+`format` is excluded from the sccache wiring for exactly the reason it is the
+exception here. Its shape is decided under "Runner shape" below, where it is
+the case that shows why wall time alone cannot choose one.
 
 `tests/workflow_contracts/runner_placement_test.py` enforces the rule against
 an allow-list of the jobs permitted on Ubicloud. Adding a job to that
@@ -242,9 +246,17 @@ allow-list is a deliberate decision that belongs in the same pull request as
 the workflow change. Every Ubicloud job must also declare `timeout-minutes`, so
 a hung job cannot bill indefinitely.
 
-`test.yml` `docker-build` keeps its current label as an explicit exception. It
-needs a Docker daemon and elevated privileges, so it must pass a daemon and
-privilege preflight before it moves anywhere.
+`test.yml` `docker-build` needs a Docker daemon, so it opens with a daemon and
+privilege preflight that fails, with the cause named, before `docker build`
+starts. The preflight checks that the runner user reaches the daemon's socket
+without `sudo` (`docker info`), that the engine is Linux on x86_64, that it has
+the 6,144 MiB the build needs above its measured 5,527 MiB peak, and that the
+daemon's data root has 10 GiB free. The job builds a local image and exports no
+cache, artefact or registry push, so nothing a pull request reads depends on
+the pool that built it. A branch pull request, where a developer waits,
+therefore keeps `ubicloud-standard-4`, as does a manual dispatch, like every
+other event-dependent lane; a push to `main`, a schedule, a fork's pull request
+and a Dependabot pull request run on `ubuntu-latest`.
 
 `release.yml` is generated by dist, but it is not regenerated wholesale on a
 version bump. Its build matrix keeps the cache wiring dist emits, runs only on
@@ -268,7 +280,7 @@ The only expected differences are the WASM gating, registry checksum patching,
 spelling edits, and the action version bumps. Preserve those hand-maintained
 jobs and patches in the tracked file, and discard the scratch output.
 
-#### Runner shape, and the sampler that justifies it
+#### Runner shape, and the telemetry that justifies it
 
 Placement decides whether a job runs on a paid runner. Shape decides how much
 that minute costs, and the two are separate decisions. Every Linux job used to
@@ -303,9 +315,18 @@ everything and so costs more than the warm run being measured.
 The first measurement moved three jobs, and each is recorded in the table with
 the number that decided it. `docker-build` at 1.60x and `coverage-check` at
 1.50x are off the critical path and stay on the cheaper shape, at 35% and 46%
-of memory. `format` went the other way: it is fast on the smallest shape, at
-1.10x, and still reached 6,741 MiB of its 7,940 MiB rendering Mermaid through a
-headless browser, so it has no room for a bad day and sits on `standard-4`.
+of memory. `format` first went the other way: it reached 6,741 MiB of its 7,940
+MiB rendering Mermaid through a headless browser, so it sat on `standard-4`.
+Mermaid now renders through `merman-cli`, and the removed
+`scripts/ci-resource-sampler.sh` measured a 1,894 MiB peak on `standard-2`
+itself (run 47458935721; 4,040 MiB on a later run, still 51% of the shape), so
+`format` moved to `standard-2` on 4 December 2026. The minimum supported Rust
+version (MSRV) check, `msrv`, moved the same day, at a 4,029 MiB peak (run
+47093301625), and peaked at 3,929 MiB on its first run on the shape, because it
+is off the critical path and under 60% of the shape. Those peaks were warm:
+every Rust compile was a cache hit. A cold run compiles more, so if `msrv` is
+ever killed for memory, the telemetry record's peak memory is the evidence to
+move it back to `standard-4`.
 
 `tests/workflow_contracts/runner_sizing_test.py` holds the assignment as an
 explicit table, job by job, with the reason and the wall time it was decided
@@ -316,10 +337,16 @@ the compiler" sizes both wrongly. Changing a shape means changing a reviewed
 line in the same pull request, and the contract fails in both directions if the
 table and the workflows disagree.
 
-Every job on a paid runner carries `scripts/ci-resource-sampler.sh`, started
-after the checkout and reported with `if: always()`. It records the peak memory
-in use and the low-water free disk mark, prints both to the log and writes them
-to the job summary. Two rules make it necessary rather than decorative:
+The jobs in `code_style.yml`, `coverage.yml`, `codescene-coverage.yml`,
+`e2e.yml` and `test.yml` carry the shared `ci-telemetry-start` and
+`ci-telemetry-finish` actions from leynos/shared-actions. The roll-up jobs do
+not, since they only aggregate `needs`. Start runs before the job's ordinary
+work, and finish runs after it with `if: always()`. Together they record the
+busy cores, the peak memory in use and the low-water free disk mark, print one
+`DF12_CI_TELEMETRY` line for the central CI observability collector, and write
+the same numbers to the job summary. A job with `setup-rust` also passes its
+`sccache-status` to finish and reports the statistics through `sccache-report`.
+Two rules make the measurement necessary rather than decorative:
 
 - **Peaks belong to the shape, not the workload.** Cargo scales parallelism with
   the processor count, so a peak measured on one shape does not transfer to
@@ -334,9 +361,9 @@ success-only report loses it. Timeouts are raised before a shape shrinks, never
 after; a smaller shape compiles for longer, and the budget is a hang detector
 sized at roughly three times the measured cold cost, not a target.
 
-Do not run the sampler on a job whose output is a timing. It wakes every ten
-seconds and shells out, which is negligible against a compile and is
-interference in a benchmark.
+Do not run the telemetry on a job whose output is a timing.
+`ci-telemetry-start` samples every ten seconds, which is negligible against a
+compile and is interference in a benchmark.
 
 #### Scheduled work never uses a paid runner
 
@@ -378,6 +405,13 @@ once the pipeline was. The review workflow only ever fired on a
 `staging-promotion` label that the removed promotion job applied, and had been
 skipped or cancelled in all 567 of its runs.
 
+The mutants job in `mutation-testing.yml` runs on `ubuntu-24.04`, not
+`ubuntu-latest`: the pinned PostgreSQL 17.11.0 build needs `libxml2.so.2`,
+which Ubuntu 26.04 no longer ships. The scheduled runs of `audit.yml`,
+`formal-verification.yml`, `mutation-testing.yml` and `rust-boundaries.yml`
+each end in a `report-failure` job, which holds `issues: write` and records a
+failed or cancelled run as an issue.
+
 `tests/workflow_contracts/staging_removal_test.py` keeps all three removed.
 That is worth a contract because none of it fails loudly on its own: a workflow
 filtered on a branch that does not exist, or a job guarded by a label nobody
@@ -403,7 +437,7 @@ with a fixed label, so the label follows the event:
 
 `e2e.yml` uses this for its `build` and `test` jobs: Ubicloud on the
 path-filtered pull-request run, where the wall time is felt, and GitHub-hosted
-for the Monday cron, where it is not.
+when the daily schedule of `mutation-testing.yml` calls it, where it is not.
 
 #### The fork fallback
 
@@ -591,7 +625,18 @@ the root workspace and would otherwise be unreadable to the dependency-family
 rule. Workspace members are read through their workspace root and are not
 declared. A nested manifest is judged as a project root by the build rules only
 when it carries a `[profile]` table of its own. Declare a new standalone crate
-here when it is added.
+here when it is added. `enrolled: true` places the repository in the scope of
+the Concordat estate rules.
+
+### Audit exceptions
+
+The `Makefile` lists each ignored advisory with its reason.
+`scripts/verify_audit_ignore_paths.py` refuses a path-scoped ignore when its
+crate gains another dependency path. Two of them end on 31 March 2027:
+RUSTSEC-2026-0709 (`rquickjs-sys` through `readability-js`, issue 881) and
+RUSTSEC-2026-0733 (`eventsource-stream` through `rig-core`, issue 882). For
+those two crates the script also refuses any unreviewed, unpatched version. The
+`rig-core` exception must be removed if Axinite starts to stream through Rig.
 
 ### Development build footprint
 
@@ -738,12 +783,16 @@ and the contract rejects any older pin.
    `mozilla-actions/sccache-action`, which sets it again as its last act. That
    clobber is why this repository once ran its own `actions/github-script`
    export and never called the action; the action now undoes it itself.
-3. **The evidence.** Each job's `Report sccache statistics` step runs
-   `sccache --show-stats` with `if: always()`, so a failing run still reports,
-   and prints the statistics to the log as well as the job summary, because the
-   summary is not readable through the REST API. It also prints the action's
-   `cache-backend` output, `ubicloud`, `github` or `local`, because
-   `Cache location` reads `ghac` for the proxy and GitHub's own service alike.
+3. **The evidence.** Each job's `Report sccache statistics` step calls
+   `leynos/shared-actions/.github/actions/sccache-report`, pinned to a full
+   commit, with `if: always()` so a failing run still reports. It has no `run`
+   command: the action prints the statistics to the log as well as the job
+   summary, because the summary is not readable through the REST API. Its
+   `status` input is `setup-rust`'s `sccache-status`, so a fallback stands down
+   instead of publishing a table of zeros, and its `backend` input is
+   `steps.setup-rust.outputs.cache-backend`, `ubicloud`, `github` or `local`,
+   because `Cache location` reads `ghac` for the proxy and GitHub's own service
+   alike.
 
 Each call passes four inputs besides the pin, and each is load-bearing:
 
@@ -759,10 +808,12 @@ Each call passes four inputs besides the pin, and each is load-bearing:
 - `install-binstall: 'false'`, because the jobs that need `cargo-binstall`
   install their pinned release through `taiki-e/install-action`.
 - `expect-cache`, from the job's placement. A job that can land on a
-  GitHub-hosted runner, through a schedule arm or a fork fallback, passes
-  `any`, and there the action picks local disk. A job that runs only on
-  Ubicloud passes `ubicloud`, so a missing proxy fails it rather than letting
-  it compile unnoticed against local disk.
+  GitHub-hosted runner, through a schedule arm, a fork fallback or the runner
+  switch, passes `any`, and there the action picks local disk. A job that runs
+  only on Ubicloud passes `ubicloud`, so a missing proxy fails it rather than
+  letting it compile unnoticed against local disk. A job that leaves Ubicloud
+  only by the runner switch passes `ubicloud` while the switch is on and `any`
+  when it is off.
 
 `tests/workflow_contracts/sccache_test.py` holds every compiling Ubicloud job
 to this. It requires one pinned `setup-rust` call with sccache on, the id
@@ -776,13 +827,14 @@ alone. GitHub-hosted jobs may not demand the proxy.
 `e2e.yml`'s `build` job is the one lane with a low hit rate, and it is left
 that way deliberately. It compiles
 `cargo build --no-default-features --features libsql` only on path-filtered
-pull requests and dispatches, and its weekly schedule runs on a GitHub-hosted
-runner, so nothing on `main` compiles that shape and each fresh branch starts
-cold: about 7 % hits and 10 to 11 minutes on `ubicloud-standard-8`. Its 117 to
-134 write errors occur only on misses and are consistent with concurrent cold
-writers racing for the same keys. At about three runs a week the cold build
-costs about 20 minutes a week, less than an unfiltered trunk writer would
-spend, so no trunk writer compiles it (ruling of 2026-09-25).
+pull requests and dispatches, and the daily scheduled run calls it on a
+GitHub-hosted runner, so nothing on `main` compiles that shape and each fresh
+branch starts cold: about 7 % hits and 10 to 11 minutes on
+`ubicloud-standard-8`. Its 117 to 134 write errors occur only on misses and are
+consistent with concurrent cold writers racing for the same keys. At about
+three runs a week the cold build costs about 20 minutes a week, less than an
+unfiltered trunk writer would spend, so no trunk writer compiles it (ruling of
+2026-09-25).
 
 ### One suite, one run per trigger
 
@@ -907,8 +959,11 @@ ratchet.
   `with-ratchet: 'true'` and `publish-artefact: 'false'`. It fails when
   coverage falls below the stored baseline, and it holds no token. The file
   keeps its old name so the contracts and this guide stay stable.
+- The ratchet runs on a GitHub-hosted runner, which reads GitHub's cache, not
+  Ubicloud's. So `coverage-libsql` hands its figure to the hosted
+  `coverage-baseline` job, which saves the baseline there.
 - `coverage.yml` is the one publisher and `coverage-libsql` is its one
-  baseline writer. It runs `generate-coverage` with exactly the lane's
+  baseline measurer. It runs `generate-coverage` with exactly the lane's
   selection, so the baseline it saves on a push to `main` measures what the
   pull requests are compared on, and only that job uploads to CodeScene. It is
   a job of its own, not a matrix leg of `coverage`, because the CV-005 library
@@ -947,7 +1002,7 @@ ratchet.
   neither the upload nor the baseline: the Dependabot merge commits on `main`
   have no `coverage.yml` push run. That is a known exception. A dispatch on
   `main` re-runs the upload, but `generate-coverage` saves the baseline only
-  for a push to `main` (`publish-baseline: auto`), so a dispatch leaves the
+  for a push to `main` (`publish-coverage-baseline`), so a dispatch leaves the
   baseline where the last push put it. No schedule is added, and no trigger
   exists to close the gap.
 - Both shared actions are pinned to a full commit SHA (the CV-005 library for
@@ -1331,16 +1386,19 @@ the reasons are in the table under "Runner shape" above.
 `docker-build` was previously excluded pending a Docker daemon and privilege
 preflight. Shrinking a shape changes neither, and the job ran green at 605
 seconds on `ubicloud-standard-4` with a 5,527 MiB peak, so the resize is
-preflighted by measurement. Moving it off Ubicloud entirely would still need
-that preflight.
+preflighted by measurement. The preflight now exists as the job's first step
+after `ci-telemetry-start`, and with it the post-merge build on `main` moved to
+`ubuntu-latest` (issue #844): a sampled post-merge run had used 10 minutes of
+`ubicloud-standard-4` for an image nobody consumes. Branch pull requests keep
+the Ubicloud shape and the roll-up.
 
 The last slice, `e2e.yml`, moved on the same terms. Its `build` job compiles
-the workspace under `--no-default-features --features libsql` and the sampler
-measured 6,522 and 6,797 MiB on two cold runs, which is 86% of the 7,940 MiB a
-`standard-2` presents, so it took `standard-4` for the same reason `format`
-did: no room for a bad day. Its `test` legs compile nothing, download the binary
-`build` produced and drive it from Playwright, and peaked at 1,273 to 1,432
-MiB across nine legs, under a fifth of a `standard-2`, so they took the smaller
+the workspace under `--no-default-features --features libsql`, and the removed
+`scripts/ci-resource-sampler.sh` measured 6,522 and 6,797 MiB on two cold runs,
+which is 86% of the 7,940 MiB a `standard-2` presents, so it took `standard-4`:
+no room for a bad day. Its `test` legs compile nothing, download the binary
+`build` produced and drive it from Playwright, and peaked at 1,273 to 1,432 MiB
+across nine legs, under a fifth of a `standard-2`, so they took the smaller
 shape. No job now asks for `standard-8`.
 
 The first run on the new shapes confirms the memory side and leaves the wall
@@ -1600,8 +1658,8 @@ removes `.cargo/config.toml` before its first compile.
 
 Docker images use the stable `rust:` base images specified by their Dockerfiles
 and do not use the nightly toolchain or the development standard.
-`.dockerignore` excludes `.cargo/` and `rust-toolchain.toml` so that
-`Dockerfile.worker`'s `COPY . .` cannot hand them to the build.
+`.dockerignore` excludes `.cargo/` and `rust-toolchain.toml`, and both
+Dockerfiles copy an explicit list of paths, so neither file reaches the build.
 
 ### Cranelift
 
@@ -1680,12 +1738,14 @@ build without a commit and leave Dependabot nothing to move.
   nightly-only. Issue #396 asked whether stable is the right toolchain for
   development; the answer is that it is not, and the earlier proposal to pin
   stable `1.99.0` (#427) could not carry either flag.
-- **Who moves it.** Dependabot's `rust-toolchain` ecosystem raises a daily
-  minor-and-patch pull request for `/`. The estate's audit requires a dated
-  nightly to be at most 56 days old, so a stale pin is a finding rather than a
-  preference. A bump is an ordinary pull request: the suite must pass on the
-  new date, and `make install-build-tools` installs it. Update the date-stamped
-  `baseline-rust-file` value in both `.github/workflows/coverage.yml` and
+- **Who moves it.** Dependabot's `rust-toolchain` ecosystem raises a weekly
+  (Thursday, 09:00 UTC) minor-and-patch pull request for `/`; merge it only
+  when its date is a Thursday and CI is green. The estate's audit requires a
+  dated nightly to be at most 56 days old, so a stale pin is a finding rather
+  than a preference. A bump is an ordinary pull request: the suite must pass on
+  the new date, and `make install-build-tools` installs it. Update the
+  date-stamped `baseline-rust-file` value in both
+  `.github/workflows/coverage.yml` and
   `.github/workflows/codescene-coverage.yml`, plus the expected values in
   `tests/workflow_contracts/coverage_parity_test.py` and
   `tests/workflow_contracts/codescene_coverage_test.py`, in the same pull
@@ -1785,6 +1845,31 @@ routes in Table 2 and the contracts in
 prints the exact `rustc` command, and `readelf -p .comment` on a binary names
 the linker that produced it (`mold 2.41.0` on a development build).
 
+### Ed25519 dependency security
+
+Discord webhook verification uses `ed25519-dalek 3.0` with its `alloc` feature;
+version 3 removed the earlier `std` feature. The root and fuzz lockfiles resolve
+`curve25519-dalek 5.1.0`, which fixes
+[RUSTSEC-2026-0620](https://rustsec.org/advisories/RUSTSEC-2026-0620). The
+earlier 4.1.3 release could select its affected AVX-512 backend at runtime when
+built with nightly, so the development toolchain makes this upgrade relevant
+even without explicit backend flags. See the
+[upstream analysis](https://github.com/dalek-cryptography/curve25519-dalek/issues/934).
+
+Keep both lockfiles on a patched release when updating this dependency; the
+fuzz package has an independent workspace and lockfile. Run `make audit` as
+well as the ordinary gates. The Discord signature tests include a fixed
+OpenSSL-generated signature, plus altered body and fresh-timestamp cases, so
+interoperability is checked independently of Dalek's signer. These application
+tests complement the upstream arithmetic fix; they do not claim exhaustive
+coverage of every CPU backend.
+
+`make audit` ignores RUSTSEC-2026-0371, which marks `zbus_names` unmaintained.
+The crate is pulled in only by the Linux D-Bus credential-store path (`zbus` →
+`secret-service`), no patched release exists, and it is not on the
+endpoint-setup path. Removing the exception therefore means dropping that
+integration; revisit it when `zbus_names` is replaced.
+
 ## 9. Repository bootstrap
 
 From the repository root:
@@ -1828,27 +1913,42 @@ caller-supplied full-command override. When it is unset, the Makefile invokes
 the resolved Cargo executable with `CARGO_AUDIT_SUBCOMMAND`, which defaults to
 `audit`; set that variable to change only the audit subcommand.
 
+### YAML and workflow linting
+
+`make lint` runs `make yamllint`, which lints every tracked YAML file strictly,
+and `make actionlint`. `.yamllint.yml` extends the estate base in
+`.yamllint-estate.yml`. CI installs both tools with the shared
+`install-yaml-lint` action.
+
+### The runner switch
+
+Setting the repository variable `UBICLOUD_RUNNERS` to `off` moves every
+Ubicloud job to a GitHub-hosted runner. Unset, jobs stay on Ubicloud.
+
 ### Whitaker linting
 
 `make lint` runs both `make lint-clippy` and `make lint-whitaker`. The latter
-uses the Whitaker Dylint suite, so install the pinned `whitaker-installer`
-version before running the complete lint gate. When `cargo-binstall` is
-available, use:
+uses the Whitaker Dylint suite, so install `whitaker-installer` before running
+the complete lint gate. Release 0.4.1 is published on GitHub and not on
+crates.io, so take the local installer from
+<https://github.com/leynos/whitaker/releases/tag/v0.4.1>. To install from
+crates.io instead, take the newest version published there. When
+`cargo-binstall` is available, use:
 
 ```bash
-cargo binstall --no-confirm --locked whitaker-installer@0.2.12
+cargo binstall --no-confirm --locked whitaker-installer
 ```
 
-Otherwise, install the same release from crates.io:
+Otherwise, build it:
 
 ```bash
-cargo install --locked whitaker-installer --version 0.2.12
+cargo install --locked whitaker-installer
 ```
 
 Run `whitaker-installer` once after installation to provision the suite, then
 run `make lint` or `make lint-whitaker`. CI installs Whitaker through the shared
-`install-whitaker` action and passes `installer-version: '0.2.12'`, so the
-tool's behaviour remains reproducible across workflow runs.
+`install-whitaker` action, which pins the installer release that goes with its
+commit.
 
 Cognitive complexity is gated by Whitaker, not by Clippy. Clippy's
 `cognitive_complexity` scores code after macro expansion, so it counts
@@ -2907,13 +3007,15 @@ Migration guidance:
 
 ## 23. End-to-end (E2E) prerequisites
 
-For browser-based tests:
+For browser-based tests, build the virtualenv outside the worktree because
+`make interrogate` scans `tests/`:
 
 ```bash
-python3 --version
 cd tests/e2e
-pip install -e .
-playwright install --with-deps chromium
+uv venv --python 3.12 /tmp/axinite-e2e-venv
+uv pip install --python /tmp/axinite-e2e-venv/bin/python -e .
+/tmp/axinite-e2e-venv/bin/playwright install --with-deps chromium
+/tmp/axinite-e2e-venv/bin/python -m pytest scenarios/
 ```
 
 The CI E2E workflow currently builds the binary once, uploads it, and fans test
@@ -3702,25 +3804,51 @@ Ownership boundary:
 The following structs were introduced to keep function arity within the
 project's four-argument limit:
 
-| Struct                   | Fields                                | Used by                        |
-| ------------------------ | ------------------------------------- | ------------------------------ |
-| `UserTurnRequest`        | `session`, `thread_id`, `content`     | `process_user_input`           |
-| `TurnPersistContext<'a>` | `thread_id`, `user_id`, `turn_number` | `persist_tool_calls`           |
-| `ToolCallSpec<'a>`       | `name`, `params`                      | `execute_chat_tool_standalone` |
-| `ApprovalCandidate`      | `idx`, `tool_call`, `tool`            | `build_pending_approval`       |
+| Struct                   | Fields                                | Used by                  |
+| ------------------------ | ------------------------------------- | ------------------------ |
+| `UserTurnRequest`        | `session`, `thread_id`, `content`     | `process_user_input`     |
+| `TurnPersistContext<'a>` | `thread_id`, `user_id`, `turn_number` | `persist_tool_calls`     |
+| `ApprovalCandidate`      | `idx`, `tool_call`, `tool`            | `build_pending_approval` |
 
 #### Dispatcher delegate (`src/agent/dispatcher/delegate/`)
 
-| File                      | Responsibility                                                                                                                          |
-| ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `mod.rs`                  | `ChatDelegate<'a>` struct plus thin `NativeLoopDelegate` wiring for the stage helpers                                                   |
-| `llm_hooks.rs`            | Signal checking, pre-LLM call preparation, LLM invocation with context-length retry, text-response sanitization, and message compaction |
-| `loops.rs`                | Shared agentic-loop orchestration glue that hands each stage off to the focused helpers                                                 |
-| `tool_exec/mod.rs`        | Tool preflight classification, parallel or sequential execution, post-flight result folding, approval detection, and auth handling      |
-| `tool_exec/preflight.rs`  | Hook dispatch, approval gating, and runnable-batch construction                                                                         |
-| `tool_exec/execution.rs`  | Inline and parallel tool execution plus standalone tool-call execution helpers                                                          |
-| `tool_exec/postflight.rs` | Result folding, auth-barrier handling, preview generation, and image-sentinel emission                                                  |
-| `tool_exec/recording.rs`  | Redacted tool-call recording and indexed thread-history updates                                                                         |
+| File                              | Responsibility                                                                                                                               |
+| --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `mod.rs`                          | `ChatDelegate<'a>` struct plus thin `NativeLoopDelegate` wiring for the stage helpers                                                        |
+| `loops.rs`                        | Signal checking, pre-LLM preparation, LLM invocation with context-length retry, text-response sanitization, and per-iteration tool refreshes |
+| `preflight.rs`                    | Legacy approval helper retained for the dispatcher approval tests                                                                            |
+| `tool_exec/mod.rs`                | Tool preflight classification, batch execution, approval detection, and auth handling                                                        |
+| `tool_exec/preflight.rs`          | Hook dispatch, approval gating, and runnable-batch construction                                                                              |
+| `tool_exec/execution.rs`          | Batch dispatch, inline execution, and the shared resolved-tool pipeline                                                                      |
+| `tool_exec/execution/parallel.rs` | Sensitive-parameter capture for spawned parallel tasks                                                                                       |
+| `tool_exec/execution/status.rs`   | Tool-start and tool-completion status sinks                                                                                                  |
+| `tool_exec/postflight.rs`         | Result folding, auth-barrier handling, preview generation, and image-sentinel emission                                                       |
+| `tool_exec/recording.rs`          | Redacted tool-call recording and indexed thread-history updates                                                                              |
+
+#### Advertised-tool snapshot and authority
+
+The dispatcher and the approval continuation must run the implementations the
+model was actually offered, not whatever the registry holds later.
+
+- `ChatDelegate` snapshots the tools for the turn in `advertised_tools`. The
+  snapshot is built from one `tool_definitions_with_impls` read, so each name
+  is paired with the `Arc` that produced it.
+- Preflight rejects a tool call whose name is outside that snapshot, and
+  `exec_code` refuses a requested name the snapshot does not contain.
+- An approval pause is serializable, so it carries names, not objects. The
+  agent-owned `AdvertisedStore` keeps the implementation snapshot for each
+  pending request; `approved_broker` rebuilds the authority from that snapshot
+  and refuses a request whose snapshot is missing, which is the
+  resume-after-restart case.
+- `JobContext` carries the resulting capability as an opaque `ToolAuthority`.
+  The core model stays free of the Monty domain, and `exec_code` narrows the
+  capability with `monty_broker()`, failing closed on an absent or foreign
+  authority.
+- `execute_resolved_tool_with_safety` runs an already-resolved implementation
+  through the shared validate, timeout, execute and serialize pipeline.
+  `sanitized_status_result` sanitizes an error result for a status sink;
+  successful output is left unchanged there because the postflight result fold
+  sanitizes it before it reaches the model.
 
 #### Thread operations (`src/agent/thread_ops/`)
 
@@ -4387,16 +4515,18 @@ integration target before nextest starts the test process.
 
 `tests/trybuild.rs` also holds `a_nested_fixture_preparation`, the preparation
 test the concordat NC-010 rule looks for (the name ends in
-`nested_fixture_preparation`). It runs one small fixture so that trybuild's
-cold dependency build lands in a test of its own, and the contract sessions
-start from a built tree. Under nextest the leading `a_` makes it sort first,
-and the serial group runs the tests one at a time; plain `cargo test` runs them
-in parallel and gives no ordering guarantee, so there the first session to take
-trybuild's lock pays the cold build. Because it pays what the database-surface
-session used to pay, it shares that session's 2,400-second override. A cold run
-measured 527 s for it and about 36 s for each contract session; a warm run
-measured 11 s for it. It runs under the same features as the sessions because
-trybuild reads the features from the build that produced the test binary.
+`nested_fixture_preparation`). It runs one small fixture, which pays for
+trybuild's cold dependency build. `make prepare-nested-tests` runs it alone with
+`cargo test`, which has no per-test timer, under the features of the nextest
+run that follows. `make test-workspace` does so under every profile but
+`default`, and both `compile-contracts` jobs do so before their nextest step.
+The test runs again under nextest, warm, with the shared allowance. A cold
+preparation has taken 1,496 seconds and a warm one 233 seconds.
+
+`tests` does not run on a push, so the default leg of `coverage.yml` `coverage`
+ends with `make warm-test-cache`, which compiles that lane's test binaries and
+the nested project into main's Ubicloud compiler cache. The step may fail, and
+stops after 20 minutes.
 
 The `compile-contracts` test group sets `max-threads = 1`. The `default` and
 `ci` overrides assign both required binaries to this group, and `coverage`
@@ -5091,6 +5221,320 @@ and builds under `target/unsafe-boundary-contract/`. `make miri` needs the
 `Rust Boundaries` workflow's Miri job installs it in CI. A test that needs a
 syscall Miri cannot model carries `#[cfg_attr(miri, ignore = "reason")]`, and
 the reason appears in the Miri table of the verification document.
+
+## 42. Monty helper: packaging, protocol, and proofs
+
+`exec_code` runs Monty out of process. Three crates implement it, and only one
+of them is allowed to link the interpreter:
+
+| Path                        | Workspace | Role                                                                   |
+| --------------------------- | --------- | ---------------------------------------------------------------------- |
+| `crates/monty-protocol`     | member    | Framed JSON messages, bounded values, schema validation, denial codes. |
+| `crates/monty-capabilities` | member    | Shared annotated selection kernel and bridge-contract tests.           |
+| `crates/monty-helper`       | excluded  | The `axinite-monty-helper` executable that links Monty 1.6.0.          |
+
+*Table: Monty crates and their workspace roles.*
+
+`crates/monty-helper` carries an empty `[workspace]` table and
+`rust-version = "1.98"`, because Monty does not build on the workspace MSRV of
+1.95. It is therefore built and tested from its own directory, and
+`cargo check --workspace` does not cover it. Its `.cargo/config.toml` pins
+`-Zmin-recursion-limit=1024`; the repository-standard `-Zthreads=8` lowers
+rustc's query-depth limit below what Monty's generated `strum` code needs. Do
+not copy that setting into the parent workspace.
+
+The parent never links `monty`. `src/tools/monty/` contains the parent side:
+
+- `capabilities` resolves a request into an immutable, name-sorted table and
+  pins each tool's `Arc` identity.
+- `broker` answers guest callbacks: membership, identity, approval, hooks,
+  schema, dispatch, sanitization, and size limits.
+- `runner` supervises one helper process: admission, framing, deadline,
+  termination, and reaping.
+- `exec_code` is the public native tool.
+
+The supervisor resolves the executable from `AXINITE_MONTY_HELPER`, then from
+the parent executable's directory. The override must be an absolute path: a
+relative value is refused, and because the override is consulted first an
+invalid one does not fall back to the sibling search. `make install` depends on
+`make install-monty-helper`, so the helper is staged before the parent binary
+is installed into `CARGO_HOME/bin`; the Docker images copy both into
+`/usr/local/bin`.
+
+### Wire protocol
+
+A frame is a four-byte unsigned big-endian length followed by exactly that many
+bytes of UTF-8 JSON. The 256 KiB ceiling is checked before the payload buffer
+is allocated, and zero-length, oversized, truncated, and trailing data are
+rejected. JSON values are depth- and size-bounded. `PROTOCOL_VERSION` is
+exchanged in `hello` and every `start_run`; a mismatch closes the channel.
+
+Messages are `hello`, `start_run`, `host_call`, `resume_run`, `cancel_run`,
+`guest_output`, and `terminal`. `terminal` carries a tagged outcome:
+`completed`, `script_error`, `tool_error`, `runtime_crash`, `timeout`, or
+`cancelled`. The parent rejects a callback for a foreign run, a replayed call
+id, and a terminal for another run; the helper rejects a reply that does not
+answer its own outstanding call.
+
+### Focused commands
+
+| Target                    | Effect                                                                  |
+| ------------------------- | ----------------------------------------------------------------------- |
+| `make test-monty-helper`  | Unit and framed end-to-end tests inside the helper package.             |
+| `make test-monty-bdd`     | `rstest-bdd` scenarios for `exec_code` parsing and caller gating.       |
+| `make test-monty-e2e`     | Real-process tests for execution, limits, and protocol integrity.       |
+| `make release-monty`      | Build the parent and helper in release mode into one staging directory. |
+| `make test-monty-release` | Run the staged acceptance suite and the staged `doctor` check.          |
+
+*Table: focused Monty Make targets.*
+
+`make test-monty-e2e` builds the helper first and passes its absolute path
+through `AXINITE_MONTY_HELPER`; the tests never rely on ambient `PATH`.
+`tests/support/monty.rs` holds the shared harness, including the stub tools and
+the fake-helper frame writer used by the protocol tests. `make release-monty`
+stages the pair together and `make test-monty-release` runs the process tests
+against the staged binaries, so the deployment layout is exercised rather than
+an override. It also runs the staged `axinite --no-db doctor`, which must report
+`[pass] Monty helper` with the startup, tool-round-trip and callback-denial
+timings under the tool limit.
+
+Two hosted lanes cover the pair. The `monty-helper-tests` job in
+`.github/workflows/test.yml` runs `make test-monty-helper` and `test-monty-e2e`
+(the `tests` job already runs the behaviour scenarios); it takes
+`ubicloud-standard-4` for a branch pull request and `ubuntu-latest` for a
+scheduled run, a fork pull request, or Dependabot, matching the repository's
+runner-placement rule. The `docker-build` job builds `Dockerfile.worker`, runs
+the image's own `axinite --no-db doctor`, and requires the same pass line,
+which exercises a permitted tool round trip and parent-mediated callback
+mediation inside the shipped image rather than process startup alone.
+
+The five `exec_code` integration crates and the `drift` bridge test are listed
+in `dylint.toml`'s `[no_std_fs_operations] excluded_crates`. The integration
+tests stage the out-of-workspace helper from a temporary path and read its
+captured output, and the drift test reads both shared-kernel sources from the
+repository root; none of those accesses has a parent-directory capability to
+confine them. Each exclusion carries the same rationale next to the entry.
+
+### Run signals
+
+Every supervised run logs one structured line with `operation = "monty.run"`,
+the run id, a bounded `outcome` category and `elapsed_ms`. Runtime crashes and
+post-dispatch delivery failures log at `error`, other failures at `warn`, and
+expected guest outcomes at `info`. Spawn failures carry the I/O error kind,
+helper exits carry the exit code. Helper stderr is drained but never logged:
+its contents are untrusted, so only the byte count is recorded at `debug`.
+Broker denials log the tool name, denial code and callback index at `info`;
+arguments are never logged, and a guest-supplied name that is not selected is
+replaced by `<unselected>`.
+
+With the `metrics` feature enabled, the same events record `axinite.monty.runs`
+(labelled by outcome), `axinite.monty.run_duration_ms`,
+`axinite.monty.admission_rejections`, and `axinite.monty.broker_denials`
+(labelled by denial code). Run ids and tool names never become metric labels.
+
+### Proofs
+
+`crates/monty-capabilities/src/kernel.rs` is the sole annotated executable
+kernel. Both `crates/monty-capabilities/src/lib.rs` and
+`verus/monty_capabilities.rs` include that file. Production imports
+`verus_builtin_macros::verus` from the Verus source revision recorded in
+`tools/verus/VERSION`; Cargo's macro erases proof-only material, while the
+pinned verifier checks it. The Git revision, lockfile source, and verifier pin
+are checked together. This avoids a hand-maintained executable mirror and any
+custom line-stripping scheme.
+
+The selection loop processes an immutable row sequence. Each row records
+availability, caller request membership, and schema validation. Its invariant
+says the output equals the selected indices in the prefix already processed.
+Verus proves exactness, soundness, completeness, and strict index order for
+every representable slice length, without a 64-row bound. The parent adapter
+still limits its canonical name-sorted table to 64 entries for the callback
+bitmask, rejects duplicate names, and maps selected indices back to the already
+pinned tool entries. Repeated row values remain distinct positions in the pure
+kernel.
+
+`crates/monty-capabilities/tests/drift.rs` uses Rust syntax parsing to check
+that both entrypoints include the complete shared kernel and that production
+scaffolding stays within the declared shape. It rejects trust escapes,
+conditional substitutions, and pin mismatches; negative controls exercise the
+rejection paths. These checks bind the shared source to both compilation paths.
+They do not prove that the parent computed row facts correctly or that its
+index-to-object mapping is correct; properties and adapter tests cover those
+contracts. Run `make install-verus`, `make install-z3`, then `make verus`;
+`VERUS_PROOF_FILES` includes the tooling smoke file and Monty kernel. The
+bitmask lemmas state bit-vector preconditions explicitly because Verus does not
+unfold their spec wrappers for the bit-vector tactic.
+
+Run `make test-monty-proof-mutations` for the executable proof negative
+controls. It verifies a positive baseline, then mutates eligibility, indexing,
+loop bounds, progress, and return behaviour in temporary copies of the shared
+source. The driver overrides both `VERUS_PROOF_FILE` and `VERUS_FLAGS`: outer
+Make invocations export their default proof list, which would otherwise cause a
+child to verify the unchanged originals. Each mutation must reach verification
+and fail an obligation; a parse error or unavailable tool is not sufficient.
+Formal CI runs this target after `make verus`; ordinary Cargo tests ignore the
+prover-dependent test. The shared kernel is reusable by other ordered
+projections over supplied boolean facts; callers remain responsible for
+validating and preserving those facts.
+
+The erasure macro is a compile-time dependency pinned by Git revision because
+it must match the verifier release, rather than an independently moving crate
+version. A verifier upgrade must update the macro revision and lockfile
+alongside the pin, then run the bridge and mutation tests. Keep the Rust 1.95
+MSRV check: the macro must erase annotations on that compiler too.
+
+## 43. Typed extension setup and endpoint bindings
+
+Setup is split into a pure planner, a sealing service, and a store port, so
+policy stays testable without I/O and both database backends share one contract.
+
+| Layer            | Location                                                                                                     | Responsibility                                                                                                 |
+| ---------------- | ------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------- |
+| Domain values    | `src/extensions/setup/model.rs`                                                                              | Declarations, operations, validated URLs. No `Debug` or `Serialize` path prints a value.                       |
+| Validation       | `src/extensions/setup/endpoint.rs`                                                                           | Offline HTTPS URL policy; no DNS and no provider call.                                                         |
+| Planner          | `src/extensions/setup/policy.rs`                                                                             | `plan_setup(declarations, operations)` → ordered effects; rejects an invalid batch before any write.           |
+| Manifests        | `src/extensions/manager/setup_manifest.rs`                                                                   | `normalize_tool_setup`/`normalize_channel_setup` translate legacy and typed declarations; rejects mixing both. |
+| Records and port | `src/extensions/setup/binding.rs`                                                                            | Scoped ciphertext records plus the dyn/native repository pair.                                                 |
+| Provider port    | `src/extensions/setup/provider.rs`                                                                           | `SetupProviderValidator`: validates planned effects after planning and before any write; never writes.         |
+| Provider adapter | `src/extensions/adapters/telegram_provider.rs`                                                               | Telegram token normalization and validation; the only setup path that makes an outbound provider request.      |
+| Sealing port     | `src/extensions/setup/service_crypto.rs`                                                                     | `BindingCrypto` trait: seal and authenticate bytes without owning record policy.                               |
+| Service          | `src/extensions/setup/service.rs`                                                                            | Seals with associated data, deletes, and derives `Configured`/`Missing`/`Stale`/`Corrupt`.                     |
+| Adapters         | `src/db/endpoint_bindings/`                                                                                  | PostgreSQL and libSQL implementations selected by the `Database::endpoint_binding_repository` methods.         |
+| Manager          | `src/extensions/manager/setup_{schema,readiness,planning,apply,effects,grant,result,activation,generate}.rs` | Reads declarations, executes effects, reports per-field outcomes, and gates activation.                        |
+
+### Provider validation boundary
+
+`SetupProviderValidator` has two phases. `normalize` runs before planning and
+receives the submitted operations, including endpoint `set` operations that
+carry a URL; it may rewrite only fields owned by the named extension, so an
+adapter for one provider cannot alter another extension's value that happens to
+share a field name. `validate` runs after `plan_setup` and before the first
+effect, and receives the complete ordered effect list, including
+`ReplaceEndpoint` effects that carry the validated URL. The shipped Telegram
+validator inspects only the `telegram_bot_token` `WriteSecret` effect and does
+not use endpoint values. Adapters live under `src/extensions/adapters/` and are
+the only setup path that makes an outbound provider request; they must not log,
+return, or persist endpoint values. An `Unavailable` error stops the submission
+before any write, and a definitive refusal is reported with the value-free
+`TOKEN_REJECTED_CATEGORY`.
+
+To add a provider validator, implement the port in a new adapter module, keep
+its field names, constants, HTTP client and status mapping inside that module,
+and inject it through `ExtensionManagerConfig::provider_validator`.
+Configuration also requires `env_context`; test fixtures use
+`NoopProviderValidator` and an isolated `EnvContext`.
+
+`ExtensionManager::apply_setup` returns `SetupApplication`, whose outcomes are
+`Stored`, `Kept`, `Cleared`, `Failed`, `Indeterminate`, or `Skipped`, alongside
+a snapshot re-read from the stores. When that re-read (or the later readiness
+recomputation) fails, the response sets `readiness_known: false` instead of
+presenting `ready: false` as a definite answer. A completed submission carries
+a value-free `CompletedOutcome`; the web handler renders its user-facing
+sentence, as it does for the rejected and partial kinds. The transport never
+echoes an endpoint value: `ExtensionSetupSubmitResponse` has no field for one,
+and the status types carry only names and states.
+
+Each record is sealed with AES-256-GCM under a per-record HKDF-SHA256 salt. The
+associated data is length-prefixed over the domain tag, user, extension,
+endpoint name, kind, envelope version, and validation policy version, so a row
+cannot be transplanted between scopes, kinds, or policies. Bumping the envelope
+or policy version reports the stored row as stale rather than silently
+reinterpreting it.
+
+### Reusing the service for a new endpoint kind
+
+1. Declare the field in the manifest with
+   `{"type": "endpoint", "name": …, "kind": …}`; `kind` stays declarative and
+   must not trigger discovery.
+2. Keep validation offline in `endpoint.rs`; a new rule that changes accepted
+   URLs must bump `ENDPOINT_VALIDATION_POLICY_VERSION`.
+3. Reuse `EndpointBindingService` unchanged. The scope, associated data, and
+   status derivation are not per-kind.
+4. Add cases to `src/extensions/setup/binding_contract.rs` so both backends
+   execute the same assertions.
+
+### Wiring satellite stores from the database port
+
+`Database::secrets_store` and `Database::endpoint_binding_repository` build a
+backend's satellite ports — the encrypted secrets store and the confidential
+binding repository — from the connection the backend already owns. The app
+builder does not capture a pool or shared handle: `init_secrets` asks the
+connected or injected `Arc<dyn Database>` for both, and a deployment without a
+database degrades explicitly (no secrets store, no endpoint service) rather
+than panic. Every `Database` wrapper that should expose these stores must
+forward both methods to the database it wraps; the blanket dyn/native adapter in
+`src/db/forwarders.rs` does, and `src/app/tests.rs` covers the
+injected-database path.
+
+### Setup serialization is process-local
+
+`apply_setup` and removal cleanup share a per-(user, extension)
+`tokio::sync::Mutex`. That lock serializes only the current process: a second
+application instance can still race the same scope. Multi-instance deployments
+need database-level serialization (a row lock, advisory lock, or equivalent)
+around setup writes and scope cleanup before they can rely on the same
+guarantee.
+
+### Conditional credential creation
+
+`SecretsStore::create_if_absent` writes a credential only when its key has no
+live row, and returns `None` when an existing row was left untouched. The
+default implementation is a check-then-create for simple stores; the PostgreSQL
+and libSQL stores override it with one conditional statement
+(`ON CONFLICT … DO NOTHING`, or an expiry-aware `DO UPDATE … WHERE`) so the
+presence check and the write cannot interleave with a concurrent writer. A row
+whose expiry has passed is not live and is replaced. Auto-generated setup
+credentials depend on this contract: re-applying setup must not rotate a value
+the user already has, but must replace an expired one. A new backend
+implementation must satisfy the same three rules, which
+`src/secrets/store/conditional_tests.rs` runs against both persistent backends.
+
+### Source-drift digests and line endings
+
+`verus/bridge/endpoint_setup.bridge.json` records SHA-256 digests of the
+production files its refinement mapping names, and
+`mapped_sources_match_the_reviewed_bridge_record` fails when a digest no longer
+matches. Regenerate the digests in the same commit as any mapped-file change,
+after reviewing the representation mapping in `verus/README.md` and re-running
+the proof; a refreshed digest on its own is not refinement evidence, which is
+why the record also names the mapping each digest belongs to. The mapped files
+are pinned to LF in `.gitattributes` because the digest is computed over the
+checked-out bytes: a CRLF checkout would change every digest and fail the drift
+check for a reason unrelated to the change. Add a mapped path to
+`.gitattributes` whenever it is added to `MAPPED_FILES`.
+
+### Tests and fixtures
+
+- `src/extensions/manager/setup_tests.rs` installs a synthetic tool manifest
+  with one credential and two endpoints and never contacts the endpoint.
+- `src/channels/web/server/tests/extensions_setup.rs` drives the HTTP contract
+  through a real router and asserts nothing echoes a submitted URL.
+- `tests/e2e/scenarios/test_endpoint_setup.py` runs the real handlers and a
+  real database, including a restart, for both UI variants. Build its
+  virtualenv outside the worktree (see `tests/e2e/CLAUDE.md`), because
+  `make interrogate` scans `tests/`.
+- `.config/nextest.toml`'s `db_surface_compile_contracts` bound can expire
+  under a saturated compile-admission queue; treat that as a scheduling
+  outcome, not a contract failure.
+
+### Endpoint setup proofs
+
+`verus/endpoint_setup.rs` models three bridge properties, recorded in
+`verus/bridge/endpoint_setup.bridge.json`:
+
+- **P1 — planner partition and conservation:** every accepted operation
+  produces exactly one effect in submission order, and a rejected batch
+  produces none.
+- **P2 — application locality:** applying an effect changes only its own key,
+  and clearing an absent binding is idempotent.
+- **P3 — readiness projection:** readiness combines the auth requirement and
+  the declarations; endpoints are always checked and the reported status never
+  depends on a payload.
+
+Run the proof with `make verus VERUS_PROOF_FILE=verus/endpoint_setup.rs`; the
+shared smoke proofs stay under `make verus`. A change to any file named in the
+record's `mapped_files` must update the refinement mapping in `verus/README.md`
+and the recorded digests in the same commit; the drift test fails otherwise.
 
 [shared-actions-coverage]: https://github.com/leynos/shared-actions/blob/main/.github/actions/generate-coverage/README.md
 [actions/runner-images#13518]: https://github.com/actions/runner-images/issues/13518

@@ -295,8 +295,8 @@ PostgreSQL instance with `pgvector`.
 flows.
 
 - It can be triggered by `workflow_call`, by a path-filtered pull request on
-  `src/channels/web/**` or `tests/e2e/**`, by weekly schedule, and by manual
-  dispatch.
+  `src/channels/web/**` or `tests/e2e/**`, and by manual dispatch. The daily
+  scheduled run in `mutation-testing.yml` calls it.
 - It compiles the binary once, uploads it as an artefact, and then fans test
   slices out in parallel.
 - The scenario groups are currently `core`, `features`, and `extensions`.
@@ -321,10 +321,15 @@ carry test changes.
 At the time of writing, the repository has one explicit scheduled test suite in
 CI:
 
-- `.github/workflows/e2e.yml` runs weekly on Monday at 06:00 UTC.
+- `.github/workflows/mutation-testing.yml` runs daily at 10:50 UTC and calls
+  `e2e.yml` and `test.yml`.
 
 This periodic run is useful because it exercises the browser-facing runtime
 outside the narrow set of pull requests that touch web code or E2E fixtures.
+
+When a scheduled run of the audit, formal verification, mutation testing or
+Rust boundaries workflow fails, its `report-failure` job opens an issue, or
+comments on the open one.
 
 Coverage runs on pushes to `main`, but it is not currently scheduled as a
 time-based periodic workflow.
